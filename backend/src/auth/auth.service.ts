@@ -265,7 +265,17 @@ export class AuthService {
   }
 
   getRefreshCookieName(): string { return this.configService.get<string>('REFRESH_COOKIE_NAME', 'workflow.refresh-token'); }
-  getRefreshCookieSecure(): boolean { return this.configService.get<string>('REFRESH_COOKIE_SECURE', 'false').toLowerCase() === 'true'; }
+  getRefreshCookieSameSite(): 'lax' | 'strict' | 'none' {
+    const raw = this.configService.get<string>('REFRESH_COOKIE_SAME_SITE', '').trim().toLowerCase();
+    if (raw === 'none' || raw === 'strict' || raw === 'lax') return raw;
+    const isProduction = this.configService.get<string>('NODE_ENV', '').toLowerCase() === 'production';
+    const isSecure = this.configService.get<string>('REFRESH_COOKIE_SECURE', 'false').toLowerCase() === 'true';
+    return isProduction && isSecure ? 'none' : 'lax';
+  }
+  getRefreshCookieSecure(): boolean {
+    if (this.getRefreshCookieSameSite() === 'none') return true;
+    return this.configService.get<string>('REFRESH_COOKIE_SECURE', 'false').toLowerCase() === 'true';
+  }
 
   private async createSession(userId: string, request: RequestWithContext, now: Date): Promise<{ session: UserSessionDocument; refreshToken: string }> {
     const expiresAt = new Date(now.getTime() + this.sessionAbsoluteTtlHours() * 60 * 60 * 1000);

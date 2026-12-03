@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 
-export const storageProviders = ['LOCAL', 'MINIO', 'S3'] as const;
+export const storageProviders = ['LOCAL', 'MINIO', 'S3', 'CLOUDINARY'] as const;
 export type StorageProvider = (typeof storageProviders)[number];
 export const fileOwnerTypes = ['REQUEST', 'APPROVAL_TASK'] as const;
 export type FileOwnerType = (typeof fileOwnerTypes)[number];
@@ -39,7 +39,7 @@ export class StoredFile {
 
 export const StoredFileSchema = SchemaFactory.createForClass(StoredFile);
 StoredFileSchema.pre('validate', function validateFileState() {
-  if (this.storageProvider !== 'LOCAL' && !this.bucket) this.invalidate('bucket', 'bucket is required for MINIO and S3');
+  if (this.storageProvider !== 'LOCAL' && !this.bucket) this.invalidate('bucket', 'bucket is required for MINIO, S3 and CLOUDINARY');
   if (this.status === 'TEMPORARY' && !this.expiresAt) this.invalidate('expiresAt', 'expiresAt is required for temporary files');
   if (this.status === 'ATTACHED') {
     if (!this.ownerType) this.invalidate('ownerType', 'ownerType is required for attached files');

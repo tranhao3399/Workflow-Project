@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogModule } from '../audit-logs/audit-log.module.js';
+import { readCloudinaryConfig } from '../common/storage/cloudinary-client.js';
 import { UsersModule } from '../users/users.module.js';
 import { EmployeesController } from './employees.controller.js';
 import { EmployeesService } from './employees.service.js';
@@ -13,6 +15,7 @@ import { Role, RoleSchema } from '../roles/schemas/role.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { AVATAR_STORAGE } from './avatar-storage/avatar-storage.adapter.js';
+import { CloudinaryAvatarStorageAdapter } from './avatar-storage/cloudinary-avatar-storage.adapter.js';
 import { LocalAvatarStorageAdapter } from './avatar-storage/local-avatar-storage.adapter.js';
 import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
 import { EmployeeCodeService } from './employee-code.service.js';
@@ -43,7 +46,16 @@ import {
     EmployeesService,
     EmployeeCodeService,
     LocalAvatarStorageAdapter,
-    { provide: AVATAR_STORAGE, useExisting: LocalAvatarStorageAdapter },
+    {
+      provide: AVATAR_STORAGE,
+      inject: [ConfigService, LocalAvatarStorageAdapter],
+      useFactory: (configService: ConfigService, localAdapter: LocalAvatarStorageAdapter) => {
+        const cloudinaryConfig = readCloudinaryConfig(configService);
+        return cloudinaryConfig
+          ? new CloudinaryAvatarStorageAdapter(cloudinaryConfig)
+          : localAdapter;
+      },
+    },
   ],
 })
 export class EmployeesModule {}

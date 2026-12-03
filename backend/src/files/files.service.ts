@@ -161,6 +161,7 @@ export class FilesService {
     try {
       const item = await this.files.create({
         storageProvider: stored.storageProvider,
+        ...(stored.bucket ? { bucket: stored.bucket } : {}),
         storageKey: stored.storageKey,
         originalName,
         detectedMimeType,

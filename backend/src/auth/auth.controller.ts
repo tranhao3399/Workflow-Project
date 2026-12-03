@@ -122,7 +122,7 @@ export class AuthController {
     response.cookie(this.authService.getRefreshCookieName(), result.refreshToken, {
       httpOnly: true,
       secure: this.authService.getRefreshCookieSecure(),
-      sameSite: 'lax',
+      sameSite: this.authService.getRefreshCookieSameSite(),
       path: '/',
       maxAge: Math.max(0, new Date(result.sessionExpiresAt).getTime() - Date.now()),
     });
@@ -134,7 +134,7 @@ export class AuthController {
     response.clearCookie(this.authService.getRefreshCookieName(), {
       httpOnly: true,
       secure: this.authService.getRefreshCookieSecure(),
-      sameSite: 'lax',
+      sameSite: this.authService.getRefreshCookieSameSite(),
       path: '/',
     });
   }

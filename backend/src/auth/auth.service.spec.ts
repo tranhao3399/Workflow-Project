@@ -29,6 +29,7 @@ function createService(overrides: {
   resetPasswordFromForgotPassword?: ReturnType<typeof vi.fn>;
   passwordResetFindOneAndUpdate?: ReturnType<typeof vi.fn>;
   settingsService?: { getCached: ReturnType<typeof vi.fn> };
+  configValues?: Record<string, string>;
 } = {}) {
   const users = {
     findByEmailForAuth: overrides.userFindByEmail ?? vi.fn().mockResolvedValue(user),
@@ -55,7 +56,11 @@ function createService(overrides: {
   const jwt = { signAsync: vi.fn().mockResolvedValue('access-token') };
   const audit = { recordForResolvedActor: vi.fn().mockResolvedValue(undefined) };
   const mail = { sendPasswordResetOtp: vi.fn().mockResolvedValue(true) };
-  const config = { get: vi.fn((key: string, fallback?: string) => key === 'SESSION_ABSOLUTE_TTL_HOURS' ? '24' : fallback) };
+  const config = {
+    get: vi.fn((key: string, fallback?: string) => (
+      overrides.configValues?.[key] ?? (key === 'SESSION_ABSOLUTE_TTL_HOURS' ? '24' : fallback)
+    )),
+  };
   const passwordResetRequest = {
     findOneAndUpdate: overrides.passwordResetFindOneAndUpdate
       ?? vi.fn().mockReturnValue(queryResult({ id: 'password-reset-request' })),
@@ -184,5 +189,42 @@ describe('AuthService session lifecycle', () => {
       }),
     ).resolves.toEqual({ message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' });
     expect(users.resetPasswordFromForgotPassword).toHaveBeenCalledWith(user.id, 'NewPassword123');
+  });
+});
+
+describe('AuthService refresh cookie configuration', () => {
+  it('given production with REFRESH_COOKIE_SECURE=true and no explicit SameSite, when reading cookie flags, then SameSite=none and Secure=true are returned for cross-origin deploy', () => {
+    const { service } = createService({
+      configValues: {
+        NODE_ENV: 'production',
+        REFRESH_COOKIE_SECURE: 'true',
+      },
+    });
+
+    expect(service.getRefreshCookieSameSite()).toBe('none');
+    expect(service.getRefreshCookieSecure()).toBe(true);
+  });
+
+  it('given REFRESH_COOKIE_SAME_SITE=none even when REFRESH_COOKIE_SECURE=false, when reading cookie flags, then Secure is enforced true', () => {
+    const { service } = createService({
+      configValues: {
+        REFRESH_COOKIE_SAME_SITE: 'none',
+        REFRESH_COOKIE_SECURE: 'false',
+      },
+    });
+
+    expect(service.getRefreshCookieSameSite()).toBe('none');
+    expect(service.getRefreshCookieSecure()).toBe(true);
+  });
+
+  it('given local development defaults, when reading cookie flags, then SameSite=lax and Secure=false are returned', () => {
+    const { service } = createService({
+      configValues: {
+        NODE_ENV: 'development',
+      },
+    });
+
+    expect(service.getRefreshCookieSameSite()).toBe('lax');
+    expect(service.getRefreshCookieSecure()).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ export interface StoreFileInput {
 
 export interface StoredPrivateFile {
   storageProvider: StorageProvider;
+  bucket?: string;
   storageKey: string;
   sizeBytes: number;
 }

@@ -8,16 +8,21 @@ import { HttpExceptionFilter } from './common/http/http-exception.filter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  const configuredFrontendOrigin =
+  app.set('trust proxy', 1);
+  const configuredFrontendOrigins = (
     process.env.FRONTEND_ORIGIN ??
     process.env.FRONTEND_URL ??
-    'http://localhost:5173';
+    'http://localhost:5173'
+  )
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
   app.enableCors({
     origin:
       process.env.NODE_ENV === 'production'
-        ? configuredFrontendOrigin
+        ? configuredFrontendOrigins
         : [
-            configuredFrontendOrigin,
+            ...configuredFrontendOrigins,
             /^https?:\/\/localhost:\d+$/,
             /^https?:\/\/127\.0\.0\.1:\d+$/,
           ],

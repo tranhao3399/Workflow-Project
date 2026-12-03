@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { AvatarFileInput, AvatarStorageAdapter, StoredAvatar } from './avatar-storage.adapter.js';
+import { resolvePublicAvatarUrl } from './avatar-url.helper.js';
 
 @Injectable()
 export class LocalAvatarStorageAdapter implements AvatarStorageAdapter {
@@ -27,6 +28,6 @@ export class LocalAvatarStorageAdapter implements AvatarStorageAdapter {
   }
 
   getPublicUrl(key: string): string {
-    return `/uploads/avatars/${encodeURIComponent(basename(key))}`;
+    return resolvePublicAvatarUrl(key);
   }
 }

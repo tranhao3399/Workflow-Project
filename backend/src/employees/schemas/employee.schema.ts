@@ -107,7 +107,7 @@ export class Employee {
   @Prop({ required: true, default: true, index: true })
   isActive: boolean;
 
-  @Prop({ required: false, trim: true, maxlength: 80 })
+  @Prop({ required: false, trim: true, maxlength: 500 })
   avatarKey?: string;
 
   @Prop({

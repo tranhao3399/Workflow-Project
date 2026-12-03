@@ -7,6 +7,7 @@ import { UpdateManagedUserDto } from './dto/update-managed-user.dto.js';
 import { ListUsersDto } from './dto/list-users.dto.js';
 import { UserRole } from './enums/user-role.enum.js';
 import { User, UserDocument } from './schemas/user.schema.js';
+import { resolvePublicAvatarUrl } from '../employees/avatar-storage/avatar-url.helper.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { Role, RoleDocument } from '../roles/schemas/role.schema.js';
 import { UserSession } from '../auth/schemas/user-session.schema.js';
@@ -626,7 +627,7 @@ export class UsersService {
       fullName: employee.fullName,
       department: department?.name ?? '',
       position: position?.name ?? '',
-      ...(employee.avatarKey ? { avatarUrl: `/uploads/avatars/${encodeURIComponent(employee.avatarKey)}` } : {}),
+      ...(employee.avatarKey ? { avatarUrl: resolvePublicAvatarUrl(employee.avatarKey) } : {}),
       ...(employee.workEmail ? { workEmail: employee.workEmail } : {}),
       ...(employee.phone ? { phone: employee.phone } : {}),
       ...(employee.address ? { address: employee.address } : {}),
@@ -675,7 +676,7 @@ export class UsersService {
       fullName: employee.fullName,
       department: departmentsById.get(employee.departmentId.toString()) ?? '',
       position: positionsById.get(employee.positionId.toString()) ?? '',
-      ...(employee.avatarKey ? { avatarUrl: `/uploads/avatars/${encodeURIComponent(employee.avatarKey)}` } : {}),
+      ...(employee.avatarKey ? { avatarUrl: resolvePublicAvatarUrl(employee.avatarKey) } : {}),
     }]));
     return new Map(users.flatMap((user) => {
       const profile = user.employeeId ? profilesByEmployeeId.get(user.employeeId.toString()) : undefined;
