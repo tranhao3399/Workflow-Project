@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsInt, IsMongoId, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsInt, IsMongoId, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { notificationTypes, type NotificationType } from '../schemas/notification.schema.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -10,8 +10,10 @@ export class ListNotificationsDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit = 20;
 }
 export class CreateNotificationDto {
-  @ApiPropertyOptional({ example: '66d0f0b74d5b5d4e65e75123', description: 'ObjectId người nhận; bỏ trống khi service hỗ trợ broadcast.' })
+  @ApiPropertyOptional({ example: '66d0f0b74d5b5d4e65e75123', description: 'ObjectId người nhận; bỏ trống khi gửi broadcast toàn hệ thống.' })
   @IsOptional() @IsMongoId() userId?: string;
+  @ApiPropertyOptional({ type: [String], description: 'Danh sách ObjectId người nhận khi gửi cho nhiều tài khoản cụ thể.' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsMongoId({ each: true }) userIds?: string[];
   @ApiProperty({ enum: notificationTypes })
   @IsEnum(notificationTypes) type: NotificationType;
   @ApiProperty({ example: 'Yêu cầu mới', maxLength: 160 })

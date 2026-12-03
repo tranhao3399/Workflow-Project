@@ -21,6 +21,7 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionGuard } from '../common/authorization/permission.guard.js';
 import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
+import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { dataResponse } from '../common/http/api-response.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import {
@@ -48,7 +49,7 @@ export class ApprovalsController {
   constructor(private readonly service: ApprovalsService) {}
 
   @Get('inbox')
-  @RequirePermissions('APPROVALS.VIEW_ASSIGNED')
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Hộp task phê duyệt của người gọi' })
   @ApiOkResponse({ description: 'Danh sách task có phân trang.', type: Object })
   @ApiValidationError()
@@ -57,7 +58,7 @@ export class ApprovalsController {
   }
 
   @Get('tasks/:id')
-  @RequirePermissions({ any: ['APPROVALS.VIEW_ASSIGNED', 'REQUESTS.VIEW_ALL'] })
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Chi tiết task phê duyệt' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của task.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -67,13 +68,13 @@ export class ApprovalsController {
     return dataResponse(await this.service.findOne(
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post('tasks/:id/approve')
   @HttpCode(200)
-  @RequirePermissions('APPROVALS.APPROVE_ASSIGNED')
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Phê duyệt task được giao' })
   @ApiBody({ type: ApproveTaskDto })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -90,13 +91,13 @@ export class ApprovalsController {
       this.userId(request),
       params.id,
       input.comment,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post('tasks/:id/reject')
   @HttpCode(200)
-  @RequirePermissions('APPROVALS.APPROVE_ASSIGNED')
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Từ chối task được giao' })
   @ApiBody({ type: RequiredDecisionCommentDto })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -113,13 +114,13 @@ export class ApprovalsController {
       this.userId(request),
       params.id,
       input.comment,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post('tasks/:id/request-revision')
   @HttpCode(200)
-  @RequirePermissions('APPROVALS.APPROVE_ASSIGNED')
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Yêu cầu người gửi chỉnh sửa phiếu' })
   @ApiBody({ type: RequiredDecisionCommentDto })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -136,12 +137,12 @@ export class ApprovalsController {
       this.userId(request),
       params.id,
       input.comment,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Get('tasks/:id/reassign-candidates')
-  @RequirePermissions({ any: ['APPROVALS.APPROVE_ASSIGNED', 'APPROVALS.REASSIGN'] })
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Danh sách nhân viên đủ điều kiện nhận chuyển giao task phê duyệt' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của task.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -154,13 +155,13 @@ export class ApprovalsController {
     return dataResponse(await this.service.listReassignCandidates(
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post('tasks/:id/reassign')
   @HttpCode(200)
-  @RequirePermissions({ any: ['APPROVALS.APPROVE_ASSIGNED', 'APPROVALS.REASSIGN'] })
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
   @ApiOperation({ summary: 'Chuyển task cho người phê duyệt khác' })
   @ApiBody({ type: ReassignApprovalTaskDto })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -178,7 +179,7 @@ export class ApprovalsController {
       params.id,
       input.newAssigneeUserId,
       input.reason,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
@@ -186,5 +187,9 @@ export class ApprovalsController {
     const userId = request.user?.id;
     if (!userId) throw new UnauthorizedException('Không thể xác định người dùng hiện tại.');
     return userId;
+  }
+
+  private permissions(request: RequestWithContext): readonly string[] {
+    return request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [];
   }
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -60,6 +60,14 @@ export class FormDefinitionsController {
   @ApiValidationError()
   findAll(@Query() query: ListFormDefinitionsDto) {
     return this.service.findAll(query);
+  }
+
+  @Get('reference-data')
+  @RequirePermissions('FORM_BUILDER.VIEW')
+  @ApiOperation({ summary: 'Dữ liệu phòng ban và chức danh cho cấu hình phạm vi biểu mẫu' })
+  @ApiOkResponse({ type: Object })
+  referenceData() {
+    return this.service.referenceData();
   }
 
   @Get(':id')
@@ -139,6 +147,25 @@ export class FormDefinitionsController {
     @Body() input: CloneFormDefinitionDto,
   ) {
     return dataResponse(await this.service.clone(request, params.id, input));
+  }
+
+  @Post(':id/revert-to-draft')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('FORM_BUILDER.UPDATE')
+  @ApiOperation({
+    summary: 'Thu hồi biểu mẫu PUBLISHED về trạng thái DRAFT để chỉnh sửa',
+    description: 'Chỉ thực hiện khi biểu mẫu và quy trình liên kết chưa phát sinh bất kỳ phiếu nào (kể cả bản nháp).',
+  })
+  @ApiParam({ name: 'id', description: 'MongoDB ObjectId của biểu mẫu.' })
+  @ApiOkResponse({ description: 'Biểu mẫu đã được đưa về trạng thái DRAFT.', type: ApiDataResponseDto })
+  @ApiResourceConflict()
+  @ApiResourceNotFound()
+  @ApiValidationError()
+  async revertToDraft(
+    @Req() request: RequestWithContext,
+    @Param() params: FormDefinitionIdParamDto,
+  ) {
+    return dataResponse(await this.service.revertToDraft(request, params.id));
   }
 
   @Post(':id/duplicate')

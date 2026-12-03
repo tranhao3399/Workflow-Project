@@ -105,27 +105,6 @@ export async function createDepartmentFromApi(
   }).then((response) => response.data);
 }
 
-export async function getDepartmentByIdFromApi(
-  departmentId: string,
-): Promise<DepartmentPreview> {
-  const department = await apiClient<ApiDataResponse<DepartmentApiRecord>>(
-    `/departments/${encodeURIComponent(departmentId)}`,
-  ).then((response) => response.data);
-  return {
-    id: department._id,
-    name: department.name,
-    code: department.code,
-    managerName: department.managerName,
-    managerEmployeeCode: department.managerEmployeeCode,
-    managerEmployeeId: department.managerEmployeeId,
-    unitType: department.unitType ?? "UNCLASSIFIED",
-    parentId: department.parentId,
-    parentName: department.parentName,
-    employeeCount: 0,
-    isActive: department.isActive,
-  };
-}
-
 export async function getDepartmentBasicByIdFromApi(
   departmentId: string,
 ): Promise<DepartmentPreview> {
@@ -234,47 +213,6 @@ export async function getDepartmentPositionsFromApi(
           },
         ]
       : [],
-  );
-}
-
-interface ApplyDepartmentJobTitlesResponse {
-  addedCount: number;
-  assignments: Array<{ id: string }>;
-}
-
-export async function applyDepartmentJobTitlesFromApi(
-  departmentId: string,
-  jobTitleIds: string[],
-): Promise<ApplyDepartmentJobTitlesResponse> {
-  return apiClient<ApiDataResponse<ApplyDepartmentJobTitlesResponse>>(
-    `/departments/${encodeURIComponent(departmentId)}/positions`,
-    {
-      method: "POST",
-      body: JSON.stringify({ jobTitleIds }),
-    },
-  ).then((response) => response.data);
-}
-
-export async function removeDepartmentPositionFromApi(
-  departmentId: string,
-  assignmentId: string,
-): Promise<void> {
-  await apiClient<ApiDataResponse<unknown>>(
-    `/departments/${encodeURIComponent(departmentId)}/positions/${encodeURIComponent(assignmentId)}`,
-    { method: "DELETE" },
-  );
-}
-
-export async function removeDepartmentPositionsFromApi(
-  departmentId: string,
-  assignmentIds: string[],
-): Promise<void> {
-  await apiClient<ApiDataResponse<unknown>>(
-    `/departments/${encodeURIComponent(departmentId)}/positions`,
-    {
-      method: "DELETE",
-      body: JSON.stringify({ assignmentIds }),
-    },
   );
 }
 

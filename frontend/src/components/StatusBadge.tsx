@@ -1,19 +1,22 @@
 import type { RequestStatus } from '../types/erp'
-import type { ApprovalTaskStatus, DefinitionStatus, FileStatus } from '../types/workflow'
+import type { ApprovalTaskStatus, DefinitionStatus } from '../types/workflow'
 import { workflowStatusClass, workflowStatusLabel, type WorkflowEntityStatus } from '../utils/workflow-status'
 
 interface StatusBadgeProps {
   status: RequestStatus
+  label?: string
 }
 
-export function RequestStatusBadge({ status }: StatusBadgeProps) {
-  return <WorkflowEntityStatusBadge status={status} />
+export function RequestStatusBadge({ status, label }: StatusBadgeProps) {
+  const displayLabel = status === 'IN_PROGRESS' && label?.trim() ? label.trim() : undefined
+  return <WorkflowEntityStatusBadge status={status} label={displayLabel} />
 }
 
 export const StatusBadge = RequestStatusBadge
 
-export function WorkflowEntityStatusBadge({ status }: { status: WorkflowEntityStatus }) {
-  return <span className={`status-badge ${workflowStatusClass(status)}`}>{workflowStatusLabel(status)}</span>
+function WorkflowEntityStatusBadge({ status, label }: { status: WorkflowEntityStatus; label?: string }) {
+  const displayText = label ?? workflowStatusLabel(status)
+  return <span className={`status-badge ${workflowStatusClass(status)}`} title={displayText}>{displayText}</span>
 }
 
 export function DefinitionStatusBadge({ status }: { status: DefinitionStatus }) {
@@ -24,20 +27,12 @@ export function ApprovalTaskStatusBadge({ status }: { status: ApprovalTaskStatus
   return <WorkflowEntityStatusBadge status={status} />
 }
 
-export function FileStatusBadge({ status }: { status: FileStatus }) {
-  return <WorkflowEntityStatusBadge status={status} />
-}
-
 export function ActivityStatusBadge({ isActive }: { isActive: boolean }) {
   return (
     <span className={isActive ? 'status-badge account-status-active' : 'status-badge account-status-inactive'}>
       {isActive ? 'Hoạt động' : 'Ngưng hoạt động'}
     </span>
   )
-}
-
-export function WorkflowStatusBadge({ isPublished }: { isPublished: boolean }) {
-  return <span className={isPublished ? 'status-badge workflow-status-published' : 'status-badge workflow-status-draft'}>{isPublished ? 'Đã xuất bản' : 'Bản nháp'}</span>
 }
 
 export function EmployeeStatusBadge({ isActive }: { isActive: boolean }) {

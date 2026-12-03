@@ -14,6 +14,7 @@ interface DatePickerProps {
   clearable?: boolean
   disabled?: boolean
   embedded?: boolean
+  onBlur?: () => void
 }
 
 interface PopupPosition { top: number; left: number; width: number }
@@ -45,7 +46,7 @@ function calendarDays(month: Date): Date[] {
   return Array.from({ length: 42 }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index))
 }
 
-export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaInvalid = false, placeholder = 'dd/MM/yyyy', minDate, maxDate, showToday: showTodayProp = true, clearable = true, disabled = false, embedded = false }: DatePickerProps) {
+export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaInvalid = false, placeholder = 'dd/MM/yyyy', minDate, maxDate, showToday: showTodayProp = true, clearable = true, disabled = false, embedded = false, onBlur }: DatePickerProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
   const selectedDate = dateFromValue(value)
@@ -75,13 +76,13 @@ export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaIn
   useEffect(() => {
     if (!isOpen) return
     const updatePosition = () => { const rect = rootRef.current?.getBoundingClientRect(); if (!rect) return; const width = Math.min(Math.max(rect.width, 300), window.innerWidth - 24); const estimatedHeight = 300; const hasRoomBelow = window.innerHeight - rect.bottom >= estimatedHeight + 12; const top = hasRoomBelow ? rect.bottom + 6 : Math.max(12, rect.top - estimatedHeight - 6); const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - width - 12)); setPosition({ top, left, width }) }
-    const outside = (event: MouseEvent) => { const target = event.target as Node; if (!rootRef.current?.contains(target) && !popupRef.current?.contains(target)) setIsOpen(false) }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsOpen(false) }
+    const outside = (event: MouseEvent) => { const target = event.target as Node; if (!rootRef.current?.contains(target) && !popupRef.current?.contains(target)) { setIsOpen(false); onBlur?.() } }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setIsOpen(false); onBlur?.() } }
     updatePosition(); window.addEventListener('resize', updatePosition); window.addEventListener('scroll', updatePosition, true); document.addEventListener('mousedown', outside); document.addEventListener('keydown', escape)
     return () => { window.removeEventListener('resize', updatePosition); window.removeEventListener('scroll', updatePosition, true); document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
-  }, [isOpen])
+  }, [isOpen, onBlur])
   const unavailable = (date: Date) => { const time = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); return Boolean((earliest && time < earliest.getTime()) || (latest && time > latest.getTime())) }
-  const commitTyped = (raw: string) => { if (!raw.trim()) { setError(''); onChange(undefined); return }; const next = parseDate(raw); const date = dateFromValue(next); if (!date || unavailable(date)) { setError(latest && date && date > latest ? 'Không thể chọn ngày trong tương lai.' : 'Vui lòng nhập ngày theo định dạng dd/MM/yyyy.'); return }; setError(''); setDisplayValue(formatDate(next)); onChange(next) }
+  const commitTyped = (raw: string) => { if (!raw.trim()) { setError(''); onChange(undefined); return }; const next = parseDate(raw); const date = dateFromValue(next); if (!date || unavailable(date)) { setError(earliest && date && date < earliest ? 'Ngày đã chọn không được nhỏ hơn ngày bắt đầu.' : latest && date && date > latest ? 'Không thể chọn ngày vượt quá giới hạn cho phép.' : 'Vui lòng nhập ngày theo định dạng dd/MM/yyyy.'); return }; setError(''); setDisplayValue(formatDate(next)); onChange(next) }
   const selectDate = (date: Date) => { if (unavailable(date)) return; const next = toDateOnly(date); setDisplayValue(formatDate(next)); setError(''); onChange(next); setIsOpen(false); setShowMonthPicker(false) }
   const open = () => { if (disabled) return; setVisibleMonth(selectedDate ?? today); setYearDraft(String((selectedDate ?? today).getFullYear())); setShowMonthPicker(false); setIsOpen(true) }
   const days = useMemo(() => calendarDays(visibleMonth), [visibleMonth])
@@ -95,5 +96,5 @@ export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaIn
     disabled ? 'is-disabled' : '',
     embedded ? 'is-embedded' : '',
   ].filter(Boolean).join(' ')
-  return <div className="date-picker-field"><div className={controlClassName} ref={rootRef}><input className="date-picker-text" value={displayValue} inputMode="numeric" maxLength={10} placeholder={placeholder} aria-label={ariaLabel} aria-describedby={ariaDescribedBy} aria-invalid={ariaInvalid || Boolean(error)} disabled={disabled} onChange={(event) => { setDisplayValue(event.target.value.replace(/[^0-9/]/g, '')); if (error) setError('') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commitTyped(displayValue) } }} onBlur={(event) => commitTyped(event.target.value)} /><button className="date-picker-trigger" type="button" aria-label={`Mở lịch ${ariaLabel}`} aria-expanded={isOpen} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : open()}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v2M12 2.5v2M2.75 6h10.5M3.5 3.5h9a.75.75 0 0 1 .75.75v8.25a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V4.25a.75.75 0 0 1 .75-.75Z" /></svg></button></div>{error && <p className="date-picker-error" role="alert">{error}</p>}{popup}</div>
+  return <div className="date-picker-field"><div className={controlClassName} ref={rootRef}><input className="date-picker-text" value={displayValue} inputMode="numeric" maxLength={10} placeholder={placeholder} aria-label={ariaLabel} aria-describedby={ariaDescribedBy} aria-invalid={ariaInvalid || Boolean(error)} disabled={disabled} onChange={(event) => { setDisplayValue(event.target.value.replace(/[^0-9/]/g, '')); if (error) setError('') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commitTyped(displayValue) } }} onBlur={(event) => { commitTyped(event.target.value); const related = event.relatedTarget as Node | null; if (!isOpen && (!related || (!rootRef.current?.contains(related) && !popupRef.current?.contains(related)))) onBlur?.() }} /><button className="date-picker-trigger" type="button" aria-label={`Mở lịch ${ariaLabel}`} aria-expanded={isOpen} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : open()}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v2M12 2.5v2M2.75 6h10.5M3.5 3.5h9a.75.75 0 0 1 .75.75v8.25a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V4.25a.75.75 0 0 1 .75-.75Z" /></svg></button></div>{error && <p className="date-picker-error" role="alert">{error}</p>}{popup}</div>
 }

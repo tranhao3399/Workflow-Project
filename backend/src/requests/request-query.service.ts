@@ -1,18 +1,29 @@
-import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Model, QueryFilter } from 'mongoose';
 import { Types } from 'mongoose';
 import { ApprovalHistory } from '../approvals/schemas/approval-history.schema.js';
+import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
+import { Department } from '../departments/schemas/department.schema.js';
+import { Employee } from '../employees/schemas/employee.schema.js';
 import { FormDefinition } from '../form-definitions/schemas/form-definition.schema.js';
 import { FormGroup } from '../form-definitions/schemas/form-group.schema.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+import { User } from '../users/schemas/user.schema.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
 import type { ListRequestsDto } from './dto/request.dto.js';
+import {
+  buildDepartmentAncestorMap,
+  canActorAccessForm,
+  type FormAccessActorProfile,
+} from './form-access-scope.helper.js';
 import { RequestAccessPolicy } from './request-access.policy.js';
 import { RequestActorContextService } from './request-actor-context.service.js';
 import {
+  buildInitialRequestFormData,
   hasAnnualLeaveAutoFillField,
   refreshAnnualLeaveAutoFillFormData,
 } from './request-data.helpers.js';
@@ -26,6 +37,12 @@ import type {
 } from './request.types.js';
 import { Request, type RequestStatus } from './schemas/request.schema.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
+import {
+  type ApprovalStepProgress,
+  findWorkflowSnapshotStep,
+  loadApprovalProgressMap,
+  resolveRequestDisplayStatus,
+} from './workflow-snapshot-step.helper.js';
 
 const REQUEST_STATUS_GROUPS: Readonly<Record<NonNullable<ListRequestsDto['statusGroup']>, readonly RequestStatus[]>> = {
   DRAFT: ['DRAFT'],
@@ -58,9 +75,14 @@ export class RequestQueryService {
     private readonly snapshots: RequestSnapshotFactory,
     private readonly organizationScope: OrganizationScopeService,
     @Optional() private readonly actorContext?: RequestActorContextService,
+    @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
+    @Optional() @InjectModel(Employee.name) private readonly employees?: Model<Employee>,
+    @Optional() @InjectModel(User.name) private readonly users?: Model<User>,
+    @Optional() @InjectModel(ApprovalTask.name) private readonly approvalTasks?: Model<ApprovalTask>,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
-  async availableForms() {
+  async availableForms(userId?: string) {
     const moduleEnabled = await this.workspaceModules.exists({ moduleKey: 'MY_REQUESTS', isEnabled: true });
     if (!moduleEnabled) return [];
 
@@ -75,14 +97,29 @@ export class RequestQueryService {
       status: 'PUBLISHED',
     }).sort({ name: 1, code: 1 }).lean().exec();
 
-    const groupIds = [...new Set(forms.flatMap((form) => form.groupId ? [form.groupId.toString()] : []))];
+    const hasRestrictedForms = Boolean(
+      userId && forms.some((form) => form.settings?.accessScope === 'RESTRICTED'),
+    );
+    const [actorProfile, ancestorMap] = hasRestrictedForms && userId
+      ? await Promise.all([
+          this.resolveActorAccessProfile(userId),
+          this.departmentAncestorMap(),
+        ])
+      : [undefined, undefined];
+
+    const accessibleForms = hasRestrictedForms
+      ? forms.filter((form) => canActorAccessForm(form.settings, actorProfile, ancestorMap))
+      : forms;
+    if (!accessibleForms.length) return [];
+
+    const groupIds = [...new Set(accessibleForms.flatMap((form) => form.groupId ? [form.groupId.toString()] : []))];
     const groups = groupIds.length
       ? await this.formGroups.find({ _id: { $in: groupIds } })
-        .select({ code: 1, name: 1, isActive: 1, sortOrder: 1 }).lean().exec()
+        .select({ code: 1, name: 1, description: 1, isActive: 1, sortOrder: 1 }).lean().exec()
       : [];
     const groupById = new Map(groups.map((group) => [group._id.toString(), group]));
 
-    return forms.flatMap((form) => {
+    return accessibleForms.flatMap((form) => {
       const workflow = workflowByForm.get(form._id.toString());
       if (!workflow) return [];
       const group = form.groupId ? groupById.get(form.groupId.toString()) : undefined;
@@ -95,6 +132,7 @@ export class RequestQueryService {
           id: group._id.toString(),
           code: group.code,
           name: group.name,
+          ...(group.description ? { description: group.description } : {}),
           isActive: group.isActive,
           sortOrder: group.sortOrder,
         } } : {}),
@@ -111,10 +149,86 @@ export class RequestQueryService {
     });
   }
 
+  async assertActorCanAccessForm(
+    settings: unknown,
+    actor: FormAccessActorProfile | null | undefined,
+    session?: ClientSession,
+  ): Promise<void> {
+    if (!settings || (settings as { accessScope?: unknown }).accessScope !== 'RESTRICTED') {
+      return;
+    }
+    const ancestorMap = await this.departmentAncestorMap(session);
+    if (!canActorAccessForm(settings, actor, ancestorMap)) {
+      throw new ForbiddenException({
+        code: 'FORM_ACCESS_RESTRICTED',
+        message: 'Bạn không thuộc phạm vi phòng ban hoặc chức danh được phép tạo phiếu từ biểu mẫu này.',
+      });
+    }
+  }
+
+  private async resolveActorAccessProfile(userId: string): Promise<FormAccessActorProfile | null> {
+    if (!this.users || !this.employees) return null;
+    const user = await this.users.findOne({ _id: userId, isActive: true })
+      .select({ employeeId: 1 }).lean().exec();
+    if (!user?.employeeId) return null;
+    const employee = await this.employees.findOne({ _id: user.employeeId, isActive: true })
+      .select({ departmentId: 1, workUnitId: 1, positionId: 1 }).lean().exec();
+    if (!employee) return null;
+    return {
+      departmentId: employee.departmentId,
+      workUnitId: employee.workUnitId,
+      positionId: employee.positionId,
+    };
+  }
+
+  private async departmentAncestorMap(session?: ClientSession) {
+    if (!this.departments) return new Map<string, Set<string>>();
+    const query = this.departments.find({ isActive: true }).select({ _id: 1, parentId: 1 });
+    if (session) query.session(session);
+    const items = await query.lean().exec();
+    return buildDepartmentAncestorMap(items);
+  }
+
   async isMyRequestsModuleEnabled(session?: ClientSession): Promise<boolean> {
     const query = this.workspaceModules.exists({ moduleKey: 'MY_REQUESTS', isEnabled: true });
     if (session) query.session(session);
     return Boolean(await query);
+  }
+
+  async composeDraftContext(userId: string, formDefinitionId: string) {
+    const moduleEnabled = await this.isMyRequestsModuleEnabled();
+    if (!moduleEnabled) {
+      throw new ConflictException({ code: 'REQUESTS_MODULE_DISABLED', message: 'Module Phiếu của tôi đang tắt.' });
+    }
+    if (!this.actorContext) {
+      throw new ConflictException({ code: 'ACTOR_CONTEXT_UNAVAILABLE', message: 'Không thể xác định thông tin người tạo phiếu.' });
+    }
+    const actor = await this.actorContext.resolve(userId);
+    const form = await this.forms.findOne({ _id: formDefinitionId, status: 'PUBLISHED' }).lean().exec();
+    if (!form) throw new NotFoundException('Không tìm thấy biểu mẫu đang được phát hành.');
+    await this.assertActorCanAccessForm(form.settings, actor.requesterSnapshot);
+    const workflow = await this.workflows.findOne({ formDefinitionId: form._id, status: 'PUBLISHED' }).lean().exec();
+    if (!workflow) {
+      throw new ConflictException({
+        code: 'PUBLISHED_WORKFLOW_NOT_FOUND',
+        message: 'Biểu mẫu chưa có Workflow đang được phát hành.',
+      });
+    }
+    const snapshot = this.snapshots.createFormSnapshot(form as FormDefinition & { _id: Types.ObjectId });
+    return {
+      formDefinitionId: form._id.toString(),
+      workflowDefinitionId: workflow._id.toString(),
+      formVersion: form.version,
+      workflowVersion: workflow.version,
+      defaultTitle: form.name,
+      requesterSnapshot: actor.requesterSnapshot,
+      formData: buildInitialRequestFormData(form.fields, actor.autoFillProfile),
+      systemAutoFillValues: {
+        REQUEST_CODE: '',
+        REQUEST_STATUS: REQUEST_STATUS_LABELS.DRAFT,
+      },
+      formSnapshot: this.snapshots.normalizeFormSnapshot(snapshot),
+    };
   }
 
   findOwn(userId: string, query: ListRequestsDto) {
@@ -125,8 +239,11 @@ export class RequestQueryService {
     return this.list(query, {});
   }
 
-  async findManaged(userId: string, query: ListRequestsDto) {
-    return this.list(query, await this.organizationScope.managedRequestFilter(userId));
+  async findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
+    const baseFilter = permissionKeys.includes('REQUESTS.VIEW_ALL')
+      ? {}
+      : await this.organizationScope.managedRequestFilter(userId);
+    return this.list(query, baseFilter);
   }
 
   async findOne(userId: string, id: string, permissionKeys: readonly string[]) {
@@ -162,24 +279,66 @@ export class RequestQueryService {
         }
       }
     }
-    const currentApprovalTaskId = await this.accessPolicy.currentApprovalTaskId(stored, userId, permissionKeys);
-    const definitionVersion = await this.getDefinitionVersion(stored);
-    return this.toDetail(
+    const [currentApprovalTaskId, definitionVersion, progressByRequest, currentApprovers] = await Promise.all([
+      this.accessPolicy.currentApprovalTaskId(stored, userId, permissionKeys),
+      this.getDefinitionVersion(stored),
+      loadApprovalProgressMap(this.approvalTasks, [stored]),
+      this.loadCurrentStepApprovers(stored),
+    ]);
+    let availableActions = this.accessPolicy.availableActions(
       stored,
-      this.accessPolicy.availableActions(
-        stored,
-        userId,
-        permissionKeys,
-        Boolean(currentApprovalTaskId),
-        definitionVersion,
-      ),
-      currentApprovalTaskId,
+      userId,
+      permissionKeys,
+      Boolean(currentApprovalTaskId),
       definitionVersion,
     );
+    if (availableActions.canRecreate && definitionVersion.currentForm) {
+      const currentForm = await this.forms
+        .findById(definitionVersion.currentForm.id)
+        .select({ settings: 1 })
+        .lean()
+        .exec();
+      if (currentForm?.settings?.accessScope === 'RESTRICTED') {
+        const [actorProfile, ancestorMap] = await Promise.all([
+          this.resolveActorAccessProfile(userId),
+          this.departmentAncestorMap(),
+        ]);
+        if (!canActorAccessForm(currentForm.settings, actorProfile, ancestorMap)) {
+          availableActions = { ...availableActions, canRecreate: false };
+        }
+      }
+    }
+    const detail = this.toDetail(
+      stored,
+      availableActions,
+      currentApprovalTaskId,
+      definitionVersion,
+      progressByRequest,
+      currentApprovers,
+    );
+    if (this.notificationsService) {
+      try {
+        const marked = await this.notificationsService.markRequestNotificationsRead(
+          userId,
+          id,
+          currentApprovalTaskId,
+        );
+        if (marked > 0) {
+          return { ...detail, markedNotificationsRead: marked };
+        }
+      } catch {
+        // Non-critical: failure to mark notifications read should not block viewing request details.
+      }
+    }
+    return detail;
   }
 
   async history(userId: string, id: string, permissionKeys: readonly string[]) {
-    const request = await this.requests.findById(id).select({ requesterUserId: 1, requesterSnapshot: 1 }).lean().exec();
+    const request = await this.requests
+      .findById(id)
+      .select({ requesterUserId: 1, requesterSnapshot: 1, notifiedUserIds: 1 })
+      .lean()
+      .exec();
     if (!request) throw this.accessPolicy.notFound();
     await this.accessPolicy.requireReadAccess(request as StoredRequest, userId, permissionKeys);
     return this.histories.find({ requestId: request._id })
@@ -244,7 +403,12 @@ export class RequestQueryService {
     if (query.formDefinitionId) filter.formDefinitionId = new Types.ObjectId(query.formDefinitionId);
     if (query.search) {
       const search = new RegExp(escapeRegExp(query.search), 'i');
-      filter.$or = [{ requestNo: search }, { title: search }];
+      filter.$or = [
+        { requestNo: search },
+        { title: search },
+        { 'requesterSnapshot.fullName': search },
+        { 'requesterSnapshot.employeeCode': search },
+      ];
     }
     if (query.dateFrom || query.dateTo) {
       const from = query.dateFrom ? new Date(query.dateFrom) : undefined;
@@ -263,9 +427,12 @@ export class RequestQueryService {
       this.requests.countDocuments(filter).exec(),
     ]);
     const storedItems = items as StoredRequest[];
-    const forms = await this.requestFormMap(storedItems);
+    const [forms, progressByRequest] = await Promise.all([
+      this.requestFormMap(storedItems),
+      loadApprovalProgressMap(this.approvalTasks, storedItems),
+    ]);
     return {
-      data: storedItems.map((item) => this.toSummary(item, forms)),
+      data: storedItems.map((item) => this.toSummary(item, forms, progressByRequest)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }
@@ -285,20 +452,27 @@ export class RequestQueryService {
   }
 
   private async requestFormMap(requests: readonly StoredRequest[]): Promise<Map<string, RequestFormSummary>> {
-    const missingIds = [...new Set(requests
-      .filter((request) => !this.formSummaryFromSnapshot(request.formSnapshot))
-      .map((request) => request.formDefinitionId.toString()))];
-    if (!missingIds.length) return new Map();
-    const forms = await this.forms.find({ _id: { $in: missingIds } })
-      .select({ code: 1, name: 1, version: 1 })
+    const formIds = [...new Set(requests.map((request) => request.formDefinitionId.toString()))];
+    if (!formIds.length) return new Map();
+    const forms = await this.forms.find({ _id: { $in: formIds } })
+      .select({ code: 1, name: 1, version: 1, groupId: 1 })
       .lean()
       .exec();
-    return new Map(forms.map((form) => [form._id.toString(), {
-      id: form._id.toString(),
-      code: form.code,
-      name: form.name,
-      version: form.version,
-    }]));
+    const groupIds = [...new Set(forms.flatMap((form) => form.groupId ? [form.groupId.toString()] : []))];
+    const groups = groupIds.length
+      ? await this.formGroups.find({ _id: { $in: groupIds } }).select({ name: 1 }).lean().exec()
+      : [];
+    const groupNames = new Map(groups.map((group) => [group._id.toString(), group.name]));
+    return new Map(forms.map((form) => {
+      const groupName = form.groupId ? groupNames.get(form.groupId.toString()) : undefined;
+      return [form._id.toString(), {
+        id: form._id.toString(),
+        code: form.code,
+        name: form.name,
+        version: form.version,
+        ...(groupName ? { groupName } : {}),
+      }];
+    }));
   }
 
   private formSummaryFromSnapshot(snapshot: Record<string, unknown> | undefined): RequestFormSummary | undefined {
@@ -308,13 +482,25 @@ export class RequestQueryService {
     return { id, code, name, version };
   }
 
-  private toSummary(request: StoredRequest, forms: ReadonlyMap<string, RequestFormSummary> = new Map()) {
-    const form = this.formSummaryFromSnapshot(request.formSnapshot) ?? forms.get(request.formDefinitionId.toString());
+  private toSummary(
+    request: StoredRequest,
+    forms: ReadonlyMap<string, RequestFormSummary> = new Map(),
+    progressByRequest: ReadonlyMap<string, ApprovalStepProgress> = new Map(),
+  ) {
+    const lookedUp = forms.get(request.formDefinitionId.toString());
+    const fromSnapshot = this.formSummaryFromSnapshot(request.formSnapshot);
+    const form = fromSnapshot
+      ? { ...fromSnapshot, ...(lookedUp?.groupName ? { groupName: lookedUp.groupName } : {}) }
+      : lookedUp;
+    const approvalProgress = progressByRequest.get(request._id.toString());
+    const displayStatusLabel = resolveRequestDisplayStatus(request, approvalProgress);
     return {
       id: request._id.toString(),
       requestNo: request.requestNo,
       title: request.title,
       status: request.status,
+      ...(displayStatusLabel ? { displayStatusLabel } : {}),
+      ...(approvalProgress && approvalProgress.totalCount > 1 ? { approvalProgress } : {}),
       formDefinitionId: request.formDefinitionId.toString(),
       formVersion: request.formVersion,
       ...(form ? { form } : {}),
@@ -330,16 +516,36 @@ export class RequestQueryService {
   }
 
   private currentStepName(request: StoredRequest): string | undefined {
-    if (!request.currentStepKey || !request.workflowSnapshot) return undefined;
-    const steps = (request.workflowSnapshot as { steps?: unknown }).steps;
-    if (!Array.isArray(steps)) return undefined;
-    const step = steps.find((item): item is { stepKey: string; name?: string } => (
-      typeof item === 'object'
-      && item !== null
-      && 'stepKey' in item
-      && (item as { stepKey?: unknown }).stepKey === request.currentStepKey
-    ));
-    return step && typeof step.name === 'string' ? step.name : undefined;
+    return findWorkflowSnapshotStep(request.workflowSnapshot, request.currentStepKey)?.name;
+  }
+
+  private async loadCurrentStepApprovers(request: StoredRequest): Promise<string[] | undefined> {
+    if (
+      request.status !== 'IN_PROGRESS'
+      || !request.currentStepKey
+      || request.currentStepRunNo === undefined
+      || !this.approvalTasks
+      || typeof this.approvalTasks.find !== 'function'
+    ) {
+      return undefined;
+    }
+    const pendingTasks = await this.approvalTasks
+      .find({
+        requestId: request._id,
+        stepKey: request.currentStepKey,
+        stepRunNo: request.currentStepRunNo,
+        status: 'PENDING',
+      })
+      .select({ assigneeSnapshot: 1 })
+      .sort({ assignedAt: 1, _id: 1 })
+      .lean()
+      .exec();
+    const names = [...new Set(
+      pendingTasks
+        .map((task) => task.assigneeSnapshot?.fullName?.trim())
+        .filter((name): name is string => Boolean(name)),
+    )];
+    return names.length ? names : undefined;
   }
 
   private toDetail(
@@ -347,24 +553,25 @@ export class RequestQueryService {
     availableActions: AvailableActions,
     currentApprovalTaskId?: string,
     definitionVersion: RequestDefinitionVersion = { status: 'SNAPSHOT_LOCKED' },
+    progressByRequest: ReadonlyMap<string, ApprovalStepProgress> = new Map(),
+    currentApprovers?: readonly string[],
   ) {
-    const currentStepName = this.currentStepName(request);
+    const summary = this.toSummary(request, undefined, progressByRequest);
     const statusLabel = REQUEST_STATUS_LABELS[request.status];
     return {
-      ...this.toSummary(request),
+      ...summary,
       workflowDefinitionId: request.workflowDefinitionId.toString(),
       workflowVersion: request.workflowVersion,
       formData: request.formData,
       systemAutoFillValues: {
         REQUEST_CODE: request.requestNo,
-        REQUEST_STATUS: currentStepName
-          ? `${statusLabel} · ${currentStepName}`
-          : statusLabel,
+        REQUEST_STATUS: statusLabel,
       },
       formSnapshot: this.snapshots.normalizeFormSnapshot(request.formSnapshot),
       workflowSnapshot: request.workflowSnapshot,
       currentStepKey: request.currentStepKey,
       currentStepRunNo: request.currentStepRunNo,
+      ...(currentApprovers?.length ? { currentApprovers } : {}),
       revisionRound: request.revisionRound,
       historySequence: request.historySequence,
       cancelledAt: request.cancelledAt,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError } from '../services/api-client'
 import { createJobTitleFromApi, deleteJobTitleFromApi, getJobTitleAuditLogs, getJobTitleByIdFromApi, updateJobTitleFromApi, type JobTitleAuditLog } from '../services/master-data.service'
@@ -19,7 +19,6 @@ interface JobTitleFormProps {
   onDeleted?: () => void
   canUpdateJobTitle?: boolean
   canDeleteJobTitle?: boolean
-  canChangeStatus?: boolean
 }
 
 type JobTitleField = 'name' | 'code'
@@ -33,7 +32,7 @@ function validate(form: JobTitleInput): FieldErrors {
   else if (form.name.trim().length > 120) errors.name = 'Tên chức danh không được vượt quá 120 ký tự.'
 
   if (!form.code.trim()) errors.code = 'Mã chức danh là bắt buộc.'
-  else if (!/^[A-Z0-9_]+$/.test(form.code.trim())) errors.code = 'Mã chỉ gồm A-Z, 0-9 và dấu gạch dưới.'
+  else if (!/^[A-Z0-9_]+$/.test(form.code.trim())) errors.code = 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.'
   else if (form.code.trim().length > 40) errors.code = 'Mã chức danh không được vượt quá 40 ký tự.'
   return errors
 }
@@ -46,7 +45,7 @@ function auditChangeDetails(log: JobTitleAuditLog): string[] {
   ])
 }
 
-export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, onDeleted, canUpdateJobTitle = false, canDeleteJobTitle = false, canChangeStatus = false }: JobTitleFormProps) {
+export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, onDeleted, canUpdateJobTitle = false, canDeleteJobTitle = false }: JobTitleFormProps) {
   const isEdit = Boolean(jobTitleId)
   const [form, setForm] = useState<JobTitleInput>(initialForm)
   const [original, setOriginal] = useState<JobTitleInput>(initialForm)
@@ -62,10 +61,11 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [auditLogs, setAuditLogs] = useState<JobTitleAuditLog[]>([])
   const [visibleLogs, setVisibleLogs] = useState(5)
+  const codeInputRef = useRef<HTMLInputElement>(null)
+  const nameInputRef = useRef<HTMLInputElement>(null)
 
   const validation = useMemo(() => validate(form), [form])
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(original), [form, original])
-  const isValid = Object.keys(validation).length === 0
 
   async function load() {
     if (!jobTitleId) return
@@ -137,6 +137,11 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
     setFormError(hasErrors ? 'Vui lòng nhập đầy đủ các thông tin bắt buộc.' : '')
     if (hasErrors) {
       setValidationToast('Vui lòng nhập đầy đủ các thông tin bắt buộc.')
+      window.requestAnimationFrame(() => {
+        const target = nextErrors.code ? codeInputRef.current : nameInputRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        target?.focus()
+      })
       return
     }
     if (isSaving) return
@@ -147,7 +152,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
         await updateJobTitleFromApi(jobTitleId, {
           code: form.code,
           name: form.name,
-          ...(canChangeStatus && form.isActive !== original.isActive ? { isActive: form.isActive } : {}),
+          ...(form.isActive !== original.isActive ? { isActive: form.isActive } : {}),
         })
         const next = { ...form, code: form.code.trim().toUpperCase(), name: form.name.trim() }
         setForm(next)
@@ -181,7 +186,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
       else onSaved()
     } catch (error) {
       setShowDeleteConfirm(false)
-      setFormError(error instanceof Error ? error.message : 'Không thể xóa chức danh. Vui lòng thử lại.')
+      setValidationToast(error instanceof Error ? error.message : 'Không thể xóa chức danh. Vui lòng thử lại.')
     } finally {
       setIsSaving(false)
     }
@@ -198,7 +203,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
     ? isEditing
       ? <><button className="secondary-button compact-button" type="button" disabled={isSaving} onClick={cancelEditing}>Hủy</button><button className="primary-button compact-button" type="submit" form="job-title-form" disabled={!isDirty || isSaving}>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</button></>
       : <><button className="secondary-button compact-button" type="button" onClick={requestBack} disabled={isSaving}>← Quay lại</button>{canUpdateJobTitle && <button className="secondary-button compact-button" type="button" onClick={() => setIsEditing(true)} disabled={isSaving}>Chỉnh sửa</button>}{canDeleteJobTitle && <button className="danger-outline-button compact-button" type="button" onClick={() => setShowDeleteConfirm(true)} disabled={isSaving}>Xóa</button>}</>
-    : <><button className="secondary-button compact-button" type="button" onClick={requestBack} disabled={isSaving}>Hủy</button><button className="primary-button compact-button" type="submit" form="job-title-form" disabled={!isValid || !isDirty || isSaving}>{isSaving ? 'Đang lưu...' : 'Lưu'}</button></>
+    : <><button className="secondary-button compact-button" type="button" onClick={requestBack} disabled={isSaving}>Hủy</button><button className="primary-button compact-button" type="submit" form="job-title-form" disabled={isSaving}>{isSaving ? 'Đang lưu...' : 'Lưu'}</button></>
 
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng chức danh"><button className="breadcrumb-link" type="button" onClick={requestBack}>Chức danh</button><span aria-hidden="true">/</span><strong>{breadcrumbLabel}</strong></nav>
@@ -206,7 +211,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
     <SurfaceCard className={isEdit ? 'department-info-card job-title-form-card' : 'job-title-form-card'}>
       <div className={isEdit ? 'department-info-heading' : 'job-title-form-heading'}><h2>Thông tin chức danh</h2></div>
       <form id="job-title-form" className={isEdit ? 'job-title-form job-title-detail-form' : 'job-title-form'} onSubmit={(event) => void submit(event)} noValidate>
-        {isEdit && !isEditing ? <div className="job-title-detail-grid"><div><span>Mã chức danh</span><strong>{original.code}</strong></div><div><span>Tên chức danh</span><strong>{original.name}</strong></div><div className="job-title-status-field"><span>Trạng thái</span><ActiveStatusBadge isActive={original.isActive} /></div></div> : <><label className="job-title-form-field"><span className="required-field-label">Mã chức danh</span><input value={form.code} onChange={(event) => updateText('code', event.target.value)} onBlur={() => blurField('code')} aria-invalid={Boolean(touched.code && errors.code)} />{touched.code && errors.code && <small className="job-title-form-error">{errors.code}</small>}</label><label className="job-title-form-field"><span className="required-field-label">Tên chức danh</span><input value={form.name} onChange={(event) => updateText('name', event.target.value)} onBlur={() => blurField('name')} aria-invalid={Boolean(touched.name && errors.name)} />{touched.name && errors.name && <small className="job-title-form-error">{errors.name}</small>}</label><div className="job-title-form-field job-title-status-field"><span>Trạng thái</span>{isEdit && !canChangeStatus ? <ActiveStatusBadge isActive={form.isActive} /> : <FilterSelect ariaLabel="Trạng thái chức danh" value={String(form.isActive)} options={statusOptions} onChange={(value) => { setForm((current) => ({ ...current, isActive: value === 'true' })); setFormError('') }} disabled={isSaving} />}</div></>}
+        {isEdit && !isEditing ? <div className="job-title-detail-grid"><div><span>Mã chức danh</span><strong>{original.code}</strong></div><div><span>Tên chức danh</span><strong>{original.name}</strong></div><div className="job-title-status-field"><span>Trạng thái</span><ActiveStatusBadge isActive={original.isActive} /></div></div> : <><label className="job-title-form-field"><span className="required-field-label">Mã chức danh</span><input ref={codeInputRef} value={form.code} onChange={(event) => updateText('code', event.target.value)} onBlur={() => blurField('code')} aria-invalid={Boolean(touched.code && errors.code)} />{touched.code && errors.code && <small className="job-title-form-error">{errors.code}</small>}</label><label className="job-title-form-field"><span className="required-field-label">Tên chức danh</span><input ref={nameInputRef} value={form.name} onChange={(event) => updateText('name', event.target.value)} onBlur={() => blurField('name')} aria-invalid={Boolean(touched.name && errors.name)} />{touched.name && errors.name && <small className="job-title-form-error">{errors.name}</small>}</label><div className="job-title-form-field job-title-status-field"><span>Trạng thái</span><FilterSelect ariaLabel="Trạng thái chức danh" value={String(form.isActive)} options={statusOptions} onChange={(value) => { setForm((current) => ({ ...current, isActive: value === 'true' })); setFormError('') }} disabled={isSaving} /></div></>}
         {formError && <p className="job-title-form-server-error" role="alert">{formError}</p>}
       </form>
     </SurfaceCard>

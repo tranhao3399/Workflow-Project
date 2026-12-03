@@ -16,10 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionGuard } from '../common/authorization/permission.guard.js';
-import {
-  RequireBodyPermissions,
-  RequirePermissions,
-} from '../common/authorization/require-permissions.decorator.js';
+import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { CreateEmployeeDto } from './dto/create-employee.dto.js';
 import { EmployeeIdParamDto } from './dto/employee-id-param.dto.js';
@@ -119,6 +116,17 @@ export class EmployeesController {
     return dataResponse(await this.employeesService.getNextEmployeeCode());
   }
 
+  @Get('manager-options')
+  @RequirePermissions({ any: ['EMPLOYEE.CREATE', 'EMPLOYEE.UPDATE'] })
+  @ApiOperation({
+    summary: 'Danh sách nhân viên đủ quyền làm quản lý trực tiếp',
+    description: 'Chỉ trả về nhân viên đang hoạt động có tài khoản chứa quyền APPROVALS.HANDLE.',
+  })
+  @ApiOkResponse({ description: 'Danh sách quản lý trực tiếp khả dụng.', type: ApiDataResponseDto })
+  async managerOptions() {
+    return dataResponse(await this.employeesService.findManagerOptions());
+  }
+
   @Post()
   @RequirePermissions('EMPLOYEE.CREATE')
   @ApiOperation({
@@ -169,11 +177,9 @@ export class EmployeesController {
 
   @Patch(':id')
   @RequirePermissions('EMPLOYEE.UPDATE')
-  @RequireBodyPermissions({ isActive: 'EMPLOYEE.CHANGE_STATUS' })
   @ApiOperation({
     summary: 'Cập nhật nhân viên',
-    description:
-      'Yêu cầu quyền: EMPLOYEE.UPDATE. Sửa isActive cần EMPLOYEE.CHANGE_STATUS.',
+    description: 'Yêu cầu quyền: EMPLOYEE.UPDATE.',
   })
   @ApiParam({
     name: 'id',
@@ -199,10 +205,10 @@ export class EmployeesController {
   }
 
   @Patch(':id/status')
-  @RequirePermissions('EMPLOYEE.CHANGE_STATUS')
+  @RequirePermissions('EMPLOYEE.UPDATE')
   @ApiOperation({
     summary: 'Đổi trạng thái nhân viên',
-    description: 'Yêu cầu quyền: EMPLOYEE.CHANGE_STATUS.',
+    description: 'Yêu cầu quyền: EMPLOYEE.UPDATE.',
   })
   @ApiParam({
     name: 'id',
@@ -229,7 +235,7 @@ export class EmployeesController {
   }
 
   @Post(':id/avatar')
-  @RequirePermissions('EMPLOYEE.UPLOAD_AVATAR')
+  @RequirePermissions('EMPLOYEE.UPDATE')
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
@@ -239,7 +245,7 @@ export class EmployeesController {
   @ApiOperation({
     summary: 'Tải ảnh đại diện',
     description:
-      'Yêu cầu quyền: EMPLOYEE.UPLOAD_AVATAR. Chỉ nhận JPG hoặc PNG, tối đa 2 MB.',
+      'Yêu cầu quyền: EMPLOYEE.UPDATE. Chỉ nhận JPG hoặc PNG, tối đa 2 MB.',
   })
   @ApiParam({
     name: 'id',
@@ -277,10 +283,10 @@ export class EmployeesController {
   }
 
   @Delete(':id/avatar')
-  @RequirePermissions('EMPLOYEE.UPLOAD_AVATAR')
+  @RequirePermissions('EMPLOYEE.UPDATE')
   @ApiOperation({
     summary: 'Xóa ảnh đại diện',
-    description: 'Yêu cầu quyền: EMPLOYEE.UPLOAD_AVATAR.',
+    description: 'Yêu cầu quyền: EMPLOYEE.UPDATE.',
   })
   @ApiParam({
     name: 'id',

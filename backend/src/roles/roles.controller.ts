@@ -4,7 +4,6 @@ import { PermissionGuard } from '../common/authorization/permission.guard.js';
 import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { CreateRoleDto, ListRolesDto, PermissionRegistryItemResponseDto, RoleDataResponseDto, RoleIdParamDto, RoleResponseDto, UpdateRoleDto, UpdateRoleStatusDto } from './dto/role.dto.js';
-import { RoleUpdatePermissionsGuard } from './guards/role-update-permissions.guard.js';
 import { RolesService } from './roles.service.js';
 import { dataResponse } from '../common/http/api-response.js';
 import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
@@ -52,8 +51,7 @@ export class RolesController {
 
   @Patch(':id')
   @RequirePermissions('ROLE.UPDATE')
-  @UseGuards(RoleUpdatePermissionsGuard)
-  @ApiOperation({ summary: 'Cập nhật vai trò', description: 'Yêu cầu quyền: ROLE.UPDATE. Sửa permissionKeys cần ROLE.MANAGE_PERMISSIONS; sửa isActive cần ROLE.CHANGE_STATUS.' })
+  @ApiOperation({ summary: 'Cập nhật vai trò', description: 'Yêu cầu quyền: ROLE.UPDATE (bao gồm cập nhật tên, trạng thái và danh sách quyền).' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của vai trò.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateRoleDto })
   @ApiOkResponse({ description: 'Vai trò sau cập nhật.', type: RoleDataResponseDto })
@@ -63,8 +61,8 @@ export class RolesController {
   async update(@Req() request: RequestWithContext, @Param() params: RoleIdParamDto, @Body() input: UpdateRoleDto) { return dataResponse(await this.service.update(request, params.id, input)); }
 
   @Patch(':id/status')
-  @RequirePermissions('ROLE.CHANGE_STATUS')
-  @ApiOperation({ summary: 'Đổi trạng thái vai trò', description: 'Yêu cầu quyền: ROLE.CHANGE_STATUS. Không thể ngưng Role ADMIN hoạt động cuối cùng.' })
+  @RequirePermissions('ROLE.UPDATE')
+  @ApiOperation({ summary: 'Đổi trạng thái vai trò', description: 'Yêu cầu quyền: ROLE.UPDATE. Không thể ngưng Role ADMIN hoạt động cuối cùng.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của vai trò.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateRoleStatusDto })
   @ApiOkResponse({ description: 'Vai trò sau đổi trạng thái.', type: RoleDataResponseDto })

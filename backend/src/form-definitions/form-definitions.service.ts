@@ -3,12 +3,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { Department } from '../departments/schemas/department.schema.js';
+import { Position } from '../positions/schemas/position.schema.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -43,7 +46,35 @@ export class FormDefinitionsService {
     private readonly validator: DynamicFormValidatorService,
     private readonly formGroups: FormGroupsService,
     private readonly auditLogs: AuditLogService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
+    @Optional() @InjectModel(Position.name) private readonly positions?: Model<Position>,
   ) {}
+
+  async referenceData() {
+    const [departments, positions] = await Promise.all([
+      this.departments
+        ? this.departments.find({ isActive: true }).select({ code: 1, name: 1, unitType: 1, parentId: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec()
+        : Promise.resolve([]),
+      this.positions
+        ? this.positions.find({ isActive: true }).select({ code: 1, name: 1, departmentId: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec()
+        : Promise.resolve([]),
+    ]);
+    return {
+      departments: departments.map((department) => ({
+        id: department._id.toString(),
+        code: department.code,
+        name: department.name,
+        ...(department.unitType ? { unitType: department.unitType } : {}),
+        ...(department.parentId ? { parentId: department.parentId.toString() } : {}),
+      })),
+      positions: positions.map((position) => ({
+        id: position._id.toString(),
+        code: position.code,
+        name: position.name,
+      })),
+    };
+  }
 
   async findAll(query: ListFormDefinitionsDto) {
     const filter: Record<string, unknown> = {};
@@ -63,12 +94,13 @@ export class FormDefinitionsService {
       this.forms.find(filter).sort(sort).skip(skip).limit(query.limit).lean().exec(),
       this.forms.countDocuments(filter).exec(),
     ]);
-    const [actorNames, groups] = await Promise.all([
+    const [actorNames, groups, requestFormIds] = await Promise.all([
       this.resolveActorNames(items as StoredFormDefinition[]),
       this.resolveGroups(items as StoredFormDefinition[]),
+      this.resolveRequestFormIds(items as StoredFormDefinition[]),
     ]);
     return {
-      data: items.map((item) => this.toResponse(item as StoredFormDefinition, actorNames, groups)),
+      data: items.map((item) => this.toResponse(item as StoredFormDefinition, actorNames, groups, requestFormIds)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }
@@ -76,11 +108,12 @@ export class FormDefinitionsService {
   async findOne(id: string) {
     const item = await this.forms.findById(id).lean().exec();
     if (!item) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-    const [actorNames, groups] = await Promise.all([
+    const [actorNames, groups, requestFormIds] = await Promise.all([
       this.resolveActorNames([item as StoredFormDefinition]),
       this.resolveGroups([item as StoredFormDefinition]),
+      this.resolveRequestFormIds([item as StoredFormDefinition]),
     ]);
-    return this.toResponse(item as StoredFormDefinition, actorNames, groups);
+    return this.toResponse(item as StoredFormDefinition, actorNames, groups, requestFormIds);
   }
 
   async create(request: RequestWithContext, input: CreateFormDefinitionDto) {
@@ -255,6 +288,108 @@ export class FormDefinitionsService {
     return this.toResponse(item, new Map(), groups);
   }
 
+  async revertToDraft(request: RequestWithContext, id: string) {
+    const actorId = this.actorId(request);
+    const updatedForm = await this.inOptionalTransaction(async (session) => {
+      const querySession = session ?? null;
+      const form = await this.forms.findById(id).session(querySession).exec();
+      if (!form) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+      if (form.status !== 'PUBLISHED') {
+        throw new ConflictException({
+          code: 'FORM_NOT_PUBLISHED',
+          message: 'Chỉ biểu mẫu đang ở trạng thái PUBLISHED mới có thể thu hồi về nháp để sửa.',
+        });
+      }
+
+      if (await this.requests.exists({ formDefinitionId: form._id }).session(querySession).exec()) {
+        throw new ConflictException({
+          code: 'FORM_HAS_REQUESTS',
+          message: 'Biểu mẫu đã phát sinh phiếu (bao gồm bản nháp), không thể thu hồi về nháp. Hãy tạo phiên bản chỉnh sửa mới.',
+        });
+      }
+
+      if (await this.forms.exists({ code: form.code, status: 'DRAFT', _id: { $ne: form._id } }).session(querySession).exec()) {
+        throw new ConflictException({
+          code: 'DRAFT_ALREADY_EXISTS',
+          message: 'Mã biểu mẫu này đã có một phiên bản DRAFT đang chỉnh sửa.',
+        });
+      }
+
+      const workflow = await this.workflows
+        .findOne({ formDefinitionId: form._id, status: 'PUBLISHED' })
+        .session(querySession)
+        .exec();
+
+      if (workflow) {
+        if (await this.requests.exists({ workflowDefinitionId: workflow._id }).session(querySession).exec()) {
+          throw new ConflictException({
+            code: 'FORM_HAS_REQUESTS',
+            message: 'Quy trình liên kết đã phát sinh phiếu (bao gồm bản nháp), không thể thu hồi về nháp.',
+          });
+        }
+        if (await this.workflows.exists({
+          $or: [{ code: workflow.code }, { formDefinitionId: form._id }],
+          status: 'DRAFT',
+          _id: { $ne: workflow._id },
+        }).session(querySession).exec()) {
+          throw new ConflictException({
+            code: 'DRAFT_ALREADY_EXISTS',
+            message: 'Quy trình liên kết đã có một phiên bản DRAFT đang chỉnh sửa.',
+          });
+        }
+      }
+
+      form.status = 'DRAFT';
+      form.publishedAt = undefined;
+      form.publishedBy = undefined;
+      form.updatedBy = actorId;
+      try {
+        await form.save(session ? { session } : {});
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
+        throw error;
+      }
+
+      if (workflow) {
+        workflow.status = 'DRAFT';
+        workflow.publishedAt = undefined;
+        workflow.publishedBy = undefined;
+        workflow.updatedBy = actorId;
+        try {
+          await workflow.save(session ? { session } : {});
+        } catch (error) {
+          if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
+          throw error;
+        }
+      }
+
+      await this.auditLogs.record(request, {
+        action: 'FORM.REVERTED_TO_DRAFT',
+        description: 'Đã thu hồi biểu mẫu (và quy trình liên kết nếu có) từ PUBLISHED về DRAFT để chỉnh sửa.',
+        outcome: AuditOutcome.SUCCESS,
+        resource: {
+          type: 'FORM_DEFINITION',
+          id: form._id.toString(),
+          code: form.code,
+          name: form.name,
+        },
+        changes: {
+          before: { status: 'PUBLISHED' },
+          after: { status: 'DRAFT' },
+        },
+        metadata: {
+          version: form.version,
+          ...(workflow ? { revertedWorkflowDefinitionId: workflow._id.toString() } : {}),
+        },
+      }, session);
+
+      return form;
+    });
+
+    const groups = await this.resolveGroups([updatedForm]);
+    return this.toResponse(updatedForm, new Map(), groups);
+  }
+
   async clone(request: RequestWithContext, id: string, input: CloneFormDefinitionDto) {
     const source = await this.forms.findById(id).exec();
     if (!source) throw new NotFoundException('Không tìm thấy biểu mẫu nguồn.');
@@ -264,7 +399,9 @@ export class FormDefinitionsService {
     const latestVersion = await this.forms.findOne({ code: source.code }).sort({ version: -1 }).select({ version: 1 }).lean().exec();
     const sourceData = source.toObject();
     const nextFields = this.validator.ensureSystemRequestFields(sourceData.fields);
-    this.validator.assertDefinitionValid(nextFields);
+    const nextSettings = this.normalizeSettings(sourceData.settings);
+    if (nextSettings) this.validator.assertDefinitionValid(nextFields, nextSettings);
+    else this.validator.assertDefinitionValid(nextFields);
     this.validator.assertSystemRequestFieldsValid(nextFields);
     try {
       const cloned = await this.forms.create({
@@ -320,7 +457,9 @@ export class FormDefinitionsService {
 
     const sourceData = source.toObject();
     const fields = this.validator.ensureSystemRequestFields(sourceData.fields);
-    this.validator.assertDefinitionValid(fields);
+    const nextSettings = this.normalizeSettings(sourceData.settings);
+    if (nextSettings) this.validator.assertDefinitionValid(fields, nextSettings);
+    else this.validator.assertDefinitionValid(fields);
     this.validator.assertSystemRequestFieldsValid(fields);
 
     try {
@@ -466,6 +605,7 @@ export class FormDefinitionsService {
     item: StoredFormDefinition | FormDefinitionDocument,
     actorNames: ReadonlyMap<string, string> = new Map(),
     groups: ReadonlyMap<string, { id: string; code: string; name: string; isActive: boolean }> = new Map(),
+    requestFormIds: ReadonlySet<string> = new Set(),
   ) {
     const creatorId = item.createdBy?.toString();
     const updaterId = item.updatedBy?.toString();
@@ -479,6 +619,7 @@ export class FormDefinitionsService {
       ...(item.category ? { category: item.category } : {}),
       ...(item.description ? { description: item.description } : {}),
       status: item.status,
+      hasRequests: item.status === 'PUBLISHED' ? requestFormIds.has(item._id.toString()) : false,
       fields: this.validator.ensureSystemRequestFields(item.fields),
       settings: item.settings,
       ...(item.previousVersionId ? { previousVersionId: item.previousVersionId.toString() } : {}),
@@ -487,6 +628,31 @@ export class FormDefinitionsService {
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };
+  }
+
+  private async resolveRequestFormIds(
+    items: readonly (Pick<StoredFormDefinition, '_id' | 'status'>)[],
+  ): Promise<Set<string>> {
+    const publishedIds = items.filter((item) => item.status === 'PUBLISHED').map((item) => item._id);
+    if (!publishedIds.length) return new Set();
+    const matched = await this.requests.distinct('formDefinitionId', {
+      formDefinitionId: { $in: publishedIds },
+    }).exec();
+    return new Set(matched.map((id) => id.toString()));
+  }
+
+  private async inOptionalTransaction<T>(work: (session?: ClientSession) => Promise<T>): Promise<T> {
+    if (!this.connection?.startSession) return work(undefined);
+    const session = await this.connection.startSession();
+    try {
+      let result: T | undefined;
+      await session.withTransaction(async () => {
+        result = await work(session);
+      });
+      return result as T;
+    } finally {
+      await session.endSession();
+    }
   }
 
   private async resolveActorNames(items: readonly StoredFormDefinition[]): Promise<Map<string, string>> {
@@ -528,6 +694,17 @@ export class FormDefinitionsService {
   ): Partial<FormDefinition['settings']> | undefined {
     if (!this.isRecord(settings)) return undefined;
     const plain = { ...settings };
+    plain.allowCancelAfterSubmit = false;
+    delete plain.allowedPositionIds;
+    if (plain.accessScope === 'RESTRICTED') {
+      plain.accessScope = 'RESTRICTED';
+      plain.allowedDepartmentIds = Array.isArray(plain.allowedDepartmentIds)
+        ? [...new Set(plain.allowedDepartmentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim()))]
+        : [];
+    } else {
+      plain.accessScope = 'ALL';
+      delete plain.allowedDepartmentIds;
+    }
     const leaveDeduction = this.isRecord(plain.leaveDeduction) ? plain.leaveDeduction : undefined;
     if (leaveDeduction) {
       if (leaveDeduction.enabled === true) {
@@ -535,7 +712,7 @@ export class FormDefinitionsService {
         plain.leaveDeduction = {
           enabled: true,
           ...(fieldKey ? { fieldKey } : {}),
-          allowNegative: leaveDeduction.allowNegative === true,
+          allowNegative: false,
         };
       } else {
         plain.leaveDeduction = {

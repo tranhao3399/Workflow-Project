@@ -18,6 +18,7 @@ interface RoleDetailPageProps {
   onSaved: () => void
   canUpdateRole: boolean
   canDeleteRole: boolean
+  canViewAuditLogs: boolean
 }
 
 interface RoleFormState {
@@ -52,29 +53,26 @@ const moduleDisplayOrder: Record<string, number> = {
   FORM_BUILDER: 10,
   WORKFLOW_BUILDER: 20,
   REQUESTS: 30,
-  APPROVALS: 40,
-  DASHBOARD: 50,
-  NOTIFICATION: 60,
   EMPLOYEE: 10,
   DEPARTMENT: 20,
   JOB_TITLE: 30,
-  POSITION: 40,
   USER: 10,
   ROLE: 20,
   WORKSPACE_MODULE: 30,
   AUDIT_LOG: 40,
+  NOTIFICATION: 50,
 }
 
 const emptyForm: RoleFormState = {
   name: '',
   key: '',
-  permissionKeys: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW'],
+  permissionKeys: [],
   isActive: true,
 }
 
 function groupForModule(moduleKey: string): PermissionGroup {
-  if (moduleKey === 'FORM_BUILDER' || moduleKey === 'WORKFLOW_BUILDER' || moduleKey === 'REQUESTS' || moduleKey === 'APPROVALS' || moduleKey === 'DASHBOARD' || moduleKey === 'NOTIFICATION') return 'PROCESS_OPERATIONS'
-  if (moduleKey === 'EMPLOYEE' || moduleKey === 'DEPARTMENT' || moduleKey === 'JOB_TITLE' || moduleKey === 'POSITION') return 'ORGANIZATION'
+  if (moduleKey === 'FORM_BUILDER' || moduleKey === 'WORKFLOW_BUILDER' || moduleKey === 'REQUESTS') return 'PROCESS_OPERATIONS'
+  if (moduleKey === 'EMPLOYEE' || moduleKey === 'DEPARTMENT' || moduleKey === 'JOB_TITLE') return 'ORGANIZATION'
   return 'SYSTEM_ADMINISTRATION'
 }
 
@@ -97,10 +95,10 @@ function toForm(role: RoleRecord): RoleFormState {
 
 function validate(form: RoleFormState, canEditKey: boolean): FieldErrors {
   const errors: FieldErrors = {}
-  if (!form.name.trim()) errors.name = 'Tên vai trò không được để trống.'
+  if (!form.name.trim()) errors.name = 'Tên vai trò là bắt buộc.'
   else if (form.name.trim().length > 100) errors.name = 'Tên vai trò không được vượt quá 100 ký tự.'
-  if (canEditKey && !form.key.trim()) errors.key = 'Mã vai trò không được để trống.'
-  else if (canEditKey && !/^[A-Z][A-Z0-9_]*$/.test(form.key.trim())) errors.key = 'Mã vai trò phải bắt đầu bằng chữ in hoa và chỉ gồm A-Z, 0-9 hoặc dấu gạch dưới.'
+  if (canEditKey && !form.key.trim()) errors.key = 'Mã vai trò là bắt buộc.'
+  else if (canEditKey && !/^[A-Z][A-Z0-9_]*$/.test(form.key.trim())) errors.key = 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.'
   return errors
 }
 
@@ -135,7 +133,7 @@ function StaticPermissionMark({ granted, partial = false }: { granted: boolean; 
   return <span className={granted ? 'role-matrix-readonly-check is-granted' : partial ? 'role-matrix-readonly-check is-partial' : 'role-matrix-readonly-check'} aria-label={label}>{granted ? '✓' : partial ? '−' : ''}</span>
 }
 
-export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpdateRole, canDeleteRole }: RoleDetailPageProps) {
+export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpdateRole, canDeleteRole, canViewAuditLogs }: RoleDetailPageProps) {
   const isCreating = !roleId
   const [role, setRole] = useState<RoleRecord | null>(null)
   const [registry, setRegistry] = useState<PermissionDefinition[] | null>(null)
@@ -189,13 +187,20 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
   const grantedModuleCount = modules.filter((module) => module.permissions.some((permission) => selectedKeys.has(permission.key))).length
 
   async function loadActivity(page: number, replace = false) {
-    if (!roleId) return
+    if (!roleId || !canViewAuditLogs) {
+      setActivity([])
+      setHasMoreActivity(false)
+      return
+    }
     setIsLoadingActivity(true)
     try {
       const result = await getRoleAuditLogs(roleId, page)
       setActivity((current) => replace ? result.items : [...current, ...result.items])
       setActivityPage(page)
       setHasMoreActivity(result.hasMore)
+    } catch {
+      if (replace) setActivity([])
+      setHasMoreActivity(false)
     } finally {
       setIsLoadingActivity(false)
     }
@@ -320,6 +325,12 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
     if (hasErrors) {
       setToastIsError(true)
       setSuccessMessage('Vui lòng nhập đầy đủ các thông tin bắt buộc.')
+      const formElement = event.currentTarget
+      window.requestAnimationFrame(() => {
+        const firstInvalid = formElement.querySelector<HTMLElement>('[aria-invalid="true"]')
+        firstInvalid?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        firstInvalid?.focus()
+      })
     }
     if (Object.keys(nextErrors).length || isSaving || !isDirty) return
     if (!isCreating && role?.isActive && !form.isActive) {
@@ -396,7 +407,7 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
     <section className="department-detail-summary role-detail-summary">
       <div className="department-detail-summary-main"><h1>{roleName}</h1></div>
       <div className="department-detail-actions">
-        {isEditing ? <><button className="secondary-button compact-button" type="button" disabled={isSaving} onClick={cancelEditing}>Hủy</button><button className="primary-button compact-button" type="submit" form="role-form" disabled={!isDirty || isSaving}>{isSaving ? 'Đang lưu...' : isCreating ? 'Lưu' : 'Lưu thay đổi'}</button></> : <><button className="secondary-button compact-button" type="button" onClick={requestBack}>← Quay lại</button>{canUpdateRole && <button className="secondary-button compact-button" type="button" onClick={() => setIsEditing(true)}>Chỉnh sửa</button>}{canDeleteRole && <button className="danger-outline-button compact-button" type="button" onClick={() => setShowDeleteConfirm(true)} disabled={isSaving}>Xóa</button>}</>}
+        {isEditing ? <><button className="secondary-button compact-button" type="button" disabled={isSaving} onClick={cancelEditing}>Hủy</button><button className="primary-button compact-button" type="submit" form="role-form" disabled={(!isCreating && !isDirty) || isSaving}>{isSaving ? 'Đang lưu...' : isCreating ? 'Lưu' : 'Lưu thay đổi'}</button></> : <><button className="secondary-button compact-button" type="button" onClick={requestBack}>← Quay lại</button>{canUpdateRole && <button className="secondary-button compact-button" type="button" onClick={() => setIsEditing(true)}>Chỉnh sửa</button>}{canDeleteRole && <button className="danger-outline-button compact-button" type="button" onClick={() => setShowDeleteConfirm(true)} disabled={isSaving}>Xóa</button>}</>}
       </div>
     </section>
     <form id="role-form" onSubmit={requestSave} noValidate>
@@ -470,13 +481,13 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
                               <header className="role-permission-card-header">
                                 <h3>{module.label}</h3>
                                 <label className={isEditing ? 'role-module-activate-toggle' : 'role-module-activate-toggle is-readonly'}>
-                                  <span>Kích hoạt</span>
+                                  <span>Chọn tất cả</span>
                                   <input
                                     className="visually-hidden"
                                     type="checkbox"
                                     checked={allModuleSelected}
                                     disabled={!isEditing}
-                                    aria-label={`Kích hoạt ${module.label}`}
+                                    aria-label={`Chọn tất cả quyền ${module.label}`}
                                     onChange={(event) => updateModulePermissions(module, event.target.checked)}
                                   />
                                   <span className="role-module-activate-switch" aria-hidden="true">

@@ -11,6 +11,8 @@ export interface DashboardRequest {
   requester: string
   department: string
   status: RequestStatus
+  displayStatusLabel?: string
+  currentStepName?: string
   submittedAt?: string
   updatedAt: string
 }
@@ -35,6 +37,33 @@ export interface DashboardMetric {
   description: string
   tone: 'neutral' | 'warning' | 'success' | 'danger'
   target?: NavigationKey
+  filter?: Record<string, string>
+}
+
+export interface DashboardWorkflowGovernance {
+  canViewRequests: boolean
+  runningRequests: number
+  overdueSlaRequests: number
+  canViewForms: boolean
+  publishedForms: number
+  draftForms: number
+  canViewWorkflows: boolean
+  publishedWorkflows: number
+  draftWorkflows: number
+}
+
+export interface DashboardHrSummary {
+  activeEmployees: number
+  newEmployeesThisMonth: number
+  unlinkedEmployees: number
+}
+
+export interface DashboardSystemSummary {
+  canViewUsers: boolean
+  activeUsers: number
+  unlinkedUsers: number
+  canViewAudit: boolean
+  failedLogins24h: number
 }
 
 export interface DashboardEmployee {
@@ -52,6 +81,7 @@ export interface DashboardQuickForm {
   id: string
   code: string
   name: string
+  description?: string
   category?: string
 }
 
@@ -60,6 +90,7 @@ export interface DashboardSecurityEvent {
   action: string
   description: string
   actor: string
+  target?: string
   outcome: string
   occurredAt: string
   ipAddress?: string
@@ -84,20 +115,27 @@ export interface DashboardData {
     position?: string
     department?: string
     employeeCode?: string
+    annualLeaveDays?: number
   }
   availableViews: DashboardView[]
   activeView: DashboardView
+  hasPersonalSection?: boolean
   canCreateRequest: boolean
+  canApprove?: boolean
   scopeLabel: string
   metrics: DashboardMetric[]
   recentRequests: DashboardRequest[]
   approvalQueue: DashboardApprovalTask[]
   quickForms: DashboardQuickForm[]
   directReports: DashboardEmployee[]
+  directReportsTotal?: number
   recentEmployees: DashboardEmployee[]
   securityEvents: DashboardSecurityEvent[]
   workspaceModules: DashboardWorkspaceModule[]
   analytics: DashboardAnalytics[]
+  workflowGovernance?: DashboardWorkflowGovernance
+  hrSummary?: DashboardHrSummary
+  systemSummary?: DashboardSystemSummary
 }
 
 export type NavigationKey =
@@ -108,6 +146,9 @@ export type NavigationKey =
   | 'approval-inbox'
   | 'notifications'
   | 'form-builder'
+  | 'form-groups'
+  | 'new-form-group'
+  | 'form-group-detail'
   | 'new-form-definition'
   | 'form-definition-detail'
   | 'workflow-builder'
@@ -131,9 +172,10 @@ export type NavigationKey =
   | 'audit-logs'
   | 'workspace-modules'
   | 'my-account'
+  | 'settings'
 
 export interface NavigationItem {
   key: NavigationKey
   label: string
-  section: 'workspace' | 'administration'
+  section: 'workspace' | 'design' | 'administration'
 }

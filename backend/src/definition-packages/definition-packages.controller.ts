@@ -44,10 +44,10 @@ export class DefinitionPackagesController {
 
   @Post('deactivate')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions({ all: ['FORM_BUILDER.CHANGE_STATUS', 'WORKFLOW_BUILDER.CHANGE_STATUS'] })
+  @RequirePermissions({ all: ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'] })
   @ApiOperation({
     summary: 'Ngưng hoạt động gói Form–Workflow',
-    description: 'Yêu cầu đồng thời FORM_BUILDER.CHANGE_STATUS và WORKFLOW_BUILDER.CHANGE_STATUS.',
+    description: 'Yêu cầu đồng thời FORM_BUILDER.PUBLISH và WORKFLOW_BUILDER.PUBLISH.',
   })
   @ApiBody({ type: DefinitionPackageDto })
   @ApiOkResponse({ description: 'Gói Form–Workflow đã ngưng hoạt động.', type: DefinitionPackageResponseDto })
@@ -60,7 +60,7 @@ export class DefinitionPackagesController {
 
   @Post('reactivate')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions({ all: ['FORM_BUILDER.CHANGE_STATUS', 'WORKFLOW_BUILDER.CHANGE_STATUS'] })
+  @RequirePermissions({ all: ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'] })
   @ApiOperation({
     summary: 'Kích hoạt lại gói Form–Workflow',
     description: 'Gói ARCHIVED không thể kích hoạt lại.',
@@ -76,7 +76,7 @@ export class DefinitionPackagesController {
 
   @Post('archive')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions({ all: ['FORM_BUILDER.CHANGE_STATUS', 'WORKFLOW_BUILDER.CHANGE_STATUS'] })
+  @RequirePermissions({ all: ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'] })
   @ApiOperation({
     summary: 'Lưu trữ gói Form–Workflow',
     description: 'ARCHIVED là trạng thái kết thúc và không thể kích hoạt lại.',

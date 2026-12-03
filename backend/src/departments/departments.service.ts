@@ -3,11 +3,16 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import {
+  employeeHasApproverPermission,
+  findApproverEligibleEmployeeIds,
+} from '../common/authorization/approver-eligibility.helper.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -16,6 +21,8 @@ import { escapeRegExp } from '../common/text/escape-reg-exp.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
+import { Role } from '../roles/schemas/role.schema.js';
+import { User } from '../users/schemas/user.schema.js';
 import {
   CreateDepartmentDto,
   ListDepartmentsDto,
@@ -36,6 +43,8 @@ export class DepartmentsService {
     private readonly departmentPositions: Model<DepartmentPosition>,
     private readonly auditLogs: AuditLogService,
     private readonly organizationScope: OrganizationScopeService,
+    @Optional() @InjectModel(User.name) private readonly users?: Model<User>,
+    @Optional() @InjectModel(Role.name) private readonly roles?: Model<Role>,
   ) {}
 
   async findAll(actorUserId: string, query: ListDepartmentsDto) {
@@ -231,8 +240,16 @@ export class DepartmentsService {
   }
 
   async findManagerOptions() {
+    const eligibleEmployeeIds =
+      this.roles && this.users
+        ? await findApproverEligibleEmployeeIds(this.roles, this.users)
+        : undefined;
+    if (eligibleEmployeeIds && !eligibleEmployeeIds.length) return [];
     const employees = await this.employees
-      .find({ isActive: { $ne: false } })
+      .find({
+        isActive: { $ne: false },
+        ...(eligibleEmployeeIds ? { _id: { $in: eligibleEmployeeIds } } : {}),
+      })
       .select({ employeeCode: 1, fullName: 1, departmentId: 1, workUnitId: 1 })
       .sort({ fullName: 1 })
       .lean()
@@ -785,6 +802,18 @@ export class DepartmentsService {
         throw new BadRequestException(
           'Người quản lý phải là nhân viên đang hoạt động.',
         );
+      if (this.roles && this.users) {
+        const hasApprovalPerm = await employeeHasApproverPermission(
+          this.roles,
+          this.users,
+          managerId,
+        );
+        if (!hasApprovalPerm) {
+          throw new BadRequestException(
+            'Người quản lý phải là nhân viên đang hoạt động và có quyền Phê duyệt phiếu.',
+          );
+        }
+      }
     }
   }
 

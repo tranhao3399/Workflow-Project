@@ -4,7 +4,7 @@ import { definitionStatuses, type DefinitionStatus } from '../../form-definition
 
 export const workflowStepTypes = ['APPROVAL', 'CONDITION', 'ACTION', 'END'] as const;
 export type WorkflowStepType = (typeof workflowStepTypes)[number];
-export const workflowActionTypes = ['BALANCE_DEDUCT', 'BALANCE_ADD', 'SEND_NOTIFICATION'] as const;
+export const workflowActionTypes = ['BALANCE_DEDUCT', 'SEND_NOTIFICATION'] as const;
 export type WorkflowActionType = (typeof workflowActionTypes)[number];
 export const workflowEndResults = ['APPROVED', 'REJECTED'] as const;
 export type WorkflowEndResult = (typeof workflowEndResults)[number];
@@ -27,7 +27,15 @@ export const assigneeRuleTypes = [
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number];
 export const workflowConditionSources = ['FORM_FIELD', 'REQUESTER_ATTRIBUTE', 'APPROVAL_OUTCOME'] as const;
 export type WorkflowConditionSource = (typeof workflowConditionSources)[number];
-export const workflowConditionOperators = ['EQUALS', 'NOT_EQUALS', 'IN', 'GREATER_THAN', 'LESS_THAN'] as const;
+export const workflowConditionOperators = [
+  'EQUALS',
+  'NOT_EQUALS',
+  'IN',
+  'GREATER_THAN',
+  'GREATER_THAN_OR_EQUALS',
+  'LESS_THAN',
+  'LESS_THAN_OR_EQUALS',
+] as const;
 export type WorkflowConditionOperator = (typeof workflowConditionOperators)[number];
 export const MAX_BPMN_XML_BYTES = 1_000_000;
 export const MAX_BPMN_XML_CHARACTERS = 1_000_000;
@@ -64,7 +72,6 @@ export const WorkflowConditionSchema = SchemaFactory.createForClass(WorkflowCond
 export class WorkflowActionConfig {
   @Prop({ required: true, type: String, enum: workflowActionTypes }) actionType: WorkflowActionType;
   @Prop({ required: false, trim: true, maxlength: 80 }) fieldKey?: string;
-  @Prop({ required: false, default: false }) allowNegative?: boolean;
   @Prop({ type: WorkflowAssigneeRuleSchema, required: false }) assigneeRule?: WorkflowAssigneeRule;
   @Prop({ required: false, trim: true, maxlength: 160 }) notificationTitle?: string;
   @Prop({ required: false, trim: true, maxlength: 500 }) notificationMessage?: string;
@@ -79,14 +86,7 @@ export class WorkflowStep {
   @Prop({ type: WorkflowUiPositionSchema, required: false }) uiPosition?: WorkflowUiPosition;
   @Prop({ type: WorkflowAssigneeRuleSchema, required: false }) assigneeRule?: WorkflowAssigneeRule;
   @Prop({ type: String, enum: approvalModes, required: false }) approvalMode?: ApprovalMode;
-  @Prop({
-    required: function (this: { type?: WorkflowStepType }) {
-      return this.type === 'APPROVAL';
-    },
-    default: function (this: { type?: WorkflowStepType }) {
-      return this.type === 'APPROVAL' ? false : undefined;
-    },
-  })
+  @Prop({ required: false })
   allowSelfApproval?: boolean;
   @Prop({
     required: false,
@@ -95,7 +95,15 @@ export class WorkflowStep {
     },
   })
   allowReassign?: boolean;
-  @Prop({ required: false, min: 1 }) dueInHours?: number;
+  @Prop({
+    required: false,
+    default: function (this: { type?: WorkflowStepType }) {
+      return this.type === 'APPROVAL' ? true : undefined;
+    },
+  })
+  allowRevision?: boolean;
+  @Prop({ required: false, trim: true, maxlength: 50 }) statusLabel?: string;
+  @Prop({ required: false, min: 1, max: 720 }) dueInHours?: number;
   @Prop({ type: WorkflowConditionSchema, required: false }) condition?: WorkflowCondition;
   @Prop({
     type: WorkflowActionConfigSchema,
@@ -174,6 +182,15 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
     }
     if (step.type !== 'APPROVAL' && step.allowReassign !== undefined) {
       this.invalidate(`steps.${index}.allowReassign`, 'allowReassign is only allowed for APPROVAL steps');
+    }
+    if (step.type !== 'APPROVAL' && step.allowRevision !== undefined) {
+      this.invalidate(`steps.${index}.allowRevision`, 'allowRevision is only allowed for APPROVAL steps');
+    }
+    if (step.type !== 'APPROVAL' && step.statusLabel !== undefined) {
+      this.invalidate(`steps.${index}.statusLabel`, 'statusLabel is only allowed for APPROVAL steps');
+    }
+    if (step.type === 'APPROVAL' && step.allowRevision === false && step.onRevisionStepKey) {
+      this.invalidate(`steps.${index}.onRevisionStepKey`, 'onRevisionStepKey is not allowed when allowRevision is false');
     }
     if (step.type !== 'ACTION' && step.actionConfig !== undefined) {
       this.invalidate(`steps.${index}.actionConfig`, 'actionConfig is only allowed for ACTION steps');

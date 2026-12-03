@@ -575,4 +575,38 @@ describe('DepartmentsService organization hierarchy', () => {
       },
     ]);
   });
+
+  it('given an employee whose linked user lacks APPROVALS.HANDLE, when assigned as department manager, then validation throws BadRequestException', async () => {
+    const departments = {
+      findById: vi.fn().mockReturnValue(query({ _id: 'company', unitType: OrganizationUnitType.COMPANY })),
+    };
+    const employees = {
+      findOne: vi.fn().mockReturnValue(query({ _id: 'emp-regular' })),
+    };
+    const users = {
+      findOne: vi.fn().mockReturnValue(query({ _id: 'user-regular', roleIds: ['role-employee'] })),
+    };
+    const roles = {
+      exists: vi.fn().mockResolvedValue(null),
+    };
+    const service = new DepartmentsService(
+      departments as never,
+      employees as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      users as never,
+      roles as never,
+    );
+
+    await expect(
+      (service as unknown as RelationValidator).ensureRelations(
+        'dept-finance',
+        OrganizationUnitType.DEPARTMENT,
+        'company',
+        'emp-regular',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

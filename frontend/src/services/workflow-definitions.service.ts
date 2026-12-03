@@ -60,6 +60,10 @@ export async function cloneWorkflowDefinition(id: string, input: CloneWorkflowDe
   return (await apiClient<ApiDataResponse<WorkflowDefinition>>(`/workflow-definitions/${encodeURIComponent(id)}/clone`, { method: 'POST', body: JSON.stringify(input) })).data
 }
 
+export async function revertWorkflowDefinitionToDraft(id: string): Promise<WorkflowDefinition> {
+  return (await apiClient<ApiDataResponse<WorkflowDefinition>>(`/workflow-definitions/${encodeURIComponent(id)}/revert-to-draft`, { method: 'POST' })).data
+}
+
 export async function deleteWorkflowDefinition(id: string): Promise<{ id: string }> {
   return (await apiClient<ApiDataResponse<{ id: string }>>(`/workflow-definitions/${encodeURIComponent(id)}`, { method: 'DELETE' })).data
 }

@@ -24,7 +24,7 @@ const trim = ({ value }: { value: unknown }): unknown => (
   typeof value === 'string' ? value.trim() : value
 );
 
-export const approvalInboxScopes = ['pending', 'processed', 'closed'] as const;
+export const approvalInboxScopes = ['pending', 'processed', 'closed', 'all'] as const;
 export type ApprovalInboxScope = (typeof approvalInboxScopes)[number];
 
 export const approvalTaskSortFields = [

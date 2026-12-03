@@ -35,18 +35,23 @@ import {
   initialDynamicFormValues,
   supportedFormFields,
   validateDynamicFormData,
+  type DynamicFormValidationMode,
 } from '../../utils/dynamic-form'
-import { autoFillFieldPlaceholder, defaultFieldPlaceholder } from '../../utils/form-builder'
+import { autoFillFieldPlaceholder, defaultFieldPlaceholder, isSystemRequestField } from '../../utils/form-builder'
 import { evaluateFormCalculations } from '../../utils/form-calculation'
 import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
+import { FilePreviewDialog } from '../ui/FilePreviewDialog'
 import { FilterSelect } from '../ui/FilterSelect'
 
 export type DynamicFormMode = 'edit' | 'readonly' | 'preview'
 
+export const PENDING_FILE_PREFIX = '__pending__:'
+
 export interface DynamicFormRendererHandle {
   getValues: () => Record<string, unknown>
-  validate: () => DynamicFormValidationResult
+  getPendingFiles: () => Readonly<Record<string, File>>
+  validate: (options?: { mode?: DynamicFormValidationMode; focus?: boolean }) => DynamicFormValidationResult
   focusFirstError: () => void
 }
 
@@ -94,15 +99,30 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   onValidationChange,
 }, ref) {
   const source = formDefinition ?? formSnapshot
-  const fields = useMemo(() => supportedFormFields(source?.fields ?? []), [source])
-  const initialFingerprint = JSON.stringify(initialValues)
+  const rawSupportedFields = useMemo(() => supportedFormFields(source?.fields ?? []), [source])
+  const legacySystemFieldKeys = useMemo(
+    () => new Set(rawSupportedFields.filter(isSystemRequestField).map((field) => field.key)),
+    [rawSupportedFields],
+  )
+  const fields = useMemo(
+    () => rawSupportedFields.filter((field) => !isSystemRequestField(field)),
+    [rawSupportedFields],
+  )
+  const sanitizedInitialValues = useMemo(() => {
+    if (legacySystemFieldKeys.size === 0) return initialValues
+    return Object.fromEntries(
+      Object.entries(initialValues).filter(([key]) => !legacySystemFieldKeys.has(key)),
+    )
+  }, [initialValues, legacySystemFieldKeys])
+  const initialFingerprint = JSON.stringify(sanitizedInitialValues)
   const sourceKey = `${source?.id ?? 'empty'}:${source?.version ?? 0}:${initialFingerprint}`
   const seededValues = useMemo(
-    () => initialDynamicFormValues(fields, initialValues),
-    [fields, initialValues],
+    () => initialDynamicFormValues(fields, sanitizedInitialValues),
+    [fields, sanitizedInitialValues],
   )
   const [valueState, setValueState] = useState<ValueState>(() => ({ sourceKey, values: seededValues }))
   const [touchedState, setTouchedState] = useState<TouchedState>(() => ({ sourceKey, fields: {} }))
+  const [pendingFiles, setPendingFiles] = useState<Record<string, File>>({})
   const values = valueState.sourceKey === sourceKey ? valueState.values : seededValues
   const displayValues = useMemo(() => {
     const next = { ...values }
@@ -115,7 +135,28 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   }, [fields, systemAutoFillValues, values])
   const touched = touchedState.sourceKey === sourceKey ? touchedState.fields : emptyTouched
   const visibility = useMemo(() => dynamicFieldVisibility(fields, displayValues), [displayValues, fields])
-  const validation = useMemo(() => validateDynamicFormData(fields, displayValues), [displayValues, fields])
+  const normalizedValues = useMemo(() => {
+    const normalized: Record<string, unknown> = { ...displayValues }
+    for (const field of fields) {
+      if (field.type !== 'FILE') continue
+      const current = normalized[field.key]
+      if (typeof current === 'string' && current.startsWith(PENDING_FILE_PREFIX)) {
+        normalized[field.key] = '000000000000000000000000'
+      } else if (Array.isArray(current)) {
+        normalized[field.key] = current.map((item) => (
+          typeof item === 'string' && item.startsWith(PENDING_FILE_PREFIX)
+            ? '000000000000000000000000'
+            : item
+        ))
+      }
+    }
+    return normalized
+  }, [displayValues, fields])
+  const validation = useMemo(() => validateDynamicFormData(fields, normalizedValues), [fields, normalizedValues])
+  const draftValidation = useMemo(
+    () => validateDynamicFormData(fields, normalizedValues, { mode: 'draft' }),
+    [fields, normalizedValues],
+  )
   const interactive = mode !== 'readonly'
 
   useEffect(() => {
@@ -126,6 +167,42 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     const nextValues = { ...values }
     if (value === undefined || value === '') delete nextValues[fieldKey]
     else nextValues[fieldKey] = value
+
+    const hasLeaveDateRange =
+      fields.some((f) => f.key === 'tu_ngay' && f.type === 'DATE') &&
+      fields.some((f) => f.key === 'den_ngay' && f.type === 'DATE') &&
+      fields.some((f) => f.key === 'so_ngay_nghi' && f.type === 'NUMBER')
+
+    if (hasLeaveDateRange && (fieldKey === 'tu_ngay' || fieldKey === 'den_ngay' || fieldKey === 'hinh_thuc_nghi')) {
+      const durationMode = typeof nextValues.hinh_thuc_nghi === 'string' ? nextValues.hinh_thuc_nghi : 'CA_NGAY'
+      const isHalfDayMode = durationMode === 'NUA_NGAY_SANG' || durationMode === 'NUA_NGAY_CHIEU'
+      let startStr = typeof nextValues.tu_ngay === 'string' ? nextValues.tu_ngay : undefined
+      let endStr = typeof nextValues.den_ngay === 'string' ? nextValues.den_ngay : undefined
+
+      if (isHalfDayMode) {
+        if (fieldKey === 'den_ngay' && endStr) {
+          startStr = endStr
+          nextValues.tu_ngay = endStr
+        } else if (startStr) {
+          endStr = startStr
+          nextValues.den_ngay = startStr
+        }
+        nextValues.so_ngay_nghi = 0.5
+      } else {
+        if (fieldKey === 'tu_ngay' && startStr && (!endStr || endStr < startStr)) {
+          endStr = startStr
+          nextValues.den_ngay = startStr
+        }
+        if (startStr && endStr && /^\d{4}-\d{2}-\d{2}$/.test(startStr) && /^\d{4}-\d{2}-\d{2}$/.test(endStr) && endStr >= startStr) {
+          const calendarDays =
+            Math.round((Date.parse(`${endStr}T00:00:00.000Z`) - Date.parse(`${startStr}T00:00:00.000Z`)) / 86_400_000) + 1
+          nextValues.so_ngay_nghi = durationMode === 'TRU_NUA_NGAY_CUOI'
+            ? Math.max(0.5, calendarDays - 0.5)
+            : calendarDays
+        }
+      }
+    }
+
     const recalculated = evaluateFormCalculations(fields, nextValues)
     setValueState({ sourceKey, values: recalculated })
     onChange?.(recalculated)
@@ -133,6 +210,26 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
 
   function touch(fieldKey: string) {
     setTouchedState({ sourceKey, fields: { ...touched, [fieldKey]: true } })
+  }
+
+  function clearTouchedPrefix(prefix: string) {
+    const remaining = Object.fromEntries(
+      Object.entries(touched).filter(([key]) => key !== prefix && !key.startsWith(`${prefix}.`)),
+    )
+    setTouchedState({ sourceKey, fields: remaining })
+  }
+
+  function stagePendingFile(tempId: string, file: File) {
+    setPendingFiles((current) => ({ ...current, [tempId]: file }))
+  }
+
+  function unstagePendingFile(tempId: string) {
+    setPendingFiles((current) => {
+      if (!(tempId in current)) return current
+      const next = { ...current }
+      delete next[tempId]
+      return next
+    })
   }
 
   const focusError = useCallback((result: DynamicFormValidationResult) => {
@@ -147,18 +244,24 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
 
   useImperativeHandle(ref, () => ({
     getValues: () => evaluateFormCalculations(fields, values),
-    validate: () => {
-      const nextTouched = Object.fromEntries(
-        validation.errors
-          .filter((error) => visibility.get(rootFieldKey(error.fieldKey)) !== false)
-          .map((error) => [rootFieldKey(error.fieldKey), true]),
-      )
-      setTouchedState({ sourceKey, fields: { ...touched, ...nextTouched } })
-      focusError(validation)
-      return validation
+    getPendingFiles: () => pendingFiles,
+    validate: (options) => {
+      const result = options?.mode === 'draft' ? draftValidation : validation
+      const nextTouchedEntries: Array<[string, boolean]> = []
+      for (const error of result.errors) {
+        const rootKey = rootFieldKey(error.fieldKey)
+        if (visibility.get(rootKey) === false) continue
+        nextTouchedEntries.push([rootKey, true])
+        if (error.fieldKey !== rootKey) nextTouchedEntries.push([error.fieldKey, true])
+      }
+      if (nextTouchedEntries.length > 0) {
+        setTouchedState({ sourceKey, fields: { ...touched, ...Object.fromEntries(nextTouchedEntries) } })
+        if (options?.focus !== false) focusError(result)
+      }
+      return result
     },
     focusFirstError: () => focusError(validation),
-  }), [fields, focusError, sourceKey, touched, validation, values, visibility])
+  }), [draftValidation, fields, focusError, pendingFiles, sourceKey, touched, validation, values, visibility])
 
   if (isLoading) return <DynamicFormLoading />
   if (loadError) return <DynamicFormError message={loadError} onRetry={onRetry} />
@@ -175,7 +278,17 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
       <div className="dynamic-form-grid">
         {fields.map((field) => {
           if (visibility.get(field.key) === false) return null
-          const error = interactive && touched[field.key] ? dynamicFieldError(validation, field.key) : undefined
+          const error = !interactive
+            ? undefined
+            : field.type === 'TABLE'
+              ? validation.errors.find((item) => (
+                  item.fieldKey === field.key
+                    ? touched[field.key]
+                    : item.fieldKey.startsWith(`${field.key}.`) && (touched[item.fieldKey] || touched[field.key])
+                ))
+              : touched[field.key]
+                ? dynamicFieldError(validation, field.key)
+                : undefined
           const span = layoutSpan(field)
           const startsNewRow = field.layout?.newRow === true && span < 12
           const style = { gridColumn: startsNewRow ? `1 / span ${span}` : `span ${span}` } satisfies CSSProperties
@@ -185,10 +298,9 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
                 className="dynamic-form-section"
                 data-dynamic-field={field.key}
                 key={field.key}
-                style={style}
+                style={{ gridColumn: '1 / -1' }}
               >
                 <h3>{field.label}</h3>
-                {field.helpText && <p>{field.helpText}</p>}
               </section>
             )
           }
@@ -198,42 +310,74 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
             ? Number.isFinite(fieldValue)
             : stringValue(fieldValue) !== ''
           const isAutoFillLocked = Boolean(
-            field.autoFill?.readOnly && (mode === 'preview' || hasAutoFillValue),
+            field.autoFill?.readOnly && (mode === 'preview' || hasAutoFillValue || field.autoFill.source === 'REQUEST_CODE' || field.autoFill.source === 'REQUEST_STATUS'),
           )
+          const tableCellErrors = field.type === 'TABLE' && interactive
+            ? Object.fromEntries(
+                validation.errors
+                  .filter((item) => item.fieldKey.startsWith(`${field.key}.`) && (touched[item.fieldKey] || touched[field.key]))
+                  .map((item) => [item.fieldKey, true]),
+              )
+            : undefined
+          const isTemporalField = field.type === 'DATE' || field.type === 'DATETIME'
+          const minDateFieldKey = isTemporalField
+            ? (field.validation?.minDateFieldKey?.trim() || (field.key === 'den_ngay' && field.type === 'DATE' ? 'tu_ngay' : undefined))
+            : undefined
+          const maxDateFieldKey = isTemporalField
+            ? field.validation?.maxDateFieldKey?.trim()
+            : undefined
+          const isHalfDayLeaveEnd =
+            field.key === 'den_ngay' &&
+            (displayValues.hinh_thuc_nghi === 'NUA_NGAY_SANG' || displayValues.hinh_thuc_nghi === 'NUA_NGAY_CHIEU')
+          const resolvedMinDate = minDateFieldKey && visibility.get(minDateFieldKey) !== false && typeof displayValues[minDateFieldKey] === 'string'
+            ? (displayValues[minDateFieldKey] as string).slice(0, 10)
+            : undefined
+          const resolvedMaxDate = isHalfDayLeaveEnd && typeof displayValues.tu_ngay === 'string'
+            ? (displayValues.tu_ngay as string).slice(0, 10)
+            : maxDateFieldKey && visibility.get(maxDateFieldKey) !== false && typeof displayValues[maxDateFieldKey] === 'string'
+              ? (displayValues[maxDateFieldKey] as string).slice(0, 10)
+              : undefined
           return (
             <div
-              className={`dynamic-form-field dynamic-form-field-${field.type.toLowerCase()}${error ? ' has-error' : ''}`}
+              className={`dynamic-form-field dynamic-form-field-${field.type.toLowerCase()}${error && field.type !== 'TABLE' ? ' has-error' : ''}`}
               data-dynamic-field={field.key}
               key={field.key}
               style={style}
             >
               <div className="dynamic-form-label-row">
-                <span className={field.required && !isFormulaField ? 'required-field-label' : undefined}>{field.label}</span>
-                {field.autoFill && (
+                <span className={interactive && field.required && !isFormulaField ? 'required-field-label' : undefined}>{field.label}</span>
+                {mode === 'preview' && field.autoFill && (
                   <small className="dynamic-autofill-badge">
                     {field.autoFill.readOnly ? 'Tự động điền · Khóa sửa' : 'Tự động điền'}
                   </small>
                 )}
-                {!field.autoFill && isFormulaField && (
+                {mode === 'preview' && !field.autoFill && isFormulaField && (
                   <small className="dynamic-autofill-badge">
                     Tự động tính · Khóa sửa
                   </small>
                 )}
               </div>
               {mode === 'readonly'
-                ? <ReadonlyField field={field} value={fieldValue} requestId={requestId} />
+                ? <ReadonlyField field={field} value={fieldValue} requestId={requestId} pendingFiles={pendingFiles} />
                 : <EditableField
                     field={field}
                     value={fieldValue}
                     mode={mode}
                     locked={isAutoFillLocked || isFormulaField}
+                    minDate={resolvedMinDate}
+                    maxDate={resolvedMaxDate}
                     requestId={requestId}
+                    pendingFiles={pendingFiles}
                     allowFileDelete={allowFileDelete}
+                    tableCellErrors={tableCellErrors}
                     errorId={error ? `${field.key}-error` : undefined}
                     onChange={(value) => updateValue(field.key, value)}
                     onBlur={() => touch(field.key)}
+                    onTouchCell={(rowIndex, columnKey) => touch(`${field.key}.${rowIndex}.${columnKey}`)}
+                    onRemoveTableRow={() => clearTouchedPrefix(field.key)}
+                    onStagePendingFile={stagePendingFile}
+                    onUnstagePendingFile={unstagePendingFile}
                   />}
-              {field.helpText && <small className="dynamic-form-help">{field.helpText}</small>}
               {error && <small className="dynamic-form-error" id={`${field.key}-error`} role="alert">{error.message}</small>}
             </div>
           )
@@ -248,16 +392,46 @@ interface EditableFieldProps {
   value: unknown
   mode: DynamicFormMode
   locked?: boolean
+  minDate?: string
+  maxDate?: string
   requestId?: string
+  pendingFiles: Readonly<Record<string, File>>
   allowFileDelete: boolean
+  tableCellErrors?: Readonly<Record<string, boolean>>
   errorId?: string
   onChange: (value: unknown) => void
   onBlur: () => void
+  onTouchCell: (rowIndex: number, columnKey: string) => void
+  onRemoveTableRow: () => void
+  onStagePendingFile: (tempId: string, file: File) => void
+  onUnstagePendingFile: (tempId: string) => void
 }
 
-function EditableField({ field, value, mode, locked = false, requestId, allowFileDelete, errorId, onChange, onBlur }: EditableFieldProps) {
+function EditableField({
+  field,
+  value,
+  mode,
+  locked = false,
+  minDate,
+  maxDate,
+  requestId,
+  pendingFiles,
+  allowFileDelete,
+  tableCellErrors,
+  errorId,
+  onChange,
+  onBlur,
+  onTouchCell,
+  onRemoveTableRow,
+  onStagePendingFile,
+  onUnstagePendingFile,
+}: EditableFieldProps) {
   const effectivePlaceholder = field.autoFill
-    ? autoFillFieldPlaceholder
+    ? (field.autoFill.source === 'REQUEST_CODE'
+        ? 'Chưa cấp mã'
+        : mode === 'preview'
+          ? autoFillFieldPlaceholder
+          : '')
     : defaultFieldPlaceholder(field.type)
   const common = {
     'aria-label': field.label,
@@ -266,6 +440,7 @@ function EditableField({ field, value, mode, locked = false, requestId, allowFil
     'aria-describedby': errorId,
     placeholder: effectivePlaceholder,
     readOnly: locked,
+    disabled: locked,
     className: locked ? 'is-autofill-locked' : undefined,
     onBlur,
   }
@@ -286,13 +461,13 @@ function EditableField({ field, value, mode, locked = false, requestId, allowFil
     return <LocalizedNumberInput ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} value={value} locked={locked} onChange={onChange} onBlur={onBlur} />
   }
   if (field.type === 'DATE') {
-    return <DatePicker value={stringValue(value) || undefined} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue); onBlur() }} />
+    return <DatePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue); onBlur() }} onBlur={onBlur} />
   }
   if (field.type === 'DATETIME') {
-    return <DateTimePicker value={stringValue(value) || undefined} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} />
+    return <DateTimePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} />
   }
   if (field.type === 'SELECT') {
-    return <FilterSelect ariaLabel={field.label} value={stringValue(value)} options={[{ value: '', label: effectivePlaceholder || 'Chọn một giá trị' }, ...activeFieldOptions(field)]} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} />
+    return <FilterSelect ariaLabel={field.label} value={stringValue(value)} placeholder={effectivePlaceholder || 'Chọn một giá trị'} options={activeFieldOptions(field)} disabled={locked} invalid={Boolean(errorId)} onChange={(nextValue) => { if (!locked) onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
   }
   if (field.type === 'RADIO') {
     return <OptionGroup field={field} value={value} kind="radio" errorId={errorId} onChange={onChange} onBlur={onBlur} />
@@ -304,15 +479,58 @@ function EditableField({ field, value, mode, locked = false, requestId, allowFil
     return <OptionGroup field={field} value={value} kind="checkbox" errorId={errorId} onChange={onChange} onBlur={onBlur} />
   }
   if (field.type === 'BOOLEAN') {
-    return <label className="dynamic-boolean-control"><input type="checkbox" checked={value === true} aria-label={field.label} aria-required={field.required} aria-invalid={Boolean(errorId)} aria-describedby={errorId} onChange={(event) => onChange(event.target.checked)} onBlur={onBlur} /><i aria-hidden="true"><span /></i><b>{value === true ? 'Có' : 'Không'}</b></label>
+    return <label className="dynamic-boolean-control"><input type="checkbox" checked={value === true} disabled={locked} aria-label={field.label} aria-required={field.required} aria-invalid={Boolean(errorId)} aria-describedby={errorId} onChange={(event) => { if (!locked) onChange(event.target.checked) }} onBlur={onBlur} /><i aria-hidden="true"><span /></i><b>{value === true ? 'Có' : 'Không'}</b></label>
   }
   if (field.type === 'TABLE') {
-    return <EditableTableField field={field} value={value} errorId={errorId} onChange={onChange} onBlur={onBlur} />
+    return (
+      <EditableTableField
+        field={field}
+        value={value}
+        mode={mode}
+        tableCellErrors={tableCellErrors}
+        errorId={errorId}
+        onChange={onChange}
+        onTouchCell={onTouchCell}
+        onRemoveRow={onRemoveTableRow}
+      />
+    )
   }
-  return <DynamicFileField field={field} value={value} mode={mode} requestId={requestId} allowDelete={allowFileDelete} errorId={errorId} onChange={onChange} onBlur={onBlur} />
+  return (
+    <DynamicFileField
+      field={field}
+      value={value}
+      mode={mode}
+      requestId={requestId}
+      pendingFiles={pendingFiles}
+      allowDelete={allowFileDelete}
+      errorId={errorId}
+      onChange={onChange}
+      onBlur={onBlur}
+      onStagePendingFile={onStagePendingFile}
+      onUnstagePendingFile={onUnstagePendingFile}
+    />
+  )
 }
 
-function EditableTableField({ field, value, errorId, onChange, onBlur }: Pick<EditableFieldProps, 'field' | 'value' | 'errorId' | 'onChange' | 'onBlur'>) {
+function EditableTableField({
+  field,
+  value,
+  mode,
+  tableCellErrors,
+  errorId,
+  onChange,
+  onTouchCell,
+  onRemoveRow,
+}: {
+  field: FormField
+  value: unknown
+  mode: DynamicFormMode
+  tableCellErrors?: Readonly<Record<string, boolean>>
+  errorId?: string
+  onChange: (value: unknown) => void
+  onTouchCell: (rowIndex: number, columnKey: string) => void
+  onRemoveRow: () => void
+}) {
   const config = field.tableConfig
   if (!config) return <p className="dynamic-form-error">Cấu hình bảng không hợp lệ.</p>
   const rows = tableRows(value)
@@ -323,31 +541,48 @@ function EditableTableField({ field, value, errorId, onChange, onBlur }: Pick<Ed
   const addRow = () => {
     if (rows.length >= config.maxRows) return
     onChange([...rows, Object.fromEntries(columns.map((column) => [column.key, column.type === 'BOOLEAN' ? false : undefined]))])
-    onBlur()
   }
   const removeRow = (rowIndex: number) => {
     if (rows.length <= config.minRows) return
     onChange(rows.filter((_, index) => index !== rowIndex))
-    onBlur()
+    onRemoveRow()
   }
   return <div className="dynamic-table-field" aria-describedby={errorId}>
-    <div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => <th key={column.key} className={column.required && !column.formula?.trim() ? 'required-field-label' : undefined}>{column.label}{Boolean(column.formula?.trim()) && <small className="dynamic-table-formula-badge">Tự động tính</small>}</th>)}{config.allowRemoveRows && <th className="dynamic-table-action">Thao tác</th>}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => <td key={column.key}><TableCell column={column} value={row[column.key]} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={onBlur} /></td>)}{config.allowRemoveRows && <td className="dynamic-table-action"><button type="button" className="text-action-button is-danger" disabled={rows.length <= config.minRows} onClick={() => removeRow(rowIndex)}>Xóa</button></td>}</tr>)}</tbody></table></div>
+    <div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => <th key={column.key} className={column.required && !column.formula?.trim() ? 'required-field-label' : undefined}>{column.label}{mode === 'preview' && Boolean(column.formula?.trim()) && <small className="dynamic-table-formula-badge">Tự động tính</small>}</th>)}{config.allowRemoveRows && <th className="dynamic-table-action">Thao tác</th>}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => {
+      const isFormulaColumn = Boolean(column.formula?.trim())
+      const cellHasError = Boolean(!isFormulaColumn && tableCellErrors?.[`${field.key}.${rowIndex}.${column.key}`])
+      return <td key={column.key} className={cellHasError ? 'has-cell-error' : undefined}><TableCell column={column} mode={mode} value={row[column.key]} invalid={cellHasError} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={() => { if (!isFormulaColumn) onTouchCell(rowIndex, column.key) }} /></td>
+    })}{config.allowRemoveRows && <td className="dynamic-table-action"><button type="button" className="text-action-button is-danger" disabled={rows.length <= config.minRows} onClick={() => removeRow(rowIndex)}>Xóa</button></td>}</tr>)}</tbody></table></div>
     {rows.length === 0 && <p className="dynamic-table-empty">Chưa có dòng dữ liệu.</p>}
     {config.allowAddRows && <button type="button" className="secondary-button dynamic-table-add" disabled={rows.length >= config.maxRows} onClick={addRow}>+ Thêm dòng</button>}
     <small className="dynamic-table-limit">{rows.length}/{config.maxRows} dòng</small>
   </div>
 }
 
-function TableCell({ column, value, onChange, onBlur }: { column: NonNullable<FormField['tableConfig']>['columns'][number]; value: unknown; onChange: (value: unknown) => void; onBlur: () => void }) {
+function TableCell({
+  column,
+  mode,
+  value,
+  invalid = false,
+  onChange,
+  onBlur,
+}: {
+  column: NonNullable<FormField['tableConfig']>['columns'][number]
+  mode: DynamicFormMode
+  value: unknown
+  invalid?: boolean
+  onChange: (value: unknown) => void
+  onBlur: () => void
+}) {
   const label = column.label
   const isFormulaColumn = Boolean(column.formula?.trim())
-  const placeholder = isFormulaColumn ? 'Tự động tính' : defaultFieldPlaceholder(column.type)
-  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
-  if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
-  if (column.type === 'DATE') return <DatePicker ariaLabel={label} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} />
-  if (column.type === 'SELECT') return <FilterSelect ariaLabel={label} value={stringValue(value)} options={[{ value: '', label: placeholder || 'Chọn một giá trị' }, ...(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))]} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} />
+  const placeholder = isFormulaColumn ? (mode === 'preview' ? 'Tự động tính' : '') : defaultFieldPlaceholder(column.type)
+  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
+  if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
+  if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} />
+  if (column.type === 'SELECT') return <FilterSelect ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
   if (column.type === 'BOOLEAN') return <label className="dynamic-table-boolean"><input aria-label={label} type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} onBlur={onBlur} /><span>{value === true ? 'Có' : 'Không'}</span></label>
-  return <input aria-label={label} type="text" value={stringValue(value)} placeholder={placeholder} minLength={column.validation?.minLength} maxLength={column.validation?.maxLength} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />
+  return <input aria-label={label} aria-invalid={invalid} type="text" value={stringValue(value)} placeholder={placeholder} minLength={column.validation?.minLength} maxLength={column.validation?.maxLength} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />
 }
 
 interface OptionGroupProps {
@@ -462,8 +697,33 @@ function MultiSelectControl({ field, value, errorId, onChange, onBlur }: Omit<Op
   )
 }
 
-function ReadonlyField({ field, value, requestId }: { field: FormField; value: unknown; requestId?: string }) {
-  if (field.type === 'FILE') return <DynamicFileField field={field} value={value} mode="readonly" requestId={requestId} allowDelete={false} onChange={() => undefined} onBlur={() => undefined} />
+function ReadonlyField({
+  field,
+  value,
+  requestId,
+  pendingFiles = {},
+}: {
+  field: FormField
+  value: unknown
+  requestId?: string
+  pendingFiles?: Readonly<Record<string, File>>
+}) {
+  if (field.type === 'FILE') {
+    return (
+      <DynamicFileField
+        field={field}
+        value={value}
+        mode="readonly"
+        requestId={requestId}
+        pendingFiles={pendingFiles}
+        allowDelete={false}
+        onChange={() => undefined}
+        onBlur={() => undefined}
+        onStagePendingFile={() => undefined}
+        onUnstagePendingFile={() => undefined}
+      />
+    )
+  }
   if (value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0)) return <p className="dynamic-readonly-value is-empty">Chưa cập nhật</p>
   if (field.type === 'TABLE') return <ReadonlyTableField field={field} value={value} />
   if (field.type === 'SELECT' || field.type === 'RADIO') return <p className="dynamic-readonly-value">{optionLabel(field, value)}</p>
@@ -529,6 +789,7 @@ function CurrencyInput({
         value={formattedValue}
         placeholder={placeholder}
         readOnly={locked}
+        disabled={locked}
         aria-label={ariaLabel}
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
@@ -588,6 +849,7 @@ function LocalizedNumberInput({
       value={state.draft}
       placeholder={placeholder}
       readOnly={locked}
+      disabled={locked}
       aria-label={ariaLabel}
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
@@ -649,25 +911,145 @@ interface DynamicFileFieldProps {
   value: unknown
   mode: DynamicFormMode
   requestId?: string
+  pendingFiles: Readonly<Record<string, File>>
   allowDelete: boolean
   errorId?: string
   onChange: (value: unknown) => void
   onBlur: () => void
+  onStagePendingFile: (tempId: string, file: File) => void
+  onUnstagePendingFile: (tempId: string) => void
 }
 
-function DynamicFileField({ field, value, mode, requestId, allowDelete, errorId, onChange, onBlur }: DynamicFileFieldProps) {
+function DynamicFileField({
+  field,
+  value,
+  mode,
+  requestId,
+  pendingFiles,
+  allowDelete,
+  errorId,
+  onChange,
+  onBlur,
+  onStagePendingFile,
+  onUnstagePendingFile,
+}: DynamicFileFieldProps) {
   const fileIds = dynamicFileIds(value)
   const config = field.fileConfig ?? { multiple: true, allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'], maxFileSizeBytes: 5 * 1024 * 1024, maxFiles: 5 }
   const [uploadedFiles, setUploadedFiles] = useState<Record<string, FileMetadata>>({})
   const [uploadState, setUploadState] = useState<{ fileName: string; progress: number } | null>(null)
   const [uploadError, setUploadError] = useState('')
-  const canUpload = mode === 'edit' && Boolean(requestId) && fileIds.length < config.maxFiles
+  const [previewState, setPreviewState] = useState<{
+    fileId: string
+    url: string | null
+    fileName: string
+    mimeType: string
+    fileSize?: string
+    isLoading: boolean
+    error?: string
+  } | null>(null)
+  const previewUrlRef = useRef<string | null>(null)
+  const canUpload = mode === 'edit' && fileIds.length < config.maxFiles
+
+  function revokeActivePreviewUrl() {
+    if (previewUrlRef.current) {
+      revokeFilePreviewUrl(previewUrlRef.current)
+      previewUrlRef.current = null
+    }
+  }
+
+  useEffect(() => () => revokeActivePreviewUrl(), [])
+
+  const registerMetadata = useCallback((id: string, metadata: FileMetadata) => {
+    setUploadedFiles((current) => (current[id] ? current : { ...current, [id]: metadata }))
+  }, [])
+
+  const previewableIds = useMemo(
+    () => fileIds.filter((id) => {
+      if (id.startsWith(PENDING_FILE_PREFIX)) {
+        const staged = pendingFiles[id]
+        return Boolean(staged && (staged.type === 'application/pdf' || staged.type.startsWith('image/')))
+      }
+      const meta = uploadedFiles[id]
+      return Boolean(meta && (meta.detectedMimeType === 'application/pdf' || meta.detectedMimeType.startsWith('image/')))
+    }),
+    [fileIds, pendingFiles, uploadedFiles],
+  )
+
+  async function openPreviewForId(targetId: string, overrideMeta?: FileMetadata) {
+    revokeActivePreviewUrl()
+    const staged = targetId.startsWith(PENDING_FILE_PREFIX) ? pendingFiles[targetId] : undefined
+    if (staged) {
+      const nextUrl = URL.createObjectURL(staged)
+      previewUrlRef.current = nextUrl
+      setPreviewState({
+        fileId: targetId,
+        url: nextUrl,
+        fileName: staged.name,
+        mimeType: staged.type,
+        fileSize: humanFileSize(staged.size),
+        isLoading: false,
+      })
+      return
+    }
+
+    const meta = overrideMeta ?? uploadedFiles[targetId]
+    setPreviewState({
+      fileId: targetId,
+      url: null,
+      fileName: meta?.originalName ?? 'Đang tải...',
+      mimeType: meta?.detectedMimeType ?? 'image/png',
+      fileSize: meta ? humanFileSize(meta.sizeBytes) : undefined,
+      isLoading: true,
+    })
+
+    try {
+      const [resolvedMeta, blobUrl] = await Promise.all([
+        meta ? Promise.resolve(meta) : getFileMetadata(targetId),
+        createFilePreviewUrl(targetId),
+      ])
+      if (!meta) registerMetadata(targetId, resolvedMeta)
+      revokeActivePreviewUrl()
+      previewUrlRef.current = blobUrl
+      setPreviewState({
+        fileId: targetId,
+        url: blobUrl,
+        fileName: resolvedMeta.originalName,
+        mimeType: resolvedMeta.detectedMimeType,
+        fileSize: humanFileSize(resolvedMeta.sizeBytes),
+        isLoading: false,
+      })
+    } catch (error) {
+      setPreviewState((current) => (current && current.fileId === targetId
+        ? { ...current, isLoading: false, error: error instanceof Error ? error.message : 'Không thể tải xem trước tệp.' }
+        : current))
+    }
+  }
+
+  function closePreview() {
+    revokeActivePreviewUrl()
+    setPreviewState(null)
+  }
+
+  function downloadActivePreview() {
+    if (!previewState) return
+    const staged = previewState.fileId.startsWith(PENDING_FILE_PREFIX) ? pendingFiles[previewState.fileId] : undefined
+    if (staged) {
+      const url = URL.createObjectURL(staged)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = staged.name
+      anchor.click()
+      URL.revokeObjectURL(url)
+      return
+    }
+    void downloadFile(previewState.fileId, previewState.fileName)
+  }
 
   async function selectFiles(event: ChangeEvent<HTMLInputElement>) {
     const selected = Array.from(event.target.files ?? [])
     event.target.value = ''
     onBlur()
-    if (!requestId || selected.length === 0) return
+    if (mode !== 'edit' || selected.length === 0) return
     if (fileIds.length + selected.length > config.maxFiles) {
       setUploadError(`Chỉ được tải tối đa ${config.maxFiles} tệp.`)
       return
@@ -686,6 +1068,15 @@ function DynamicFileField({ field, value, mode, requestId, allowDelete, errorId,
 
     setUploadError('')
     const nextIds = [...fileIds]
+    if (!requestId) {
+      for (const file of selected) {
+        const tempId = `${PENDING_FILE_PREFIX}${crypto.randomUUID()}`
+        onStagePendingFile(tempId, file)
+        nextIds.push(tempId)
+        onChange(config.multiple ? [...nextIds] : tempId)
+      }
+      return
+    }
     try {
       for (const [index, file] of selected.entries()) {
         setUploadState({ fileName: file.name, progress: Math.round((index / selected.length) * 100) })
@@ -704,9 +1095,17 @@ function DynamicFileField({ field, value, mode, requestId, allowDelete, errorId,
   }
 
   function removeValue(fileId: string) {
+    if (previewState?.fileId === fileId) closePreview()
+    if (fileId.startsWith(PENDING_FILE_PREFIX)) {
+      onUnstagePendingFile(fileId)
+    }
     const nextIds = fileIds.filter((id) => id !== fileId)
     onChange(config.multiple ? nextIds : undefined)
   }
+
+  const activePreviewIndex = previewState ? previewableIds.indexOf(previewState.fileId) : -1
+  const canGoPrev = activePreviewIndex > 0
+  const canGoNext = activePreviewIndex >= 0 && activePreviewIndex < previewableIds.length - 1
 
   return (
     <div className="dynamic-file-field" aria-describedby={errorId}>
@@ -714,8 +1113,11 @@ function DynamicFileField({ field, value, mode, requestId, allowDelete, errorId,
         <DynamicFileItem
           fileId={fileId}
           initialMetadata={uploadedFiles[fileId]}
-          canDelete={mode === 'edit' && allowDelete && Boolean(requestId)}
+          stagedFile={pendingFiles[fileId]}
+          canDelete={mode === 'edit' && (allowDelete || fileId.startsWith(PENDING_FILE_PREFIX)) && (Boolean(requestId) || fileId.startsWith(PENDING_FILE_PREFIX))}
           key={fileId}
+          onMetadataLoaded={(metadata) => registerMetadata(fileId, metadata)}
+          onPreview={(metadata) => void openPreviewForId(fileId, metadata)}
           onDeleted={() => removeValue(fileId)}
         />
       ))}</div>}
@@ -731,41 +1133,107 @@ function DynamicFileField({ field, value, mode, requestId, allowDelete, errorId,
       {uploadState && <div className="dynamic-upload-progress" aria-live="polite"><div><span>{uploadState.fileName}</span><strong>{uploadState.progress}%</strong></div><progress max={100} value={uploadState.progress} /></div>}
       {uploadError && <small className="dynamic-form-error" role="alert">{uploadError}</small>}
       {fileIds.length === 0 && mode === 'readonly' && <p className="dynamic-readonly-value is-empty">Chưa có tệp đính kèm</p>}
+      {previewState && (
+        <FilePreviewDialog
+          key={previewState.fileId}
+          fileName={previewState.fileName}
+          mimeType={previewState.mimeType}
+          url={previewState.url}
+          isLoading={previewState.isLoading}
+          error={previewState.error}
+          fileSize={previewState.fileSize}
+          currentIndex={activePreviewIndex >= 0 ? activePreviewIndex + 1 : undefined}
+          totalCount={previewableIds.length > 1 ? previewableIds.length : undefined}
+          onPrev={canGoPrev ? () => void openPreviewForId(previewableIds[activePreviewIndex - 1]) : undefined}
+          onNext={canGoNext ? () => void openPreviewForId(previewableIds[activePreviewIndex + 1]) : undefined}
+          onDownload={downloadActivePreview}
+          onClose={closePreview}
+        />
+      )}
     </div>
   )
 }
 
-function DynamicFileItem({ fileId, initialMetadata, canDelete, onDeleted }: { fileId: string; initialMetadata?: FileMetadata; canDelete: boolean; onDeleted: () => void }) {
+function DynamicFileItem({
+  fileId,
+  initialMetadata,
+  stagedFile,
+  canDelete,
+  onMetadataLoaded,
+  onPreview,
+  onDeleted,
+}: {
+  fileId: string
+  initialMetadata?: FileMetadata
+  stagedFile?: File
+  canDelete: boolean
+  onMetadataLoaded: (metadata: FileMetadata) => void
+  onPreview: (metadata?: FileMetadata) => void
+  onDeleted: () => void
+}) {
   const [state, setState] = useState<{ metadata?: FileMetadata; error?: string }>(() => initialMetadata ? { metadata: initialMetadata } : {})
-  const [activeAction, setActiveAction] = useState<'preview' | 'download' | 'delete' | null>(null)
+  const [activeAction, setActiveAction] = useState<'download' | 'delete' | null>(null)
+  const isPending = fileId.startsWith(PENDING_FILE_PREFIX)
 
   function load() {
+    if (isPending) return
     setState({})
     void getFileMetadata(fileId)
-      .then((metadata) => setState({ metadata }))
+      .then((metadata) => {
+        setState({ metadata })
+        onMetadataLoaded(metadata)
+      })
       .catch((error) => setState({ error: error instanceof Error ? error.message : 'Không thể tải thông tin tệp.' }))
   }
 
   useEffect(() => {
-    if (initialMetadata) return
+    if (isPending || initialMetadata) return
     let current = true
     void getFileMetadata(fileId)
-      .then((metadata) => { if (current) setState({ metadata }) })
+      .then((metadata) => {
+        if (!current) return
+        setState({ metadata })
+        onMetadataLoaded(metadata)
+      })
       .catch((error) => { if (current) setState({ error: error instanceof Error ? error.message : 'Không thể tải thông tin tệp.' }) })
     return () => { current = false }
-  }, [fileId, initialMetadata])
+  }, [fileId, initialMetadata, isPending, onMetadataLoaded])
+
+  if (isPending && stagedFile) {
+    const previewable = stagedFile.type === 'application/pdf' || stagedFile.type.startsWith('image/')
+    return (
+      <div className="dynamic-file-item">
+        <div className="dynamic-file-information"><strong>{stagedFile.name}</strong><span>{humanFileSize(stagedFile.size)}</span></div>
+        <div className="dynamic-file-actions">
+          {previewable && (
+            <button type="button" onClick={() => onPreview()}>Xem</button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const url = URL.createObjectURL(stagedFile)
+              const anchor = document.createElement('a')
+              anchor.href = url
+              anchor.download = stagedFile.name
+              anchor.click()
+              URL.revokeObjectURL(url)
+            }}
+          >
+            Tải xuống
+          </button>
+          {canDelete && <button className="is-danger" type="button" onClick={onDeleted}>Xóa</button>}
+        </div>
+      </div>
+    )
+  }
 
   const metadata = initialMetadata ?? state.metadata
-  async function run(action: 'preview' | 'download' | 'delete') {
+  async function run(action: 'download' | 'delete') {
     if (!metadata) return
     setActiveAction(action)
     setState((current) => ({ ...current, error: undefined }))
     try {
-      if (action === 'preview') {
-        const url = await createFilePreviewUrl(fileId)
-        window.open(url, '_blank', 'noopener,noreferrer')
-        window.setTimeout(() => revokeFilePreviewUrl(url), 60_000)
-      } else if (action === 'download') {
+      if (action === 'download') {
         await downloadFile(fileId, metadata.originalName)
       } else {
         await deleteFile(fileId)
@@ -785,7 +1253,7 @@ function DynamicFileItem({ fileId, initialMetadata, canDelete, onDeleted }: { fi
     <div className="dynamic-file-item">
       <div className="dynamic-file-information"><strong>{metadata.originalName}</strong><span>{humanFileSize(metadata.sizeBytes)}</span></div>
       <div className="dynamic-file-actions">
-        {previewable && <button type="button" disabled={activeAction !== null} onClick={() => void run('preview')}>{activeAction === 'preview' ? 'Đang mở...' : 'Xem'}</button>}
+        {previewable && <button type="button" disabled={activeAction !== null} onClick={() => onPreview(metadata)}>Xem</button>}
         <button type="button" disabled={activeAction !== null} onClick={() => void run('download')}>{activeAction === 'download' ? 'Đang tải...' : 'Tải xuống'}</button>
         {canDelete && <button className="is-danger" type="button" disabled={activeAction !== null} onClick={() => void run('delete')}>{activeAction === 'delete' ? 'Đang xóa...' : 'Xóa'}</button>}
       </div>

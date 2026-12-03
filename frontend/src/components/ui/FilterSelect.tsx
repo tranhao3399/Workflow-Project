@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent } from 'react'
 
 export interface FilterSelectOption {
   value: string
   label: string
+  group?: string
+  badge?: string
 }
 
 interface FilterSelectProps {
@@ -12,7 +14,10 @@ interface FilterSelectProps {
   options: readonly FilterSelectOption[]
   onChange: (value: string) => void
   ariaLabel: string
+  placeholder?: string
   disabled?: boolean
+  invalid?: boolean
+  onBlur?: () => void
   isOpen?: boolean
   onOpenChange?: (isOpen: boolean) => void
   className?: string
@@ -20,7 +25,7 @@ interface FilterSelectProps {
   menuPortal?: boolean
 }
 
-export function FilterSelect({ value, options, onChange, ariaLabel, disabled = false, isOpen: controlledIsOpen, onOpenChange, className, menuPlacement = 'bottom', menuPortal = false }: FilterSelectProps) {
+export function FilterSelect({ value, options, onChange, ariaLabel, placeholder, disabled = false, invalid = false, onBlur, isOpen: controlledIsOpen, onOpenChange, className, menuPlacement = 'bottom', menuPortal = false }: FilterSelectProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false)
   const [opensUpward, setOpensUpward] = useState(menuPlacement === 'top')
   const [portalStyle, setPortalStyle] = useState<CSSProperties>()
@@ -28,8 +33,11 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
   const menuRef = useRef<HTMLDivElement>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const listboxId = useId()
-  const selectedOption = options.find((option) => option.value === value) ?? options[0]
+  const selectedOption = options.find((option) => option.value === value) ?? (placeholder ? undefined : options[0])
   const visibleOptions = options.filter((option) => option.value !== '' || !value || option.label !== selectedOption?.label)
+  const groupHeaderCount = visibleOptions.reduce((count, option, index) => (
+    option.group && option.group !== visibleOptions[index - 1]?.group ? count + 1 : count
+  ), 0)
   const selectedIndex = Math.max(0, visibleOptions.findIndex((option) => option.value === value))
   const isOpen = controlledIsOpen ?? internalIsOpen
 
@@ -43,7 +51,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
     if (!root) return
 
     const rect = root.getBoundingClientRect()
-    const menuHeight = Math.min(visibleOptions.length * 38 + 10, 240)
+    const menuHeight = Math.min(visibleOptions.length * 38 + groupHeaderCount * 28 + 10, 240)
     const spaceBelow = window.innerHeight - rect.bottom
     const spaceAbove = rect.top
     const shouldOpenUpward = menuPlacement === 'top' || (
@@ -59,7 +67,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
       const renderedHeight = Math.min(menuHeight, availableHeight)
       setPortalStyle({
         position: 'fixed',
-        zIndex: 1000,
+        zIndex: 1200,
         top: shouldOpenUpward
           ? Math.max(8, rect.top - renderedHeight - 4)
           : rect.bottom + 4,
@@ -68,7 +76,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
         maxHeight: renderedHeight,
       })
     }
-  }, [menuPlacement, menuPortal, visibleOptions.length])
+  }, [groupHeaderCount, menuPlacement, menuPortal, visibleOptions.length])
 
   useEffect(() => {
     if (!isOpen) return
@@ -81,11 +89,15 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
         !menuRef.current?.contains(target)
       ) {
         setIsOpen(false)
+        onBlur?.()
       }
     }
 
     function handleKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key === 'Escape') setIsOpen(false)
+      if (event.key === 'Escape') {
+        setIsOpen(false)
+        onBlur?.()
+      }
     }
 
     document.addEventListener('mousedown', handlePointerDown)
@@ -98,7 +110,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
       window.removeEventListener('resize', updateMenuDirection)
       window.removeEventListener('scroll', updateMenuDirection, true)
     }
-  }, [isOpen, setIsOpen, updateMenuDirection])
+  }, [isOpen, onBlur, setIsOpen, updateMenuDirection])
 
   function focusOption(index: number) {
     const nextIndex = (index + visibleOptions.length) % visibleOptions.length
@@ -143,7 +155,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
     }
     if (event.key === 'End') {
       event.preventDefault()
-      focusOption(options.length - 1)
+      focusOption(visibleOptions.length - 1)
       return
     }
     if (event.key === 'Escape') {
@@ -161,31 +173,47 @@ export function FilterSelect({ value, options, onChange, ariaLabel, disabled = f
       ref={menuRef}
       style={menuPortal ? portalStyle : undefined}
     >
-      {visibleOptions.map((option, index) => (
-        <button
-          className={option.value === value ? 'filter-select-option is-selected' : 'filter-select-option'}
-          type="button"
-          role="option"
-          aria-selected={option.value === value}
-          key={option.value}
-          ref={(element) => { optionRefs.current[index] = element }}
-          onClick={() => selectOption(option)}
-          onKeyDown={(event) => handleOptionKeyDown(event, index)}
-        >
-          <span>{option.label}</span>
-          {option.value === value && (
-            <svg className="filter-select-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m5 12 4 4L19 6" />
-            </svg>
-          )}
-        </button>
-      ))}
+      {visibleOptions.length === 0 ? (
+        <div className="searchable-filter-state">Không có lựa chọn khả dụng.</div>
+      ) : visibleOptions.map((option, index) => {
+        const showGroupLabel = Boolean(option.group && option.group !== visibleOptions[index - 1]?.group)
+        return (
+          <Fragment key={option.value}>
+            {showGroupLabel && (
+              <div className="filter-select-group-label" role="presentation">
+                {option.group}
+              </div>
+            )}
+            <button
+              className={option.value === value ? 'filter-select-option is-selected' : 'filter-select-option'}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              ref={(element) => { optionRefs.current[index] = element }}
+              onClick={() => selectOption(option)}
+              onKeyDown={(event) => handleOptionKeyDown(event, index)}
+            >
+              <span className="filter-select-option-label">{option.label}</span>
+              {(option.badge || option.value === value) && (
+                <span className="filter-select-option-meta">
+                  {option.badge && <span className="filter-select-badge">{option.badge}</span>}
+                  {option.value === value && (
+                    <svg className="filter-select-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m5 12 4 4L19 6" />
+                    </svg>
+                  )}
+                </span>
+              )}
+            </button>
+          </Fragment>
+        )
+      })}
     </div>
   ) : null
 
   return (
-    <div className={["filter-select", isOpen ? 'is-open' : '', opensUpward ? 'opens-upward' : '', className ?? ''].filter(Boolean).join(' ')} ref={rootRef}>
-      <button className="filter-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-expanded={isOpen} aria-controls={listboxId} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : openMenu()} onKeyDown={handleTriggerKeyDown}><span>{selectedOption?.label}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
+    <div className={["filter-select", isOpen ? 'is-open' : '', invalid ? 'is-invalid' : '', opensUpward ? 'opens-upward' : '', className ?? ''].filter(Boolean).join(' ')} ref={rootRef}>
+      <button className="filter-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-expanded={isOpen} aria-controls={listboxId} aria-invalid={invalid || undefined} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : openMenu()} onBlur={() => { if (!isOpen) onBlur?.() }} onKeyDown={handleTriggerKeyDown}>{selectedOption?.badge ? <span className="filter-select-trigger-value"><span className="filter-select-trigger-label">{selectedOption.label}</span><span className="filter-select-badge">{selectedOption.badge}</span></span> : <span className={!selectedOption && placeholder ? 'is-placeholder' : undefined}>{selectedOption?.label ?? placeholder ?? ''}</span>}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
       {!menuPortal && menu}
       {menuPortal && menu && createPortal(menu, document.body)}
     </div>

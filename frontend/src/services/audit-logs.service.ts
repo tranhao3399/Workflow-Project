@@ -1,4 +1,4 @@
-import type { AuditActorOption, AuditLogPagination, AuditLogQuery, AuditLogRecord } from '../types/audit-logs'
+import type { AuditLogPagination, AuditLogQuery, AuditLogRecord } from '../types/audit-logs'
 import { apiClient } from './api-client'
 
 function dateBoundary(value: string, endOfDay: boolean): string {
@@ -23,11 +23,4 @@ export async function listAuditLogs(query: AuditLogQuery = {}): Promise<{
   parameters.set('page', String(query.page ?? 1))
   parameters.set('limit', String(query.limit ?? 20))
   return apiClient(`/audit-logs?${parameters.toString()}`)
-}
-
-export async function listAuditActorOptions(search = ''): Promise<AuditActorOption[]> {
-  const parameters = new URLSearchParams({ limit: '30' })
-  if (search.trim()) parameters.set('search', search.trim())
-  const response = await apiClient<{ data: AuditActorOption[] }>(`/audit-logs/actor-options?${parameters.toString()}`)
-  return response.data
 }

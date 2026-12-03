@@ -88,6 +88,7 @@ describe('RequestsService leave balance guard and void refund', () => {
     const queryService = {
       findOne: vi.fn().mockResolvedValue({ id: 'req-id', status: 'VOIDED' }),
       listApprovalParticipants: vi.fn(),
+      assertActorCanAccessForm: vi.fn().mockResolvedValue(undefined),
     };
 
     const service = new RequestsService(
@@ -148,50 +149,134 @@ describe('RequestsService leave balance guard and void refund', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('given an APPROVED request with leaveDeductionApplied, when voidRequest runs, then leave days are atomically refunded and refundedAt is marked', async () => {
-    const employeeId = new Types.ObjectId();
-    const requestDoc: Record<string, unknown> = {
+  it('given availableAnnualLeaveDays smaller than requested days configured via BPMN BALANCE_DEDUCT action, when submitting request, then INSUFFICIENT_ANNUAL_LEAVE conflict with remaining balance is thrown', async () => {
+    const requestDoc = {
       _id: new Types.ObjectId(),
-      requestNo: 'LEAVE-0003',
-      title: 'Đơn xin nghỉ phép',
-      status: 'APPROVED',
+      requestNo: 'LEAVE-0002B',
+      status: 'DRAFT',
       formDefinitionId: new Types.ObjectId(),
       workflowDefinitionId: new Types.ObjectId(),
-      requesterUserId: new Types.ObjectId(),
-      requesterEmployeeId: employeeId,
-      leaveDeductionApplied: {
-        fieldKey: 'so_ngay_nghi',
-        days: 3,
-        deductedAt: new Date('2026-11-10T00:00:00.000Z'),
-      },
-      save: vi.fn().mockResolvedValue(undefined),
+      formData: { so_ngay_nghi: 5 },
       markModified: vi.fn(),
     };
-    const { service, employees, workflowHistory } = createServiceWithTransaction({
+    const formDoc = {
+      _id: requestDoc.formDefinitionId,
+      status: 'PUBLISHED',
+      fields: [{ key: 'so_ngay_nghi', label: 'Số ngày nghỉ', type: 'NUMBER', required: true, order: 10 }],
+      settings: {},
+    };
+    const { service } = createServiceWithTransaction({
       requestDoc,
-      employeeUpdateResult: { annualLeaveDays: 12 },
+      formDoc,
+      actorProfile: {
+        annualLeaveDays: 10,
+        pendingHeldLeaveDays: 7,
+        availableAnnualLeaveDays: 3,
+      },
     });
+    vi.spyOn(service as never, 'publishedPackage' as never).mockResolvedValue({
+      form: formDoc,
+      workflow: {
+        _id: requestDoc.workflowDefinitionId,
+        status: 'PUBLISHED',
+        version: 1,
+        steps: [
+          {
+            stepKey: 'ACTION_1',
+            name: 'Trừ quỹ ngày phép năm',
+            type: 'ACTION',
+            actionConfig: { actionType: 'BALANCE_DEDUCT', fieldKey: 'so_ngay_nghi' },
+            onNextStepKey: 'END_APPROVED',
+          },
+        ],
+      },
+    } as never);
 
-    await service.voidRequest(
+    await expect(
+      service.submit({} as never, new Types.ObjectId().toString(), requestDoc._id.toString()),
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toEqual({
+        code: 'INSUFFICIENT_ANNUAL_LEAVE',
+        message: 'Quỹ phép năm còn lại không đủ để trừ (còn 3 ngày).',
+      });
+      return true;
+    });
+  });
+
+  it('given create with submit=true and empty permissionKeys, when created, then draft creation and runtime start run inside a single transaction without requiring REQUESTS.MANAGE_OWN', async () => {
+    const formId = new Types.ObjectId();
+    const workflowId = new Types.ObjectId();
+    const requestId = new Types.ObjectId();
+    const formDoc = {
+      _id: formId,
+      code: 'LEAVE',
+      name: 'Đơn xin nghỉ phép',
+      version: 1,
+      status: 'PUBLISHED',
+      fields: [],
+      settings: {},
+    };
+    const session = {
+      withTransaction: vi.fn(async (work: () => Promise<void>) => {
+        await work();
+      }),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const createdDoc = {
+      _id: requestId,
+      requestNo: 'LEAVE-0009',
+      title: 'Nghỉ phép',
+      formDefinitionId: formId,
+      workflowDefinitionId: workflowId,
+      status: 'DRAFT',
+      formData: {},
+      markModified: vi.fn(),
+    };
+    const runtime = { start: vi.fn().mockResolvedValue(undefined) };
+    const workflowHistory = { record: vi.fn().mockResolvedValue(undefined) };
+    const queryService = {
+      isMyRequestsModuleEnabled: vi.fn().mockResolvedValue(true),
+      assertActorCanAccessForm: vi.fn().mockResolvedValue(undefined),
+      findOne: vi.fn().mockResolvedValue({ id: requestId.toString(), status: 'IN_PROGRESS' }),
+    };
+    const service = new RequestsService(
+      { startSession: vi.fn().mockResolvedValue(session) } as never,
+      { create: vi.fn().mockResolvedValue([createdDoc]) } as never,
+      { findOne: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(formDoc) }) }) } as never,
+      { findOne: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: workflowId, version: 1, status: 'PUBLISHED', startStepKey: 'A1', steps: [] }) }) }) } as never,
+      {} as never,
+      {} as never,
+      { assertFormDataValid: vi.fn() } as never,
+      { assertRequestFileReferencesValid: vi.fn().mockResolvedValue(undefined) } as never,
+      runtime as never,
+      workflowHistory as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      {} as never,
+      queryService as never,
+      {} as never,
+      { resolve: vi.fn().mockResolvedValue({ userId: new Types.ObjectId(), employeeId: new Types.ObjectId(), requesterSnapshot: { fullName: 'NV A' }, autoFillProfile: {} }) } as never,
+      { createFormSnapshot: vi.fn().mockReturnValue({ fields: [] }), createWorkflowSnapshot: vi.fn().mockReturnValue({ steps: [] }) } as never,
+      {} as never,
+      { next: vi.fn().mockResolvedValue('LEAVE-0009') } as never,
+    );
+    vi.spyOn(service as never, 'lockPublishedPackage' as never).mockResolvedValue(undefined as never);
+
+    const result = await service.create(
       {} as never,
       new Types.ObjectId().toString(),
-      (requestDoc._id as Types.ObjectId).toString(),
-      'Hủy kế hoạch nghỉ phép',
+      { formDefinitionId: formId.toString(), title: 'Nghỉ phép', submit: true },
+      [],
     );
 
-    expect(employees.findOneAndUpdate).toHaveBeenCalledWith(
-      { _id: employeeId },
-      { $inc: { annualLeaveDays: 3 } },
-      expect.objectContaining({ returnDocument: 'after' }),
-    );
-    expect((requestDoc.leaveDeductionApplied as { refundedAt?: Date }).refundedAt).toBeInstanceOf(Date);
+    expect(session.withTransaction).toHaveBeenCalledTimes(1);
+    expect(runtime.start).toHaveBeenCalledWith(createdDoc, session);
+    expect(workflowHistory.record).toHaveBeenCalledTimes(1);
     expect(workflowHistory.record).toHaveBeenCalledWith(
-      requestDoc,
-      expect.objectContaining({
-        action: 'VOIDED',
-        metadata: { leaveRefundedDays: 3 },
-      }),
-      expect.anything(),
+      createdDoc,
+      expect.objectContaining({ action: 'SUBMITTED', metadata: { createdOnSubmit: true } }),
+      session,
     );
+    expect(result).toEqual({ id: requestId.toString(), status: 'IN_PROGRESS' });
   });
 });

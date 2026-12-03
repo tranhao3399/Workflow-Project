@@ -7,12 +7,18 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { getDepartmentsFromApi } from '../services/master-data.service';
-import type { DepartmentPreview } from '../types/master-data';
+import type {
+  DepartmentPreview,
+  OrganizationUnitType,
+} from '../types/master-data';
 import { normalizeSearchText } from '../utils/formatters';
 import {
   buildOrganizationTree,
   filterOrganizationTree,
   getOrganizationSearchExpandedIds,
+  MODERN_ORGANIZATION_UNIT_TYPES,
+  ORGANIZATION_UNIT_TYPE_LABELS,
+  ORGANIZATION_UNIT_TYPE_TONES,
   type OrganizationTreeNode as OrganizationTreeNodeData,
 } from '../utils/organization-tree';
 import { ErrorState, LoadingState } from './DataStates';
@@ -29,6 +35,7 @@ import { TablePagination } from './ui/TablePagination';
 type ViewMode = 'LIST' | 'TREE';
 type PageSize = 10 | 20 | 50;
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
+type UnitTypeFilter = 'ALL' | OrganizationUnitType;
 
 const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
 
@@ -112,6 +119,11 @@ function OrganizationUnitRow({
             <span className="organization-unit-title-line">
               <strong>{department.name}</strong>
               <code className="department-code-pill">{department.code}</code>
+              <span
+                className={`organization-unit-type-badge is-compact is-${ORGANIZATION_UNIT_TYPE_TONES[department.unitType]}`}
+              >
+                {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
+              </span>
               {!department.isActive && (
                 <DepartmentStatusBadge isActive={false} />
               )}
@@ -278,8 +290,9 @@ export function DepartmentCatalogPage({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [openSelect, setOpenSelect] = useState<'status' | null>(null);
+  const [openSelect, setOpenSelect] = useState<'status' | 'unitType' | null>(null);
   const [status, setStatus] = useState<StatusFilter>('ALL');
+  const [unitTypeFilter, setUnitTypeFilter] = useState<UnitTypeFilter>('ALL');
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
@@ -316,15 +329,35 @@ export function DepartmentCatalogPage({
         [
           item.code,
           item.name,
+          ORGANIZATION_UNIT_TYPE_LABELS[item.unitType],
           item.parentName ?? '',
           item.managerName ?? '',
         ].some((value) => normalizeSearchText(value).includes(normalized));
       const matchesStatus =
         status === 'ALL' ||
         (status === 'ACTIVE' ? item.isActive : !item.isActive);
-      return matchesSearch && matchesStatus;
+      const matchesUnitType =
+        unitTypeFilter === 'ALL' || item.unitType === unitTypeFilter;
+      return matchesSearch && matchesStatus && matchesUnitType;
     });
-  }, [departments, search, status]);
+  }, [departments, search, status, unitTypeFilter]);
+
+  const unitTypeFilterOptions = useMemo(() => {
+    const legacyTypes = (departments ?? [])
+      .map((item) => item.unitType)
+      .filter((type) => !MODERN_ORGANIZATION_UNIT_TYPES.includes(type));
+    const uniqueTypes = [
+      ...MODERN_ORGANIZATION_UNIT_TYPES,
+      ...new Set(legacyTypes),
+    ];
+    return [
+      { value: 'ALL', label: 'Tất cả loại đơn vị' },
+      ...uniqueTypes.map((type) => ({
+        value: type,
+        label: ORGANIZATION_UNIT_TYPE_LABELS[type],
+      })),
+    ];
+  }, [departments]);
 
   const sorted = useMemo(() => [...filtered].sort((left, right) => {
     const comparison = sortBy === 'code'
@@ -346,7 +379,8 @@ export function DepartmentCatalogPage({
     [departments],
   );
 
-  const hasTreeCriteria = Boolean(search.trim()) || status !== 'ALL';
+  const hasTreeCriteria =
+    Boolean(search.trim()) || status !== 'ALL' || unitTypeFilter !== 'ALL';
   const shouldHighlightMatches = Boolean(search.trim());
 
   const treeMatchingIds = useMemo(
@@ -407,7 +441,8 @@ export function DepartmentCatalogPage({
     ],
   );
 
-  const activeFilterCount = Number(status !== 'ALL');
+  const activeFilterCount =
+    Number(status !== 'ALL') + Number(unitTypeFilter !== 'ALL');
 
   useEffect(() => {
     if (viewMode !== 'TREE') return;
@@ -427,7 +462,7 @@ export function DepartmentCatalogPage({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [departments, search, status, viewMode]);
+  }, [departments, search, status, unitTypeFilter, viewMode]);
 
   function toggleTreeNode(departmentId: string, expanded: boolean) {
     setExpandedOverrides((current) => ({
@@ -449,6 +484,7 @@ export function DepartmentCatalogPage({
 
   function resetFilters() {
     setStatus('ALL');
+    setUnitTypeFilter('ALL');
     setOpenSelect(null);
     setPage(1);
   }
@@ -456,6 +492,7 @@ export function DepartmentCatalogPage({
   function refresh() {
     setSearch('');
     setStatus('ALL');
+    setUnitTypeFilter('ALL');
     setIsFilterOpen(false);
     setOpenSelect(null);
     setPage(1);
@@ -599,35 +636,55 @@ export function DepartmentCatalogPage({
               label="Bộ lọc phòng ban"
               isOpen={isFilterOpen}
             >
-              <div className="advanced-filter-content master-filter-content organization-filter-content">
-                <label>
-                  <span>Trạng thái</span>
-                  <FilterSelect
-                    ariaLabel="Lọc theo trạng thái đơn vị"
-                    value={status}
-                    options={[
-                      { value: 'ALL', label: 'Tất cả trạng thái' },
-                      { value: 'ACTIVE', label: 'Hoạt động' },
-                      { value: 'INACTIVE', label: 'Ngưng hoạt động' },
-                    ]}
-                    isOpen={openSelect === 'status'}
-                    onOpenChange={(open) =>
-                      setOpenSelect(open ? 'status' : null)
-                    }
-                    onChange={(value) => {
-                      setStatus(value as StatusFilter);
-                      setPage(1);
-                    }}
-                  />
-                </label>
+              <div className="advanced-filter-content">
+                <div className="advanced-filter-fields">
+                  <label>
+                    <span>Loại đơn vị</span>
+                    <FilterSelect
+                      ariaLabel="Lọc theo loại đơn vị"
+                      value={unitTypeFilter}
+                      options={unitTypeFilterOptions}
+                      isOpen={openSelect === 'unitType'}
+                      onOpenChange={(open) =>
+                        setOpenSelect(open ? 'unitType' : null)
+                      }
+                      onChange={(value) => {
+                        setUnitTypeFilter(value as UnitTypeFilter);
+                        setPage(1);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    <span>Trạng thái</span>
+                    <FilterSelect
+                      ariaLabel="Lọc theo trạng thái đơn vị"
+                      value={status}
+                      options={[
+                        { value: 'ALL', label: 'Tất cả trạng thái' },
+                        { value: 'ACTIVE', label: 'Hoạt động' },
+                        { value: 'INACTIVE', label: 'Ngưng hoạt động' },
+                      ]}
+                      isOpen={openSelect === 'status'}
+                      onOpenChange={(open) =>
+                        setOpenSelect(open ? 'status' : null)
+                      }
+                      onChange={(value) => {
+                        setStatus(value as StatusFilter);
+                        setPage(1);
+                      }}
+                    />
+                  </label>
+                </div>
                 {activeFilterCount > 0 && (
-                  <button
-                    className="secondary-button compact-button organization-reset-filter-btn"
-                    type="button"
-                    onClick={resetFilters}
-                  >
-                    Xóa bộ lọc
-                  </button>
+                  <div className="advanced-filter-actions">
+                    <button
+                      className="secondary-button compact-button"
+                      type="button"
+                      onClick={resetFilters}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </div>
                 )}
               </div>
             </AdvancedFilterPanel>
@@ -643,6 +700,7 @@ export function DepartmentCatalogPage({
                 <tr>
                   <SortableTableHeader column="code" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã phòng ban</SortableTableHeader>
                   <SortableTableHeader column="name" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Tên phòng ban</SortableTableHeader>
+                  <th>Loại đơn vị</th>
                   <th>Phòng ban cấp trên</th>
                   <th>Người quản lý</th>
                   <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
@@ -651,7 +709,7 @@ export function DepartmentCatalogPage({
               <tbody>
                 {rows.length === 0 ? (
                   <EmptyTableRow
-                    colSpan={5}
+                    colSpan={6}
                     message="Không tìm thấy phòng ban phù hợp."
                   />
                 ) : (
@@ -668,6 +726,13 @@ export function DepartmentCatalogPage({
                       </td>
                       <td>
                         <strong>{department.name}</strong>
+                      </td>
+                      <td>
+                        <span
+                          className={`organization-unit-type-badge is-${ORGANIZATION_UNIT_TYPE_TONES[department.unitType]}`}
+                        >
+                          {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
+                        </span>
                       </td>
                       <td>{department.parentName ?? '—'}</td>
                       <td>

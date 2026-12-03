@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
 import { Model, PipelineStage, Types } from 'mongoose';
@@ -15,6 +15,14 @@ import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
+import {
+  buildEmployeeAnnualLeaveSummary,
+  buildEmployeeDepartmentHierarchy,
+  type DepartmentHierarchyNodeSummary,
+  type DirectManagerSummary,
+  type EmployeeAnnualLeaveSummary,
+} from '../requests/leave-balance.helper.js';
+import { Request } from '../requests/schemas/request.schema.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
@@ -32,8 +40,22 @@ export interface SafeUser {
   employeeCode?: string;
   position?: string;
   avatarUrl?: string;
+  workEmail?: string;
+  phone?: string;
+  address?: string;
+  dateOfBirth?: Date;
+  gender?: string;
+  citizenId?: string;
+  hiredAt?: Date;
+  employmentType?: string;
+  workUnitName?: string;
+  annualLeaveDays?: number;
+  departmentHierarchy?: DepartmentHierarchyNodeSummary[];
+  directManager?: DirectManagerSummary;
+  annualLeave?: EmployeeAnnualLeaveSummary;
   roleIds?: string[];
   roleNames?: string[];
+  hasManagedScope?: boolean;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -61,6 +83,19 @@ type UserProfile = {
   department?: string;
   position?: string;
   avatarUrl?: string;
+  workEmail?: string;
+  phone?: string;
+  address?: string;
+  dateOfBirth?: Date;
+  gender?: string;
+  citizenId?: string;
+  hiredAt?: Date;
+  employmentType?: string;
+  workUnitName?: string;
+  annualLeaveDays?: number;
+  departmentHierarchy?: DepartmentHierarchyNodeSummary[];
+  directManager?: DirectManagerSummary;
+  annualLeave?: EmployeeAnnualLeaveSummary;
 };
 
 @Injectable()
@@ -73,6 +108,7 @@ export class UsersService {
     @InjectModel(Department.name) private readonly departmentModel: Model<Department>,
     @InjectModel(Position.name) private readonly positionModel: Model<Position>,
     private readonly auditLogService: AuditLogService,
+    @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
   ) {}
 
   async create(input: CreateUserInput): Promise<UserDocument> {
@@ -109,6 +145,13 @@ export class UsersService {
     return new Map(users.flatMap((user) => user.employeeId ? [[user.employeeId.toString(), user._id.toString()] as const] : []));
   }
 
+  async findAllLinkedEmployeeIds(): Promise<string[]> {
+    const ids = await this.userModel
+      .distinct('employeeId', { employeeId: { $exists: true, $ne: null } })
+      .exec();
+    return ids.map((id) => id.toString());
+  }
+
   async recordLogin(userId: string): Promise<void> {
     await this.userModel.updateOne({ _id: userId }, { $set: { lastLoginAt: new Date() } }).exec();
   }
@@ -120,7 +163,13 @@ export class UsersService {
     ).exec();
   }
 
-  async recordLoginFailure(userId: string, now: Date, windowStart: Date, lockedUntil: Date): Promise<UserDocument | null> {
+  async recordLoginFailure(
+    userId: string,
+    now: Date,
+    windowStart: Date,
+    lockedUntil: Date,
+    maxFailedAttempts = 5,
+  ): Promise<UserDocument | null> {
     const startsNewWindow = {
       $or: [
         { $eq: [{ $ifNull: ['$firstFailedLoginAt', null] }, null] },
@@ -139,7 +188,7 @@ export class UsersService {
         },
         {
           $set: {
-            loginLockedUntil: { $cond: [{ $gte: ['$failedLoginCount', 5] }, lockedUntil, '$loginLockedUntil'] },
+            loginLockedUntil: { $cond: [{ $gte: ['$failedLoginCount', maxFailedAttempts] }, lockedUntil, '$loginLockedUntil'] },
           },
         },
       ],
@@ -165,12 +214,17 @@ export class UsersService {
   }
 
   async findAllSafe(query: ListUsersDto): Promise<{ data: SafeUser[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
-    const filter: Record<string, unknown> = {};
-    if (query.isActive !== undefined) filter.isActive = query.isActive;
+    const conditions: Array<Record<string, unknown>> = [];
+    if (query.isActive !== undefined) conditions.push({ isActive: query.isActive });
+    if (query.hasEmployee === false) {
+      conditions.push({ $or: [{ employeeId: { $exists: false } }, { employeeId: null }] });
+    } else if (query.hasEmployee === true) {
+      conditions.push({ employeeId: { $exists: true, $ne: null } });
+    }
     if (query.role) {
       const role = await this.roleModel.findOne({ key: query.role }).select({ _id: 1 }).lean().exec();
       if (!role) return { data: [], pagination: { page: query.page, limit: query.limit, total: 0, totalPages: 0 } };
-      filter.roleIds = role._id;
+      conditions.push({ roleIds: role._id });
     }
     if (query.search?.trim()) {
       const rawSearch = query.search.trim();
@@ -179,8 +233,9 @@ export class UsersService {
       const employees = await this.employeeModel.find({
         $or: [{ employeeCode: search }, { fullNameNormalized: normalizedSearch }],
       }).select({ _id: 1 }).lean().exec();
-      filter.$or = [{ email: search }, { displayName: search }, { employeeId: { $in: employees.map((employee) => employee._id) } }];
+      conditions.push({ $or: [{ email: search }, { displayName: search }, { employeeId: { $in: employees.map((employee) => employee._id) } }] });
     }
+    const filter: Record<string, unknown> = conditions.length > 1 ? { $and: conditions } : (conditions[0] ?? {});
     const skip = (query.page - 1) * query.limit;
     const direction = query.sortOrder === 'asc' ? 1 : -1;
     const sortField = {
@@ -228,9 +283,9 @@ export class UsersService {
     };
   }
 
-  async findEmployeeOptions(query: { availableOnly?: boolean; includeEmployeeId?: string } = {}): Promise<Array<{ id: string; employeeCode: string; fullName: string; workEmail: string; department: string; isActive: boolean; userId?: string }>> {
+  async findEmployeeOptions(query: { availableOnly?: boolean; includeEmployeeId?: string } = {}): Promise<Array<{ id: string; employeeCode: string; fullName: string; workEmail: string; department: string; position?: string; isActive: boolean; userId?: string }>> {
     const [employees, users] = await Promise.all([
-      this.employeeModel.find().select({ employeeCode: 1, fullName: 1, workEmail: 1, departmentId: 1, isActive: 1 }).sort({ employeeCode: 1 }).lean().exec(),
+      this.employeeModel.find().select({ employeeCode: 1, fullName: 1, workEmail: 1, departmentId: 1, positionId: 1, isActive: 1 }).sort({ employeeCode: 1 }).lean().exec(),
       this.userModel.find({ employeeId: { $exists: true } }).select({ _id: 1, employeeId: 1 }).lean().exec(),
     ]);
     const userIdByEmployeeId = new Map(users.flatMap((user) => user.employeeId ? [[user.employeeId.toString(), user._id.toString()] as const] : []));
@@ -239,17 +294,31 @@ export class UsersService {
       const employeeId = employee._id.toString();
       return employee.isActive && (!userIdByEmployeeId.has(employeeId) || employeeId === query.includeEmployeeId);
     });
-    const departments = await this.departmentModel.find({ _id: { $in: eligibleEmployees.map((employee) => employee.departmentId) } }).select({ name: 1 }).lean().exec();
+    const departmentIds = [...new Set(eligibleEmployees.map((employee) => employee.departmentId).filter(Boolean))];
+    const positionIds = [...new Set(eligibleEmployees.map((employee) => employee.positionId).filter(Boolean))];
+    const [departments, positions] = await Promise.all([
+      departmentIds.length
+        ? this.departmentModel.find({ _id: { $in: departmentIds } }).select({ name: 1 }).lean().exec()
+        : Promise.resolve([]),
+      positionIds.length
+        ? this.positionModel.find({ _id: { $in: positionIds } }).select({ name: 1 }).lean().exec()
+        : Promise.resolve([]),
+    ]);
     const departmentById = new Map(departments.map((department) => [department._id.toString(), department.name]));
-    return eligibleEmployees.map((employee) => ({
-      id: employee._id.toString(),
-      employeeCode: employee.employeeCode,
-      fullName: employee.fullName,
-      workEmail: employee.workEmail,
-      department: departmentById.get(employee.departmentId.toString()) ?? '',
-      isActive: employee.isActive,
-      ...(userIdByEmployeeId.get(employee._id.toString()) ? { userId: userIdByEmployeeId.get(employee._id.toString()) } : {}),
-    }));
+    const positionById = new Map(positions.map((position) => [position._id.toString(), position.name]));
+    return eligibleEmployees.map((employee) => {
+      const positionName = employee.positionId ? positionById.get(employee.positionId.toString()) : undefined;
+      return {
+        id: employee._id.toString(),
+        employeeCode: employee.employeeCode,
+        fullName: employee.fullName,
+        workEmail: employee.workEmail,
+        department: employee.departmentId ? (departmentById.get(employee.departmentId.toString()) ?? '') : '',
+        ...(positionName ? { position: positionName } : {}),
+        isActive: employee.isActive,
+        ...(userIdByEmployeeId.get(employee._id.toString()) ? { userId: userIdByEmployeeId.get(employee._id.toString()) } : {}),
+      };
+    });
   }
 
   async findSafeById(id: string): Promise<SafeUser> {
@@ -267,11 +336,32 @@ export class UsersService {
       : [];
     const orderedRoles = this.orderRoles(roleIds, assignedRoles);
     const permissionKeys = [...new Set(orderedRoles.filter((role) => role.isActive).flatMap((role) => role.permissionKeys ?? []))].sort();
-    const profile = await this.loadProfile(user);
+    const profile = await this.loadSelfProfile(user);
+    const hasManagedScope = await this.resolveHasManagedScope(orderedRoles, user.employeeId);
     return {
       ...this.buildSafeUser(user, orderedRoles, profile),
+      hasManagedScope,
       permissionKeys,
     };
+  }
+
+  private async resolveHasManagedScope(
+    roles: readonly RoleDocument[],
+    employeeId?: Types.ObjectId | null,
+  ): Promise<boolean> {
+    if (roles.some((role) => role.isActive && ['ADMIN', 'DIRECTOR', 'CEO'].includes(role.key))) {
+      return true;
+    }
+    if (!employeeId) return false;
+    const [managesDepartment, managesEmployee] = await Promise.all([
+      typeof this.departmentModel?.exists === 'function'
+        ? this.departmentModel.exists({ managerEmployeeId: employeeId, isActive: true })
+        : null,
+      typeof this.employeeModel?.exists === 'function'
+        ? this.employeeModel.exists({ managerId: employeeId, isActive: true })
+        : null,
+    ]);
+    return Boolean(managesDepartment || managesEmployee);
   }
 
   async createManagedAccount(request: RequestWithContext, input: CreateManagedUserDto): Promise<SafeUser> {
@@ -352,11 +442,37 @@ export class UsersService {
       await this.revokeActiveSessions(updated.id, input.newPassword ? 'PASSWORD_CHANGED' : 'ACCOUNT_DEACTIVATED');
     }
     const updatedRoles = input.roleIds ? roleReferences.roles : currentRoles;
+    const beforeChanges: Record<string, unknown> = {};
+    const afterChanges: Record<string, unknown> = {};
+
+    if (updated.email !== user.email) {
+      beforeChanges.email = user.email;
+      afterChanges.email = updated.email;
+    }
+
+    const previousRoleIds = (user.roleIds ?? []).map((roleId) => roleId.toString());
+    const nextRoleIds = (updated.roleIds ?? []).map((roleId) => roleId.toString());
+    const rolesChanged =
+      previousRoleIds.length !== nextRoleIds.length ||
+      previousRoleIds.some((roleId, index) => roleId !== nextRoleIds[index]);
+
+    if (rolesChanged) {
+      beforeChanges.roles = currentRoles.map((role) => role.key);
+      beforeChanges.roleIds = previousRoleIds;
+      afterChanges.roles = updatedRoles.map((role) => role.key);
+      afterChanges.roleIds = nextRoleIds;
+    }
+
+    if (updated.isActive !== user.isActive) {
+      beforeChanges.isActive = user.isActive;
+      afterChanges.isActive = updated.isActive;
+    }
+
     await this.auditLogService.record(request, {
       action: input.newPassword ? 'USER.PASSWORD_CHANGED' : input.isActive !== undefined && input.isActive !== user.isActive ? 'USER.STATUS_CHANGED' : 'USER.UPDATED',
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'USER', id: updated._id.toString(), code: updated.email },
-      changes: { before: { email: user.email, roles: currentRoles.map((role) => role.key), roleIds: user.roleIds?.map((roleId) => roleId.toString()), isActive: user.isActive }, after: { email: updated.email, roles: updatedRoles.map((role) => role.key), roleIds: updated.roleIds?.map((roleId) => roleId.toString()), isActive: updated.isActive } },
+      changes: Object.keys(beforeChanges).length > 0 ? { before: beforeChanges, after: afterChanges } : undefined,
     });
     return this.buildSafeUser(updated, updatedRoles, await this.loadProfile(updated));
   }
@@ -440,11 +556,98 @@ export class UsersService {
       ...(profile?.employeeCode ? { employeeCode: profile.employeeCode } : {}),
       ...(profile?.position ? { position: profile.position } : {}),
       ...(profile?.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+      ...(profile?.workEmail ? { workEmail: profile.workEmail } : {}),
+      ...(profile?.phone ? { phone: profile.phone } : {}),
+      ...(profile?.address ? { address: profile.address } : {}),
+      ...(profile?.dateOfBirth ? { dateOfBirth: profile.dateOfBirth } : {}),
+      ...(profile?.gender ? { gender: profile.gender } : {}),
+      ...(profile?.citizenId ? { citizenId: profile.citizenId } : {}),
+      ...(profile?.hiredAt ? { hiredAt: profile.hiredAt } : {}),
+      ...(profile?.employmentType ? { employmentType: profile.employmentType } : {}),
+      ...(profile?.workUnitName ? { workUnitName: profile.workUnitName } : {}),
+      ...(profile?.annualLeaveDays !== undefined ? { annualLeaveDays: profile.annualLeaveDays } : {}),
+      ...(profile?.departmentHierarchy ? { departmentHierarchy: profile.departmentHierarchy } : {}),
+      ...(profile?.directManager ? { directManager: profile.directManager } : {}),
+      ...(profile?.annualLeave ? { annualLeave: profile.annualLeave } : {}),
       ...(user.roleIds?.length ? { roleIds: user.roleIds.map((id) => id.toString()) } : {}),
       ...(assignedRoles.length ? { roleNames: assignedRoles.map((role) => role.name) } : {}),
       ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt } : {}),
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
+    };
+  }
+
+  private async loadSelfProfile(user: UserDocument): Promise<UserProfile | undefined> {
+    if (!user.employeeId) return undefined;
+    const employee = await this.employeeModel
+      .findById(user.employeeId)
+      .select({
+        fullName: 1,
+        employeeCode: 1,
+        workEmail: 1,
+        phone: 1,
+        address: 1,
+        dateOfBirth: 1,
+        gender: 1,
+        citizenId: 1,
+        hiredAt: 1,
+        employmentType: 1,
+        annualLeaveDays: 1,
+        departmentId: 1,
+        workUnitId: 1,
+        positionId: 1,
+        managerId: 1,
+        avatarKey: 1,
+      })
+      .lean()
+      .exec();
+    if (!employee) return undefined;
+
+    const [department, workUnit, position, manager, departmentHierarchy, annualLeave] = await Promise.all([
+      employee.departmentId
+        ? this.departmentModel.findById(employee.departmentId).select({ name: 1 }).lean().exec()
+        : Promise.resolve(null),
+      employee.workUnitId
+        ? this.departmentModel.findById(employee.workUnitId).select({ name: 1 }).lean().exec()
+        : Promise.resolve(null),
+      employee.positionId
+        ? this.positionModel.findById(employee.positionId).select({ name: 1 }).lean().exec()
+        : Promise.resolve(null),
+      employee.managerId
+        ? this.employeeModel.findById(employee.managerId).select({ fullName: 1, employeeCode: 1 }).lean().exec()
+        : Promise.resolve(null),
+      buildEmployeeDepartmentHierarchy(this.departmentModel, employee.departmentId, employee.workUnitId),
+      buildEmployeeAnnualLeaveSummary(this.requestModel, employee._id, employee.annualLeaveDays),
+    ]);
+
+    return {
+      employeeId: employee._id.toString(),
+      employeeCode: employee.employeeCode,
+      fullName: employee.fullName,
+      department: department?.name ?? '',
+      position: position?.name ?? '',
+      ...(employee.avatarKey ? { avatarUrl: `/uploads/avatars/${encodeURIComponent(employee.avatarKey)}` } : {}),
+      ...(employee.workEmail ? { workEmail: employee.workEmail } : {}),
+      ...(employee.phone ? { phone: employee.phone } : {}),
+      ...(employee.address ? { address: employee.address } : {}),
+      ...(employee.dateOfBirth ? { dateOfBirth: employee.dateOfBirth } : {}),
+      ...(employee.gender ? { gender: employee.gender } : {}),
+      ...(employee.citizenId ? { citizenId: employee.citizenId } : {}),
+      ...(employee.hiredAt ? { hiredAt: employee.hiredAt } : {}),
+      ...(employee.employmentType ? { employmentType: employee.employmentType } : {}),
+      ...(workUnit?.name ? { workUnitName: workUnit.name } : {}),
+      ...(typeof employee.annualLeaveDays === 'number' ? { annualLeaveDays: employee.annualLeaveDays } : {}),
+      ...(departmentHierarchy.length ? { departmentHierarchy } : {}),
+      ...(manager
+        ? {
+            directManager: {
+              id: manager._id.toString(),
+              fullName: manager.fullName,
+              employeeCode: manager.employeeCode,
+            },
+          }
+        : {}),
+      ...(annualLeave ? { annualLeave } : {}),
     };
   }
 

@@ -13,8 +13,3 @@ export function hasAllPermissions(subject: PermissionSubject | readonly string[]
   const granted = new Set(keysFrom(subject))
   return permissions.every((permission) => granted.has(permission))
 }
-
-export function hasAnyPermission(subject: PermissionSubject | readonly string[], permissions: readonly string[]): boolean {
-  const granted = new Set(keysFrom(subject))
-  return permissions.some((permission) => granted.has(permission))
-}

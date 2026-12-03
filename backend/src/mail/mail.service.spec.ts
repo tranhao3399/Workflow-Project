@@ -59,7 +59,7 @@ describe('MailService', () => {
       MAIL_SECURE: 'false',
       MAIL_USER: 'sender@example.com',
       MAIL_PASSWORD: 'secret',
-      MAIL_FROM: 'Workflow ERP <noreply@example.com>',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
     }));
 
     await expect(service.sendRequestNotification({
@@ -69,25 +69,185 @@ describe('MailService', () => {
       title: 'Bạn có phiếu cần phê duyệt',
       message: 'Phiếu REQ-2026-001 đang chờ bạn xử lý.',
       requestNo: 'REQ-2026-001',
-      requestTitle: 'Đơn xin nghỉ phép',
+      requestTitle: 'Mượn thiết bị',
       formName: 'Nghỉ phép năm',
       requesterName: 'Trần Văn A',
       requesterDepartment: 'Phòng Kỹ thuật',
       stepName: 'Quản lý trực tiếp duyệt',
       statusLabel: 'Đang xử lý',
+      assignedAt: new Date('2026-11-30T13:32:00.000Z'),
+      dueAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       actionUrl: 'http://localhost:5173/requests/123?from=approval-inbox',
     })).resolves.toBe(true);
 
     expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
-      from: 'Workflow ERP <noreply@example.com>',
+      from: 'NexaSport <noreply@example.com>',
       to: 'approver@example.com',
-      subject: '[Workflow ERP] [REQ-2026-001] Bạn có phiếu cần phê duyệt',
+      subject: '[Cần phê duyệt] REQ-2026-001 - Nghỉ phép năm',
       html: expect.stringContaining('Nguyễn &lt;Admin&gt;'),
-      text: expect.stringContaining('http://localhost:5173/requests/123?from=approval-inbox'),
+      text: expect.stringContaining('Xem và phê duyệt: http://localhost:5173/requests/123?from=approval-inbox'),
     }));
     const sent = sendMail.mock.calls[0]?.[0] as { html: string };
     expect(sent.html).toContain('http://localhost:5173/requests/123?from=approval-inbox');
-    expect(sent.html).toContain('Quản lý trực tiếp duyệt');
+    expect(sent.html).toContain('<strong>Trần Văn A</strong> vừa gửi một phiếu yêu cầu mới và đang chờ bạn xử lý tại bước <strong>Quản lý trực tiếp duyệt</strong>.');
+    expect(sent.html).toContain('Thời gian nhận bước');
+    expect(sent.html).toContain('30/11/2026 20:32');
+    expect(sent.html).toContain('Hạn phê duyệt');
+    expect(sent.html).toContain('Xem và phê duyệt');
+    expect(sent.html).toContain('word-break:break-word');
+    expect(sent.html).not.toContain('ui-monospace');
+    expect(sent.html).not.toContain('border-top:3px solid');
+    expect(sent.html).not.toContain('>Trạng thái<');
+    expect(sent.html).not.toContain('Đã quá hạn');
+  });
+
+  it('given an overdue SLA notification with a long title, when sending mail, then truncates subject topic and highlights overdue dueAt in red', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({
+      MAIL_HOST: 'smtp.example.com',
+      MAIL_PORT: '587',
+      MAIL_SECURE: 'false',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'secret',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
+    }));
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'approver@example.com',
+      recipientName: 'Trần Duyệt',
+      type: 'SLA',
+      title: 'Phiếu chờ phê duyệt đã quá hạn',
+      message: 'Phiếu quá hạn',
+      requestNo: 'MUONTHIETBI-000003',
+      requestTitle: 'Mượn thiết bị phục vụ công tác kiểm thử hệ thống doanh nghiệp dài hơn bốn mươi lăm ký tự',
+      formName: 'Mượn thiết bị',
+      requesterName: 'Trần Thanh Hải',
+      stepName: 'Phê duyệt',
+      assignedAt: new Date('2026-11-29T13:32:00.000Z'),
+      dueAt: new Date('2026-11-30T14:32:00.000Z'),
+      actionUrl: 'http://localhost:5173/requests/123?from=approval-inbox',
+    })).resolves.toBe(true);
+
+    const sent = sendMail.mock.calls[0]?.[0] as { subject: string; html: string };
+    expect(sent.subject).toBe('[Quá hạn duyệt] MUONTHIETBI-000003 - Mượn thiết bị');
+    expect(sent.subject.length).toBeLessThan(80);
+    expect(sent.html).toContain('Phiếu chờ phê duyệt đã quá hạn');
+    expect(sent.html).toContain('30/11/2026 21:32 · Đã quá hạn');
+    expect(sent.html).toContain('color:#b91c1c');
+    expect(sent.html).toContain('Xem và phê duyệt');
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'approver@example.com',
+      type: 'APPROVAL',
+      title: 'Bạn có phiếu cần phê duyệt',
+      message: 'Phiếu quá dài',
+      requestNo: 'MUONTHIETBI-000004',
+      requestTitle: 'Mượn thiết bị phục vụ công tác kiểm thử hệ thống doanh nghiệp dài hơn bốn mươi hai ký tự',
+      stepName: 'Phê duyệt',
+    })).resolves.toBe(true);
+    const fallbackSent = sendMail.mock.calls[1]?.[0] as { subject: string };
+    expect(fallbackSent.subject).toMatch(/^\[Cần phê duyệt\] MUONTHIETBI-000004 - .+\.\.\.$/);
+    expect(fallbackSent.subject.length).toBeLessThan(85);
+  });
+
+  it('given rejected and revision decision emails with comments, when sending mail, then render the corresponding reason quote block in HTML and text', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({
+      MAIL_HOST: 'smtp.example.com',
+      MAIL_PORT: '587',
+      MAIL_SECURE: 'false',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'secret',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
+    }));
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'requester@example.com',
+      recipientName: 'Trần Thanh Hải',
+      type: 'DECISION',
+      title: 'Phiếu đã bị từ chối',
+      message: 'Phiếu MUONTHIETBI-000003 đã bị từ chối.',
+      requestNo: 'MUONTHIETBI-000003',
+      requestTitle: 'Mượn thiết bị',
+      stepName: 'Phê duyệt',
+      statusLabel: 'Đã từ chối',
+      decisionResult: 'REJECTED',
+      decisionComment: 'Kho không còn laptop dự phòng.\nVui lòng đổi sang tuần sau.',
+      actorName: 'Dương Khánh Huy',
+      actionUrl: 'http://localhost:5173/requests/123',
+    })).resolves.toBe(true);
+
+    const rejectedMail = sendMail.mock.calls[0]?.[0] as { subject: string; html: string; text: string };
+    expect(rejectedMail.subject).toContain('[Đã từ chối]');
+    expect(rejectedMail.html).toContain('Lý do từ chối');
+    expect(rejectedMail.html).toContain('Kho không còn laptop dự phòng.<br />Vui lòng đổi sang tuần sau.');
+    expect(rejectedMail.html).toContain('Người xử lý: Dương Khánh Huy');
+    expect(rejectedMail.text).toContain('Lý do từ chối: Kho không còn laptop dự phòng.\nVui lòng đổi sang tuần sau.');
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'requester@example.com',
+      type: 'REVISION',
+      title: 'Phiếu cần bổ sung thông tin',
+      message: 'Phiếu MUONTHIETBI-000003 cần bổ sung.',
+      requestNo: 'MUONTHIETBI-000003',
+      stepName: 'Phê duyệt',
+      decisionResult: 'REVISION_REQUESTED',
+      decisionComment: 'Bổ sung mã tài sản thiết bị cần mượn.',
+      actorName: 'Dương Khánh Huy',
+    })).resolves.toBe(true);
+
+    const revisionMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string; text: string };
+    expect(revisionMail.subject).toBe('[Cần bổ sung] MUONTHIETBI-000003 - Phiếu cần bổ sung thông tin');
+    expect(revisionMail.html).toContain('Nội dung cần bổ sung');
+    expect(revisionMail.html).toContain('Bổ sung mã tài sản thiết bị cần mượn.');
+    expect(revisionMail.text).toContain('Nội dung cần bổ sung: Bổ sung mã tài sản thiết bị cần mượn.');
+  });
+
+  it('given an approved email, when decisionComment is present or empty, then render Ghi chú only if non-empty', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({
+      MAIL_HOST: 'smtp.example.com',
+      MAIL_PORT: '587',
+      MAIL_SECURE: 'false',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'secret',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
+    }));
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'requester@example.com',
+      type: 'DECISION',
+      title: 'Phiếu đã được phê duyệt',
+      message: 'Phiếu REQ-1 đã được phê duyệt.',
+      statusLabel: 'Đã phê duyệt',
+      decisionResult: 'APPROVED',
+      decisionComment: '   ',
+      actorName: 'Dương Khánh Huy',
+    })).resolves.toBe(true);
+
+    const approvedWithoutComment = sendMail.mock.calls[0]?.[0] as { html: string; text: string };
+    expect(approvedWithoutComment.html).not.toContain('Ghi chú');
+    expect(approvedWithoutComment.html).not.toContain('Người xử lý:');
+    expect(approvedWithoutComment.text).not.toContain('Ghi chú:');
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'requester@example.com',
+      type: 'DECISION',
+      title: 'Phiếu đã được phê duyệt',
+      message: 'Phiếu REQ-1 đã được phê duyệt.',
+      statusLabel: 'Đã phê duyệt',
+      decisionResult: 'APPROVED',
+      decisionComment: 'Đồng ý cấp máy trong 5 ngày làm việc.',
+      actorName: 'Dương Khánh Huy',
+    })).resolves.toBe(true);
+
+    const approvedWithComment = sendMail.mock.calls[1]?.[0] as { html: string; text: string };
+    expect(approvedWithComment.html).toContain('Ghi chú');
+    expect(approvedWithComment.html).toContain('Đồng ý cấp máy trong 5 ngày làm việc.');
+    expect(approvedWithComment.text).toContain('Ghi chú: Đồng ý cấp máy trong 5 ngày làm việc.');
   });
 
   it('given missing SMTP configuration, when sending request notification, then return false without throwing', async () => {
@@ -99,5 +259,52 @@ describe('MailService', () => {
       title: 'Phiếu đã được phê duyệt',
       message: 'Phiếu REQ-2026-001 đã được phê duyệt.',
     })).resolves.toBe(false);
+  });
+
+  it('given SYSTEM notification type, when email.enabled is true or false, then dispatches or skips based solely on master email.enabled flag', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    let enabled = true;
+    const settingsService = {
+      getCached: vi.fn(() => ({
+        general: { companyName: 'NexaSport', systemName: 'Workflow', timezone: 'Asia/Ho_Chi_Minh', supportEmail: '' },
+        email: {
+          enabled,
+          smtpHost: 'smtp.example.com',
+          smtpPort: 587,
+          smtpSecure: false,
+          smtpUser: 'sender@example.com',
+          smtpPassword: 'secret',
+          fromEmail: 'noreply@example.com',
+          fromName: 'NexaSport Workflow',
+          events: {
+            approvalAssigned: false,
+            revisionRequested: false,
+            decisionCompleted: false,
+            slaOverdue: false,
+          },
+        },
+      })),
+    };
+    const service = new MailService(createConfig({}), settingsService as never);
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'cc@example.com',
+      type: 'SYSTEM',
+      title: 'Thông báo kế toán',
+      message: '[REQ-009] Đã chốt phiếu.',
+      requestNo: 'REQ-009',
+    })).resolves.toBe(true);
+    expect(sendMail).toHaveBeenCalledTimes(1);
+
+    enabled = false;
+    await expect(service.sendRequestNotification({
+      toEmail: 'cc@example.com',
+      type: 'SYSTEM',
+      title: 'Thông báo kế toán',
+      message: '[REQ-009] Đã chốt phiếu.',
+      requestNo: 'REQ-009',
+    })).resolves.toBe(false);
+    expect(sendMail).toHaveBeenCalledTimes(1);
   });
 });

@@ -50,9 +50,11 @@ describe('RequestQueryService detail mapping', () => {
     const result = (service as unknown as DetailMapper).toDetail(request, {});
 
     expect(result.formData).toEqual({ reason: 'Nghỉ phép năm' });
+    expect(result.displayStatusLabel).toBeUndefined();
+    expect(result.currentStepName).toBe('Quản lý phê duyệt');
     expect(result.systemAutoFillValues).toEqual({
       REQUEST_CODE: 'LEAVE-000001',
-      REQUEST_STATUS: 'Đang xử lý · Quản lý phê duyệt',
+      REQUEST_STATUS: 'Đang xử lý',
     });
   });
 

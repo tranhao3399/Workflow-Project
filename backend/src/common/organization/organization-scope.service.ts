@@ -15,6 +15,9 @@ export interface OrganizationDataScope {
   homeWorkUnitId?: string;
   managedRootDepartmentIds: string[];
   departmentIds: string[];
+  workUnitIds?: string[];
+  functionalDepartmentIds?: string[];
+  directReportEmployeeIds?: string[];
 }
 
 @Injectable()
@@ -84,13 +87,31 @@ export class OrganizationScopeService {
 
     const managedRoots = await this.departments
       .find({ managerEmployeeId: user.employeeId })
-      .select({ _id: 1 })
+      .select({ _id: 1, unitType: 1 })
       .lean()
       .exec();
     const managedRootDepartmentIds = managedRoots.map((department) =>
       department._id.toString(),
     );
-    const departmentIds = await this.descendantIds(managedRootDepartmentIds);
+    const functionalRootIds = managedRoots
+      .filter((department) => (department as { unitType?: string }).unitType === 'DEPARTMENT')
+      .map((department) => department._id.toString());
+    const workUnitRootIds = managedRoots
+      .filter((department) => (department as { unitType?: string }).unitType !== 'DEPARTMENT')
+      .map((department) => department._id.toString());
+    const [workUnitIds, functionalDepartmentIds, directReports] = await Promise.all([
+      workUnitRootIds.length ? this.descendantIds(workUnitRootIds) : Promise.resolve([]),
+      functionalRootIds.length ? this.descendantIds(functionalRootIds) : Promise.resolve([]),
+      typeof this.employees.find === 'function'
+        ? this.employees
+            .find({ managerId: user.employeeId, isActive: true })
+            .select({ _id: 1 })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+    ]);
+    const departmentIds = [...new Set([...workUnitIds, ...functionalDepartmentIds])];
+    const directReportEmployeeIds = directReports.map((item) => item._id.toString());
     return {
       fullAccess: false,
       employeeId: user.employeeId.toString(),
@@ -100,22 +121,40 @@ export class OrganizationScopeService {
         : {}),
       managedRootDepartmentIds,
       departmentIds,
+      workUnitIds,
+      functionalDepartmentIds,
+      ...(directReportEmployeeIds.length ? { directReportEmployeeIds } : {}),
     };
   }
 
   async employeeFilter(userId: string): Promise<QueryFilter<Employee>> {
     const scope = await this.resolve(userId);
     if (scope.fullAccess) return {};
-    if (scope.departmentIds.length) {
-      return {
-        $or: [
-          { workUnitId: { $in: scope.departmentIds } },
-          {
-            workUnitId: { $exists: false },
-            departmentId: { $in: scope.departmentIds },
-          },
-        ],
-      };
+    const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
+    const workUnitIds =
+      scope.workUnitIds ?? (functionalDepartmentIds.length ? [] : scope.departmentIds);
+    const directReportEmployeeIds = scope.directReportEmployeeIds ?? [];
+    const clauses: QueryFilter<Employee>[] = [];
+    if (workUnitIds.length) {
+      clauses.push(
+        { workUnitId: { $in: workUnitIds } },
+        {
+          workUnitId: { $exists: false },
+          departmentId: { $in: workUnitIds },
+        },
+      );
+    }
+    if (functionalDepartmentIds.length) {
+      clauses.push({ departmentId: { $in: functionalDepartmentIds } });
+    }
+    if (directReportEmployeeIds.length) {
+      const visibleIds = scope.employeeId
+        ? [...new Set([scope.employeeId, ...directReportEmployeeIds])]
+        : directReportEmployeeIds;
+      clauses.push({ _id: { $in: visibleIds } });
+    }
+    if (clauses.length) {
+      return { $or: clauses };
     }
     return scope.employeeId ? { _id: scope.employeeId } : { _id: { $in: [] } };
   }
@@ -125,33 +164,62 @@ export class OrganizationScopeService {
     employeeId: string,
   ): Promise<boolean> {
     const scope = await this.resolve(userId);
-    if (scope.fullAccess || scope.employeeId === employeeId) return true;
+    if (
+      scope.fullAccess ||
+      scope.employeeId === employeeId ||
+      Boolean(scope.directReportEmployeeIds?.includes(employeeId))
+    ) {
+      return true;
+    }
     const employee = await this.employees
       .findById(employeeId)
       .select({ departmentId: 1, workUnitId: 1 })
       .lean()
       .exec();
     if (!employee) return false;
+    const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
+    const workUnitIds =
+      scope.workUnitIds ?? (functionalDepartmentIds.length ? [] : scope.departmentIds);
     return (
       scope.fullAccess ||
-      scope.departmentIds.includes(
+      workUnitIds.includes(
         (employee.workUnitId ?? employee.departmentId).toString(),
-      )
+      ) ||
+      functionalDepartmentIds.includes(employee.departmentId.toString())
     );
   }
 
   async managedRequestFilter(userId: string): Promise<Record<string, unknown>> {
     const scope = await this.resolve(userId);
     if (scope.fullAccess) return {};
-    return {
-      $or: [
-        { 'requesterSnapshot.workUnitId': { $in: scope.departmentIds } },
+    const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
+    const workUnitIds =
+      scope.workUnitIds ?? (functionalDepartmentIds.length ? [] : scope.departmentIds);
+    const directReportEmployeeIds = scope.directReportEmployeeIds ?? [];
+    const clauses: Record<string, unknown>[] = [];
+    if (workUnitIds.length) {
+      clauses.push(
+        { 'requesterSnapshot.workUnitId': { $in: workUnitIds } },
         {
           'requesterSnapshot.workUnitId': { $exists: false },
-          'requesterSnapshot.departmentId': { $in: scope.departmentIds },
+          'requesterSnapshot.departmentId': { $in: workUnitIds },
         },
-      ],
-    };
+      );
+    }
+    if (functionalDepartmentIds.length) {
+      clauses.push({
+        'requesterSnapshot.departmentId': { $in: functionalDepartmentIds },
+      });
+    }
+    if (directReportEmployeeIds.length) {
+      clauses.push({
+        requesterEmployeeId: { $in: directReportEmployeeIds },
+      });
+    }
+    if (!clauses.length) {
+      return { 'requesterSnapshot.departmentId': { $in: [] } };
+    }
+    return { $or: clauses };
   }
 
   async canAccessDepartment(

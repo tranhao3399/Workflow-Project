@@ -30,7 +30,15 @@ export type FormFieldType = (typeof formFieldTypes)[number];
 export const tableColumnTypes = ['TEXT', 'NUMBER', 'CURRENCY', 'DATE', 'SELECT', 'BOOLEAN'] as const;
 export type TableColumnType = (typeof tableColumnTypes)[number];
 
-export const visibilityOperators = ['EQUALS', 'NOT_EQUALS', 'IN', 'GREATER_THAN', 'LESS_THAN'] as const;
+export const visibilityOperators = [
+  'EQUALS',
+  'NOT_EQUALS',
+  'IN',
+  'GREATER_THAN',
+  'GREATER_THAN_OR_EQUALS',
+  'LESS_THAN',
+  'LESS_THAN_OR_EQUALS',
+] as const;
 export type VisibilityOperator = (typeof visibilityOperators)[number];
 
 export const formAutoFillSources = [
@@ -73,6 +81,10 @@ export class FormFieldValidation {
   @Prop({ required: false, min: 0 }) maxLength?: number;
   @Prop({ required: false, trim: true, maxlength: 200 }) pattern?: string;
   @Prop({ required: false, trim: true, maxlength: 500 }) errorMessage?: string;
+  @Prop({ required: false, trim: true, maxlength: 80 }) minDateFieldKey?: string;
+  @Prop({ required: false, trim: true, maxlength: 80 }) maxDateFieldKey?: string;
+  @Prop({ required: false }) minDateStrict?: boolean;
+  @Prop({ required: false }) maxDateStrict?: boolean;
 }
 export const FormFieldValidationSchema = SchemaFactory.createForClass(FormFieldValidation);
 
@@ -147,6 +159,9 @@ export class FormLeaveDeductionSettings {
 }
 export const FormLeaveDeductionSettingsSchema = SchemaFactory.createForClass(FormLeaveDeductionSettings);
 
+export const formAccessScopes = ['ALL', 'RESTRICTED'] as const;
+export type FormAccessScope = (typeof formAccessScopes)[number];
+
 @Schema({ _id: false })
 export class FormSettings {
   @Prop({ required: true, default: true }) allowSaveDraft: boolean;
@@ -155,6 +170,10 @@ export class FormSettings {
   @Prop({ required: false, trim: true, maxlength: 2000 }) instructions?: string;
   @Prop({ type: FormLeaveDeductionSettingsSchema, required: false })
   leaveDeduction?: FormLeaveDeductionSettings;
+  @Prop({ required: false, type: String, enum: formAccessScopes, default: 'ALL' })
+  accessScope?: FormAccessScope;
+  @Prop({ type: [String], required: false, default: undefined })
+  allowedDepartmentIds?: string[];
 }
 export const FormSettingsSchema = SchemaFactory.createForClass(FormSettings);
 

@@ -32,6 +32,7 @@ export function ReassignTaskDialog({
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all')
   const [selectedUserId, setSelectedUserId] = useState('')
   const [reason, setReason] = useState('')
+  const [reasonTouched, setReasonTouched] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const shouldReduceMotion = useShouldReduceMotion()
   const { spring, transition } = useMotionTokens()
@@ -80,7 +81,6 @@ export function ReassignTaskDialog({
       [
         item.fullName,
         item.employeeCode ?? '',
-        item.email,
         item.positionName ?? '',
         item.departmentName ?? '',
         item.workUnitName ?? '',
@@ -139,8 +139,8 @@ export function ReassignTaskDialog({
               type="text"
               value={search}
               disabled={isLoading || isSubmitting}
-              placeholder="Tìm theo tên, mã nhân viên (EMP...), chức danh, phòng ban..."
-              aria-label="Tìm kiếm nhân viên nhận task"
+              placeholder="Tìm theo tên, mã nhân viên (NV-...), chức danh, phòng ban..."
+              aria-label="Tìm kiếm nhân viên nhận bàn giao"
               onChange={(event) => setSearch(event.target.value)}
             />
             {search && (
@@ -212,7 +212,6 @@ export function ReassignTaskDialog({
                 const metaParts = [
                   candidate.positionName,
                   candidate.departmentName || candidate.workUnitName,
-                  candidate.email,
                 ].filter(Boolean)
                 return (
                   <button
@@ -234,7 +233,7 @@ export function ReassignTaskDialog({
                           <span className="reassign-candidate-code">{candidate.employeeCode}</span>
                         )}
                         {candidate.isSamePosition && (
-                          <span className="reassign-peer-badge is-position">Cùng cấp / chức danh</span>
+                          <span className="reassign-peer-badge is-position">Cùng cấp</span>
                         )}
                         {candidate.isSameDepartment && (
                           <span className="reassign-peer-badge is-department">Cùng phòng ban</span>
@@ -275,9 +274,16 @@ export function ReassignTaskDialog({
             maxLength={1000}
             value={reason}
             disabled={isSubmitting}
-            placeholder="Nhập lý do chuyển giao task phê duyệt cho nhân viên này..."
+            aria-invalid={reasonTouched && reason.trim().length === 0}
+            placeholder="Nhập lý do chuyển giao bước phê duyệt cho nhân viên này..."
             onChange={(event) => setReason(event.target.value)}
+            onBlur={() => setReasonTouched(true)}
           />
+          {reasonTouched && reason.trim().length === 0 && (
+            <small className="field-error" role="alert">
+              Lý do chuyển giao là bắt buộc.
+            </small>
+          )}
         </label>
 
         <div className="modal-actions">

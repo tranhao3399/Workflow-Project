@@ -32,6 +32,13 @@ export class FormGroupsService {
     return groups.map((group) => this.toResponse(group as StoredFormGroup, countByGroup.get(group._id.toString()) ?? 0));
   }
 
+  async findOne(id: string) {
+    const group = await this.groups.findById(id).lean().exec();
+    if (!group) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
+    const formCount = (await this.forms.distinct('code', { groupId: group._id })).length;
+    return this.toResponse(group as StoredFormGroup, formCount);
+  }
+
   async create(request: RequestWithContext, input: CreateFormGroupDto) {
     const code = input.code.trim().toUpperCase();
     const name = input.name.trim();
@@ -58,6 +65,7 @@ export class FormGroupsService {
     const current = await this.groups.findById(id).exec();
     if (!current) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
     const before = this.auditView(current);
+    if (input.code !== undefined) current.code = input.code.trim().toUpperCase();
     if (input.name !== undefined) {
       current.name = input.name.trim();
       current.nameNormalized = this.normalizeName(input.name);
@@ -80,12 +88,16 @@ export class FormGroupsService {
   async remove(request: RequestWithContext, id: string): Promise<{ id: string }> {
     const group = await this.groups.findById(id).exec();
     if (!group) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
-    if (await this.forms.exists({ groupId: group._id })) {
-      throw new ConflictException('Không thể xóa nhóm đang có biểu mẫu. Vui lòng chuyển các biểu mẫu sang nhóm khác trước.');
-    }
+    await this.ensureNoAssignedForms(group._id);
     await this.groups.deleteOne({ _id: group._id }).exec();
     await this.record(request, 'FORM_GROUP.DELETED', 'Đã xóa nhóm biểu mẫu.', group, this.auditView(group));
     return { id };
+  }
+
+  private async ensureNoAssignedForms(groupId: Types.ObjectId): Promise<void> {
+    if (await this.forms.exists({ groupId })) {
+      throw new ConflictException('Không thể xóa nhóm đang có biểu mẫu.');
+    }
   }
 
   async requireAssignable(groupId: string): Promise<Types.ObjectId> {

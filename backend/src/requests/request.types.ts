@@ -7,12 +7,10 @@ export interface AvailableActions {
   canEdit: boolean;
   canSubmit: boolean;
   canResubmit: boolean;
-  canCancel: boolean;
   canApprove: boolean;
   canReject: boolean;
   canRequestRevision: boolean;
   canReassign?: boolean;
-  canVoid: boolean;
   canDelete: boolean;
   canRecreate: boolean;
 }
@@ -22,6 +20,7 @@ export interface RequestFormSummary {
   code: string;
   name: string;
   version: number;
+  groupName?: string;
 }
 
 export interface DefinitionSummary {

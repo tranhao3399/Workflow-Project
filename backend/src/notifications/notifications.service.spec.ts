@@ -127,12 +127,16 @@ describe('NotificationsService request email dispatch', () => {
     const employees = {
       findById: vi.fn().mockReturnValue(chainSelectLean({ fullName: 'Trần Quản Lý' })),
     };
+    const submittedAt = new Date('2026-11-30T13:32:00.000Z');
+    const assignedAt = '2026-11-30T13:35:00.000Z';
+    const dueAt = '2026-12-01T13:35:00.000Z';
     const requests = {
       findById: vi.fn().mockReturnValue(chainSelectLean({
         _id: requestId,
         requestNo: 'REQ-001',
         title: 'Đơn nghỉ phép',
         status: 'IN_PROGRESS',
+        submittedAt,
         currentStepKey: 'APPROVAL_1',
         requesterSnapshot: { fullName: 'Nguyễn Nhân Viên', departmentName: 'Kỹ thuật' },
         formSnapshot: { name: 'Nghỉ phép năm' },
@@ -158,7 +162,7 @@ describe('NotificationsService request email dispatch', () => {
       title: 'Bạn có phiếu cần phê duyệt',
       message: 'Phiếu REQ-001 đang chờ xử lý.',
       resource: { type: 'APPROVAL_TASK', id: taskId },
-      data: { requestId: requestId.toString(), requestNo: 'REQ-001', stepKey: 'APPROVAL_1' },
+      data: { requestId: requestId.toString(), requestNo: 'REQ-001', stepKey: 'APPROVAL_1', assignedAt, dueAt },
       dedupeKey: 'REQ:ASSIGNED:1',
     });
 
@@ -172,6 +176,9 @@ describe('NotificationsService request email dispatch', () => {
       formName: 'Nghỉ phép năm',
       stepName: 'Quản lý duyệt',
       statusLabel: 'Đang xử lý',
+      submittedAt,
+      assignedAt: new Date(assignedAt),
+      dueAt: new Date(dueAt),
       actionUrl: `https://erp.example.com/requests/${requestId.toString()}?from=approval-inbox&taskId=${taskId.toString()}`,
     }));
   });
@@ -245,5 +252,281 @@ describe('NotificationsService request email dispatch', () => {
 
     expect(notifications.create).not.toHaveBeenCalled();
     expect(mailService.sendRequestNotification).not.toHaveBeenCalled();
+  });
+
+  it('forwards decisionComment, actorName, decisionResult, and decisionStepKey when dispatching decision emails', async () => {
+    const recipientUserId = new Types.ObjectId('64b64b64b64b64b64b64b650');
+    const requestId = new Types.ObjectId('64b64b64b64b64b64b64b651');
+    const notifications = {
+      findOne: vi.fn().mockReturnValue(findOneChain(null)),
+      create: vi.fn().mockResolvedValue([{ _id: notificationId, toObject: () => ({ _id: notificationId }) }]),
+    };
+    const users = {
+      findOne: vi.fn().mockReturnValue(chainSelectLean({
+        _id: recipientUserId,
+        email: 'employee@example.com',
+        displayName: 'Trần Nhân Viên',
+      })),
+    };
+    const requests = {
+      findById: vi.fn().mockReturnValue(chainSelectLean({
+        _id: requestId,
+        requestNo: 'REQ-004',
+        title: 'Mượn thiết bị',
+        status: 'REJECTED',
+        requesterSnapshot: { fullName: 'Trần Nhân Viên', departmentName: 'Vận hành' },
+        formSnapshot: { name: 'Mượn thiết bị' },
+        workflowSnapshot: {
+          steps: [
+            { stepKey: 'APPROVAL_1', name: 'Quản lý duyệt' },
+            { stepKey: 'END_REJECTED', name: 'Từ chối' },
+          ],
+        },
+      })),
+    };
+    const mailService = { sendRequestNotification: vi.fn().mockResolvedValue(true) };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      mailService as never,
+      users as never,
+      undefined,
+      requests as never,
+    );
+
+    await service.createPersonal({
+      recipientUserId,
+      type: 'DECISION',
+      title: 'Phiếu đã bị từ chối',
+      message: 'Mượn thiết bị (REQ-004) đã bị từ chối.',
+      resource: { type: 'REQUEST', id: requestId },
+      data: {
+        requestId: requestId.toString(),
+        requestNo: 'REQ-004',
+        stepKey: 'END_REJECTED',
+        decisionStepKey: 'APPROVAL_1',
+        result: 'REJECTED',
+        comment: 'Không còn thiết bị trong kho.',
+        actorName: 'Dương Khánh Huy',
+      },
+      dedupeKey: 'REQ:DECISION:REJECTED:1',
+    });
+
+    await vi.waitFor(() => {
+      expect(mailService.sendRequestNotification).toHaveBeenCalledTimes(1);
+    });
+    expect(mailService.sendRequestNotification).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'DECISION',
+      stepName: 'Quản lý duyệt',
+      statusLabel: 'Đã từ chối',
+      decisionResult: 'REJECTED',
+      decisionComment: 'Không còn thiết bị trong kho.',
+      actorName: 'Dương Khánh Huy',
+    }));
+  });
+
+  it('given full workflow request codes, when formatting notification summaries, then preserves the full request code without shortening', async () => {
+    const {
+      formatRequestNotificationSummary,
+    } = await import('./notification-request-format.helper');
+
+    expect(formatRequestNotificationSummary('Đề xuất mua sắm thiết bị', 'DE_XUAT_MUA_SAM-000004')).toBe(
+      'Đề xuất mua sắm thiết bị (DE_XUAT_MUA_SAM-000004)',
+    );
+    expect(formatRequestNotificationSummary('', 'DE_XUAT_MUA_SAM-000004')).toBe('Phiếu DE_XUAT_MUA_SAM-000004');
+  });
+
+  it('given unread request notifications, when markRequestNotificationsRead runs, then marks personal request notifications as read', async () => {
+    const notifications = {
+      updateMany: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue({ modifiedCount: 2 }),
+      }),
+    };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+    );
+
+    const marked = await service.markRequestNotificationsRead(
+      '507f1f77bcf86cd799439011',
+      '507f1f77bcf86cd799439012',
+      '507f1f77bcf86cd799439013',
+    );
+
+    expect(marked).toBe(2);
+    expect(notifications.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetType: 'PERSONAL',
+        isRead: false,
+      }),
+      expect.objectContaining({
+        $set: expect.objectContaining({
+          isRead: true,
+          readAt: expect.any(Date),
+        }),
+      }),
+    );
+  });
+
+  it('given non-admin user, when creating notification or listing recipients, then rejects with ForbiddenException', async () => {
+    const { ForbiddenException } = await import('@nestjs/common');
+    const { NotificationsController } = await import('./notifications.controller');
+
+    const serviceMock = {
+      listRecipients: vi.fn().mockResolvedValue([]),
+      create: vi.fn().mockResolvedValue({ id: 'notif-1' }),
+    };
+    const controller = new NotificationsController(serviceMock as never);
+
+    await expect(
+      controller.listRecipients({ user: { userId: 'u1', role: 'MANAGER', roles: ['MANAGER'] } } as never),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      controller.create(
+        { user: { userId: 'u1', role: 'EMPLOYEE', roles: ['EMPLOYEE'] } } as never,
+        { title: 'Thông báo', message: 'Nội dung', targetType: 'BROADCAST' } as never,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    await controller.listRecipients({ user: { userId: 'admin', role: 'ADMIN', roles: ['ADMIN'] } } as never);
+    await controller.create(
+      { user: { userId: 'admin', role: 'ADMIN', roles: ['ADMIN'] } } as never,
+      { title: 'Thông báo', message: 'Nội dung', targetType: 'BROADCAST' } as never,
+    );
+
+    expect(serviceMock.listRecipients).toHaveBeenCalledTimes(1);
+    expect(serviceMock.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('given a new comment notification, when createPersonal runs, then creates in-app notification without dispatching email', async () => {
+    const recipientUserId = new Types.ObjectId('64b64b64b64b64b64b64b660');
+    const requestId = new Types.ObjectId('64b64b64b64b64b64b64b661');
+    const createdDoc = {
+      _id: notificationId,
+      targetType: 'PERSONAL',
+      recipientUserId,
+      type: 'SYSTEM',
+      title: 'Có bình luận mới trên phiếu',
+      message: 'Nhân viên đã bình luận trên phiếu.',
+      toObject: () => ({ _id: notificationId }),
+    };
+    const notifications = {
+      findOne: vi.fn().mockReturnValue(findOneChain(null)),
+      create: vi.fn().mockResolvedValue([createdDoc]),
+    };
+    const mailService = { sendRequestNotification: vi.fn().mockResolvedValue(true) };
+    const users = { findOne: vi.fn() };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      mailService as never,
+      users as never,
+    );
+
+    await service.createPersonal({
+      recipientUserId,
+      type: 'SYSTEM',
+      title: 'Có bình luận mới trên phiếu',
+      message: 'Nhân viên đã bình luận trên phiếu.',
+      resource: { type: 'REQUEST', id: requestId },
+      data: {
+        requestId: requestId.toString(),
+        requestNo: 'REQ-005',
+        stepKey: 'COMMENT',
+        stepRunNo: 1,
+        action: 'COMMENTED',
+      },
+      dedupeKey: 'REQ:COMMENTED:1',
+    });
+
+    expect(notifications.create).toHaveBeenCalledTimes(1);
+    expect(users.findOne).not.toHaveBeenCalled();
+    expect(mailService.sendRequestNotification).not.toHaveBeenCalled();
+  });
+
+  it('given a WORKFLOW action notification for a request, when createPersonal runs for active user, then dispatches email regardless of personal preferences', async () => {
+    const recipientUserId = new Types.ObjectId('64b64b64b64b64b64b64b662');
+    const requestId = new Types.ObjectId('64b64b64b64b64b64b64b663');
+    const createdDoc = {
+      _id: notificationId,
+      targetType: 'PERSONAL',
+      recipientUserId,
+      type: 'WORKFLOW',
+      title: 'Thông báo kế toán',
+      message: '[REQ-006] Phiếu cần xử lý thanh toán.',
+      toObject: () => ({ _id: notificationId }),
+    };
+    const notifications = {
+      findOne: vi.fn().mockReturnValue(findOneChain(null)),
+      create: vi.fn().mockResolvedValue([createdDoc]),
+    };
+    const users = {
+      findOne: vi.fn().mockReturnValue(chainSelectLean({
+        _id: recipientUserId,
+        email: 'accounting@example.com',
+        displayName: 'Kế toán',
+        preferences: {
+          emailNotifications: {
+            approvalAssigned: false,
+            revisionRequested: false,
+            decisionCompleted: false,
+            slaOverdue: false,
+          },
+        },
+      })),
+    };
+    const requests = {
+      findById: vi.fn().mockReturnValue(chainSelectLean({
+        _id: requestId,
+        requestNo: 'REQ-006',
+        title: 'Thanh toán',
+        status: 'APPROVED',
+        requesterSnapshot: { fullName: 'Trần Văn A', departmentName: 'Mua hàng' },
+        formSnapshot: { name: 'Đề nghị thanh toán' },
+        workflowSnapshot: { steps: [{ stepKey: 'ACTION_NOTIFY', name: 'Thông báo kế toán' }] },
+      })),
+    };
+    const mailService = { sendRequestNotification: vi.fn().mockResolvedValue(true) };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      mailService as never,
+      users as never,
+      undefined,
+      requests as never,
+    );
+
+    await service.createPersonal({
+      recipientUserId,
+      type: 'WORKFLOW',
+      title: 'Thông báo kế toán',
+      message: '[REQ-006] Phiếu cần xử lý thanh toán.',
+      resource: { type: 'REQUEST', id: requestId },
+      data: {
+        requestId: requestId.toString(),
+        requestNo: 'REQ-006',
+        stepKey: 'ACTION_NOTIFY',
+        stepRunNo: 2,
+        actionType: 'SEND_NOTIFICATION',
+      },
+      dedupeKey: 'REQ:ACTION_NOTIFICATION:2',
+    });
+
+    await vi.waitFor(() => {
+      expect(mailService.sendRequestNotification).toHaveBeenCalledTimes(1);
+    });
+    expect(mailService.sendRequestNotification).toHaveBeenCalledWith(expect.objectContaining({
+      toEmail: 'accounting@example.com',
+      type: 'WORKFLOW',
+      message: '[REQ-006] Phiếu cần xử lý thanh toán.',
+    }));
   });
 });

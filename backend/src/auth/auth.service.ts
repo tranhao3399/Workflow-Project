@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
@@ -19,6 +19,7 @@ import { JwtPayload } from './interfaces/jwt-payload.interface.js';
 import { AuthRateLimit, type AuthRateLimitAction } from './schemas/auth-rate-limit.schema.js';
 import { UserSession, UserSessionDocument } from './schemas/user-session.schema.js';
 import { PasswordResetRequest } from './schemas/password-reset-request.schema.js';
+import { SettingsService } from '../settings/settings.service.js';
 
 const LOGIN_IP_LIMIT = 30;
 const LOGIN_IP_WINDOW_MS = 60_000;
@@ -62,6 +63,7 @@ export class AuthService {
     @InjectModel(UserSession.name) private readonly sessionModel: Model<UserSession>,
     @InjectModel(AuthRateLimit.name) private readonly rateLimitModel: Model<AuthRateLimit>,
     @InjectModel(PasswordResetRequest.name) private readonly passwordResetRequestModel: Model<PasswordResetRequest>,
+    @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
   async requestPasswordReset(_request: RequestWithContext, input: ForgotPasswordRequestDto): Promise<PasswordResetRequestResult> {
@@ -146,6 +148,7 @@ export class AuthService {
 
   async resetPassword(request: RequestWithContext, input: ForgotPasswordResetDto): Promise<{ message: string }> {
     if (input.newPassword !== input.confirmPassword) throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
+    this.assertPasswordMeetsSystemPolicy(input.newPassword);
     const now = new Date();
     const resetRequest = await this.passwordResetRequestModel.findOneAndUpdate(
       {
@@ -171,6 +174,7 @@ export class AuthService {
 
   async changePassword(request: RequestWithContext, input: ChangePasswordDto): Promise<{ message: string }> {
     if (input.newPassword !== input.confirmPassword) throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
+    this.assertPasswordMeetsSystemPolicy(input.newPassword);
     const userId = request.user?.id;
     if (!userId) throw new UnauthorizedException('Phiên đăng nhập không hợp lệ.');
 
@@ -312,13 +316,36 @@ export class AuthService {
   }
 
   private async recordFailedLogin(request: RequestWithContext, actor: SafeUser | undefined, email: string, ipAddress: string, now: Date): Promise<void> {
-    const pairExceeded = await this.consumeRateLimit('LOGIN_FAILURE', `${email}:${ipAddress}`, FAILED_LOGIN_LIMIT, FAILED_LOGIN_WINDOW_MS, now);
+    const security = this.settingsService?.getCached().security;
+    const failedLoginLimit = security?.maxFailedLoginAttempts ?? FAILED_LOGIN_LIMIT;
+    const accountLockMs = security?.lockoutDurationMinutes
+      ? security.lockoutDurationMinutes * 60_000
+      : ACCOUNT_LOCK_MS;
+    const pairExceeded = await this.consumeRateLimit('LOGIN_FAILURE', `${email}:${ipAddress}`, failedLoginLimit, FAILED_LOGIN_WINDOW_MS, now);
     let locked = false;
     if (actor) {
-      const failedUser = await this.usersService.recordLoginFailure(actor.id, now, new Date(now.getTime() - FAILED_LOGIN_WINDOW_MS), new Date(now.getTime() + ACCOUNT_LOCK_MS));
+      const failedUser = await this.usersService.recordLoginFailure(
+        actor.id,
+        now,
+        new Date(now.getTime() - FAILED_LOGIN_WINDOW_MS),
+        new Date(now.getTime() + accountLockMs),
+        failedLoginLimit,
+      );
       locked = Boolean(failedUser?.loginLockedUntil && failedUser.loginLockedUntil > now);
     }
-    await this.auditLogService.recordForResolvedActor(request, actor, { action: 'USER.LOGIN_FAILED', outcome: AuditOutcome.FAILED, resource: { type: 'AUTH_SESSION', id: actor?.id ?? 'unknown' } });
+    await this.auditLogService.recordForResolvedActor(request, actor, {
+      action: 'USER.LOGIN_FAILED',
+      outcome: AuditOutcome.FAILED,
+      resource: {
+        type: 'AUTH_SESSION',
+        ...(actor?.id ? { id: actor.id } : {}),
+        ...(email ? { code: email } : {}),
+      },
+      metadata: {
+        ...(email ? { attemptedEmail: email } : {}),
+        ...(ipAddress ? { ipAddress } : {}),
+      },
+    });
     if (locked && actor) await this.recordLoginLocked(request, actor);
     if (pairExceeded) throw this.tooManyLoginAttempts();
   }
@@ -458,8 +485,26 @@ export class AuthService {
     return amount * multiplier;
   }
   private sessionAbsoluteTtlHours(): number {
+    const configuredHours = this.settingsService?.getCached().security.sessionTtlHours;
+    if (typeof configuredHours === 'number' && configuredHours > 0) {
+      return configuredHours;
+    }
     const value = Number(this.configService.get<string>('SESSION_ABSOLUTE_TTL_HOURS', '24'));
     return Number.isFinite(value) && value > 0 ? value : 24;
+  }
+
+  private assertPasswordMeetsSystemPolicy(password: string): void {
+    const security = this.settingsService?.getCached().security;
+    if (!security) return;
+    if (password.length < security.minPasswordLength) {
+      throw new BadRequestException(`Mật khẩu phải có ít nhất ${security.minPasswordLength} ký tự.`);
+    }
+    if (security.requireUppercase && !/[A-Z]/.test(password)) {
+      throw new BadRequestException('Mật khẩu phải chứa ít nhất 1 chữ cái in hoa.');
+    }
+    if (security.requireNumber && !/\d/.test(password)) {
+      throw new BadRequestException('Mật khẩu phải chứa ít nhất 1 chữ số.');
+    }
   }
   private getIpAddress(request: RequestWithContext): string {
     const forwarded = request.headers['x-forwarded-for'];

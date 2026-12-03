@@ -1,18 +1,30 @@
-import { useCallback, useEffect, useState } from 'react'
-import { listNotifications, markAllNotificationsRead, setNotificationRead, toSystemNotification } from '../../services/notifications.service'
-import type { NotificationRecord, NotificationType, SystemNotification } from '../../types/notifications'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { Plus, Search, Send, Users, X } from 'lucide-react'
+import { createNotification, listNotificationRecipients, listNotifications, markAllNotificationsRead, setNotificationRead, toSystemNotification } from '../../services/notifications.service'
+import type { NotificationRecipientOption, NotificationRecord, NotificationType, SystemNotification } from '../../types/notifications'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
 import { formatDateTime } from '../../utils/formatters'
+import {
+  emitNotificationUnreadDelta,
+  emitNotificationUnreadExact,
+  emitNotificationsRefresh,
+} from '../../utils/notification-events'
+import { notificationSemanticTone, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 import { ErrorState, LoadingState } from '../DataStates'
+import { FilterSelect } from '../ui/FilterSelect'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { TablePagination } from '../ui/TablePagination'
+import { NotificationRecipientPickerDialog } from './NotificationRecipientPickerDialog'
 
 type NotificationTab = 'all' | 'unread' | 'read'
+type RecipientScopeMode = 'BROADCAST' | 'PERSONAL'
 
 interface NotificationCenterPageProps {
+  canCreate?: boolean
   onOpenNotification: (notification: SystemNotification) => void
-  onNotify: (message: string, tone?: 'success' | 'error') => void
+  onNotify: (message: string, tone?: 'success' | 'warning' | 'error') => void
 }
 
 const tabs: Array<{ value: NotificationTab; label: string; isRead?: boolean }> = [
@@ -21,15 +33,24 @@ const tabs: Array<{ value: NotificationTab; label: string; isRead?: boolean }> =
   { value: 'read', label: 'Đã đọc', isRead: true },
 ]
 
-const typeLabels: Record<NotificationType, string> = {
-  APPROVAL: 'Phê duyệt',
-  REVISION: 'Bổ sung',
-  DECISION: 'Kết quả',
-  SLA: 'Thời hạn',
-  SYSTEM: 'Hệ thống',
-}
+const createTypeOptions: Array<{ value: string; label: string }> = [
+  { value: 'SYSTEM', label: 'Thông báo hệ thống' },
+  { value: 'APPROVAL', label: 'Phê duyệt (Nhắc duyệt phiếu)' },
+  { value: 'REVISION', label: 'Bổ sung (Yêu cầu cập nhật thông tin)' },
+  { value: 'DECISION', label: 'Kết quả (Thông báo kết quả xử lý)' },
+  { value: 'SLA', label: 'Thời hạn SLA (Cảnh báo tiến độ)' },
+]
 
-export function NotificationCenterPage({ onOpenNotification, onNotify }: NotificationCenterPageProps) {
+const linkPresets: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Không đính kèm đường dẫn' },
+  { value: '/overview', label: 'Bàn làm việc tổng quan (/overview)' },
+  { value: '/my-requests', label: 'Danh sách phiếu của tôi (/my-requests)' },
+  { value: '/approval-inbox', label: 'Hộp thư chờ phê duyệt (/approval-inbox)' },
+  { value: '/notifications', label: 'Trung tâm thông báo (/notifications)' },
+  { value: '/settings', label: 'Cài đặt tài khoản & hệ thống (/settings)' },
+]
+
+export function NotificationCenterPage({ canCreate = false, onOpenNotification, onNotify }: NotificationCenterPageProps) {
   const [items, setItems] = useState<NotificationRecord[]>([])
   const [tab, setTab] = useState<NotificationTab>('all')
   const [page, setPage] = useState(1)
@@ -41,6 +62,27 @@ export function NotificationCenterPage({ onOpenNotification, onNotify }: Notific
   const [busyId, setBusyId] = useState<string | null>(null)
   const [isMarkingAll, setIsMarkingAll] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
+
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
+  const [isRecipientPickerOpen, setIsRecipientPickerOpen] = useState(false)
+  const [recipientScope, setRecipientScope] = useState<RecipientScopeMode>('BROADCAST')
+  const [recipients, setRecipients] = useState<NotificationRecipientOption[]>([])
+  const [isRecipientsLoading, setIsRecipientsLoading] = useState(false)
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+  const [createType, setCreateType] = useState<NotificationType>('SYSTEM')
+  const [createTitle, setCreateTitle] = useState('')
+  const [createDescription, setCreateDescription] = useState('')
+  const [createLink, setCreateLink] = useState('')
+  const [isSubmittingCreate, setIsSubmittingCreate] = useState(false)
+  const createModalRef = useRef<HTMLElement | null>(null)
+  const recipientPickerTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const createTitleInputRef = useRef<HTMLInputElement | null>(null)
+  const createDescriptionInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const [createTouched, setCreateTouched] = useState<{
+    title?: boolean
+    description?: boolean
+    recipients?: boolean
+  }>({})
 
   const load = useCallback(async () => {
     const selectedTab = tabs.find((item) => item.value === tab)
@@ -71,19 +113,131 @@ export function NotificationCenterPage({ onOpenNotification, onNotify }: Notific
     return () => window.removeEventListener('workflow:notifications-refresh', refresh)
   }, [load])
 
+  useEffect(() => {
+    if (!isCreateOpen) return
+    createModalRef.current?.focus()
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !isSubmittingCreate && !isRecipientPickerOpen) {
+        setIsCreateOpen(false)
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isCreateOpen, isRecipientPickerOpen, isSubmittingCreate])
+
+  const selectedRecipients = useMemo(() => {
+    if (!selectedUserIds.length) return []
+    const byId = new Map(recipients.map((item) => [item.id, item]))
+    return selectedUserIds.map((id) => byId.get(id)).filter((item): item is NotificationRecipientOption => Boolean(item))
+  }, [recipients, selectedUserIds])
+
+  const loadRecipientsIfNeeded = useCallback(async () => {
+    if (recipients.length > 0 || isRecipientsLoading) return
+    setIsRecipientsLoading(true)
+    try {
+      const list = await listNotificationRecipients()
+      setRecipients(list)
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Không thể tải danh sách người nhận.', 'error')
+    } finally {
+      setIsRecipientsLoading(false)
+    }
+  }, [isRecipientsLoading, onNotify, recipients.length])
+
+  async function openCreateModal(trigger?: HTMLButtonElement | null) {
+    trigger?.blur()
+    setRecipientScope('BROADCAST')
+    setIsRecipientPickerOpen(false)
+    setSelectedUserIds([])
+    setCreateType('SYSTEM')
+    setCreateTitle('')
+    setCreateDescription('')
+    setCreateLink('')
+    setCreateTouched({})
+    setIsCreateOpen(true)
+    void loadRecipientsIfNeeded()
+  }
+
+  function removeRecipient(userId: string) {
+    setSelectedUserIds((current) => current.filter((id) => id !== userId))
+  }
+
+  async function handleCreateSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isSubmittingCreate) return
+    const trimmedTitle = createTitle.trim()
+    const trimmedDescription = createDescription.trim()
+    const trimmedLink = createLink.trim()
+    const missingRecipients = recipientScope === 'PERSONAL' && selectedUserIds.length === 0
+    if (!trimmedTitle || !trimmedDescription || missingRecipients) {
+      setCreateTouched({
+        title: true,
+        description: true,
+        ...(recipientScope === 'PERSONAL' ? { recipients: true } : {}),
+      })
+      onNotify(
+        missingRecipients && trimmedTitle && trimmedDescription
+          ? 'Vui lòng chọn ít nhất một người dùng nhận thông báo.'
+          : 'Vui lòng nhập đầy đủ các thông tin bắt buộc.',
+        'error',
+      )
+      window.requestAnimationFrame(() => {
+        const target = missingRecipients
+          ? recipientPickerTriggerRef.current
+          : !trimmedTitle
+            ? createTitleInputRef.current
+            : createDescriptionInputRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        target?.focus()
+      })
+      return
+    }
+
+    setIsSubmittingCreate(true)
+    try {
+      await createNotification({
+        ...(recipientScope === 'PERSONAL' ? { userIds: selectedUserIds } : {}),
+        type: createType,
+        title: trimmedTitle,
+        description: trimmedDescription,
+        ...(trimmedLink ? { link: trimmedLink } : {}),
+      })
+      setIsRecipientPickerOpen(false)
+      setIsCreateOpen(false)
+      await load()
+      emitNotificationsRefresh()
+      onNotify(
+        recipientScope === 'BROADCAST'
+          ? 'Đã tạo và gửi thông báo đến tất cả người dùng.'
+          : `Đã gửi thông báo đến ${selectedUserIds.length} người dùng.`,
+      )
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Không thể gửi thông báo.', 'error')
+    } finally {
+      setIsSubmittingCreate(false)
+    }
+  }
+
   async function markRead(item: NotificationRecord, openAfter = false) {
     if (busyId) return
     if (item.isRead) {
-      if (openAfter) onOpenNotification(toSystemNotification(item))
+      const systemNotification = toSystemNotification(item)
+      if (openAfter && resolveNotificationTarget(systemNotification)) {
+        onOpenNotification(systemNotification)
+      }
       return
     }
     setBusyId(item._id)
     try {
       const updated = await setNotificationRead(item._id, true)
       setItems((current) => current.map((entry) => entry._id === updated._id ? updated : entry))
-      window.dispatchEvent(new Event('workflow:notifications-refresh'))
-      if (openAfter) onOpenNotification(toSystemNotification(updated))
-      else if (tab === 'unread') await load()
+      emitNotificationUnreadDelta(-1, [updated._id])
+      const systemNotification = toSystemNotification(updated)
+      if (openAfter && resolveNotificationTarget(systemNotification)) {
+        onOpenNotification(systemNotification)
+      } else if (tab === 'unread') {
+        await load()
+      }
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
     } finally {
@@ -97,7 +251,7 @@ export function NotificationCenterPage({ onOpenNotification, onNotify }: Notific
     try {
       const result = await markAllNotificationsRead()
       await load()
-      window.dispatchEvent(new Event('workflow:notifications-refresh'))
+      emitNotificationUnreadExact(0, true)
       onNotify(result.updatedCount > 0 ? 'Đã đánh dấu tất cả thông báo là đã đọc.' : 'Không có thông báo chưa đọc.')
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
@@ -110,20 +264,254 @@ export function NotificationCenterPage({ onOpenNotification, onNotify }: Notific
   const rangeEnd = Math.min(page * limit, total)
 
   return <>
-    <PageHeader title="Thông báo" description="Theo dõi các cập nhật và công việc liên quan đến bạn." actions={<button className="secondary-button compact-button" type="button" disabled={isMarkingAll || total === 0} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đánh dấu tất cả đã đọc'}</button>} />
+    <PageHeader
+      title="Thông báo"
+      description="Theo dõi các cập nhật và công việc liên quan đến bạn."
+      actions={
+        <div className="notification-header-actions">
+          <button className="secondary-button compact-button" type="button" disabled={isMarkingAll || total === 0} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đánh dấu tất cả đã đọc'}</button>
+          {canCreate && (
+            <button className="primary-button compact-button" type="button" onClick={(event) => void openCreateModal(event.currentTarget)}>
+              <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+              <span>Tạo thông báo</span>
+            </button>
+          )}
+        </div>
+      }
+    />
     <SurfaceCard className="notification-center">
       <div className="notification-center-tabs" role="tablist" aria-label="Lọc thông báo">{tabs.map((item) => <button className={tab === item.value ? 'is-active' : ''} type="button" role="tab" aria-selected={tab === item.value} key={item.value} onClick={() => { setTab(item.value); setPage(1); setIsLoading(true) }}>{item.label}</button>)}</div>
       {isLoading && !items.length ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : <>
-        <div className="notification-center-list" aria-live="polite">{items.length === 0 ? <section className="notification-center-empty"><strong>Không có thông báo</strong><span>Các cập nhật mới sẽ xuất hiện tại đây.</span></section> : items.map((item) => <article className={item.isRead ? 'notification-center-item' : 'notification-center-item is-unread'} key={item._id}>
-          <button className="notification-center-main" type="button" disabled={busyId === item._id} onClick={() => void markRead(item, true)}>
-            <span className={`notification-kind notification-kind-${item.type.toLowerCase()}`}>{typeLabels[item.type]}</span>
-            <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time></span>
+        <div className="notification-center-list" aria-live="polite">{items.length === 0 ? <section className="notification-center-empty"><strong>Không có thông báo</strong><span>Các cập nhật mới sẽ xuất hiện tại đây.</span></section> : items.map((item) => <article
+          className={item.isRead ? 'notification-center-item is-clickable' : 'notification-center-item is-clickable is-unread'}
+          key={item._id}
+          role="button"
+          tabIndex={0}
+          onClick={() => void markRead(item, true)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              void markRead(item, true)
+            }
+          }}
+        >
+          <div className="notification-center-main">
+            <span className={`notification-kind notification-tone-${notificationSemanticTone(item)}`}>{notificationTypeLabel(item.type)}</span>
+            <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.createdAt}>{formatDateTime(item.createdAt, 'date-first')}</time></span>
             {!item.isRead && <span className="notification-unread-marker" aria-label="Chưa đọc" />}
-          </button>
-          {!item.isRead && <button className="text-action-button notification-read-action" type="button" disabled={busyId === item._id} onClick={() => void markRead(item)}>{busyId === item._id ? 'Đang cập nhật...' : 'Đánh dấu đã đọc'}</button>}
+          </div>
+          {!item.isRead && <button className="text-action-button notification-read-action" type="button" disabled={busyId === item._id} onClick={(event) => { event.stopPropagation(); void markRead(item) }}>{busyId === item._id ? 'Đang cập nhật...' : 'Đánh dấu đã đọc'}</button>}
         </article>)}</div>
         <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}-${rangeEnd} trên ${total} thông báo`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
       </>}
     </SurfaceCard>
+
+    {isCreateOpen && createPortal(
+      <div className="modal-backdrop notification-create-backdrop" role="presentation" onClick={() => { if (!isSubmittingCreate) setIsCreateOpen(false) }}>
+        <section
+          ref={createModalRef}
+          tabIndex={-1}
+          className="modal-panel notification-create-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="notification-create-title"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <header className="notification-create-header">
+            <div>
+              <h3 id="notification-create-title">Tạo và gửi thông báo</h3>
+              <p>Gửi thông báo trực tiếp đến toàn bộ người dùng hoặc các tài khoản được chọn.</p>
+            </div>
+            <button className="icon-close" type="button" aria-label="Đóng" disabled={isSubmittingCreate} onClick={() => setIsCreateOpen(false)}>
+              <X size={16} />
+            </button>
+          </header>
+
+          <form className="notification-create-form" onSubmit={(event) => void handleCreateSubmit(event)}>
+            <div className="notification-create-body">
+              <div className="notification-create-field">
+                <span className="notification-create-label">Phạm vi người nhận</span>
+                <div className="notification-scope-cards" role="radiogroup" aria-label="Phạm vi người nhận">
+                  <button
+                    type="button"
+                    className={recipientScope === 'BROADCAST' ? 'notification-scope-card is-active' : 'notification-scope-card'}
+                    onClick={() => setRecipientScope('BROADCAST')}
+                  >
+                    <Users size={16} />
+                    <div>
+                      <strong>Tất cả người dùng</strong>
+                      <small>Gửi đến toàn bộ tài khoản đang hoạt động</small>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={recipientScope === 'PERSONAL' ? 'notification-scope-card is-active' : 'notification-scope-card'}
+                    onClick={() => {
+                      setRecipientScope('PERSONAL')
+                      void loadRecipientsIfNeeded()
+                      if (selectedUserIds.length === 0) {
+                        setIsRecipientPickerOpen(true)
+                      }
+                    }}
+                  >
+                    <Send size={16} />
+                    <div>
+                      <strong>Chọn người nhận cụ thể</strong>
+                      <small>Gửi riêng cho 1 hoặc nhiều tài khoản</small>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {recipientScope === 'PERSONAL' && (
+                <div className="notification-create-field">
+                  <div className="notification-recipient-toolbar">
+                    <span className="notification-create-label required-field-label">
+                      Người nhận đã chọn ({selectedUserIds.length})
+                    </span>
+                    <div className="notification-recipient-actions">
+                      {selectedUserIds.length > 0 && (
+                        <button type="button" className="text-action-button" onClick={() => setSelectedUserIds([])}>
+                          Bỏ chọn tất cả
+                        </button>
+                      )}
+                      <button
+                        ref={recipientPickerTriggerRef}
+                        type="button"
+                        className="secondary-button compact-button notification-picker-trigger"
+                        onClick={() => {
+                          void loadRecipientsIfNeeded()
+                          setIsRecipientPickerOpen(true)
+                        }}
+                      >
+                        <Search size={14} aria-hidden="true" />
+                        <span>{selectedUserIds.length > 0 ? 'Thay đổi' : 'Tìm & chọn nhân viên'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  {selectedRecipients.length > 0 ? (
+                    <div className="notification-selected-chips" aria-label="Người nhận đã chọn">
+                      {selectedRecipients.slice(0, 6).map((recipient) => (
+                        <span className="notification-selected-chip" key={recipient.id}>
+                          <span>{recipient.employeeCode ? `${recipient.employeeCode} — ${recipient.fullName}` : recipient.fullName}</span>
+                          <button type="button" aria-label={`Bỏ chọn ${recipient.fullName}`} onClick={() => removeRecipient(recipient.id)}>×</button>
+                        </span>
+                      ))}
+                      {selectedRecipients.length > 6 && (
+                        <span className="notification-selected-more">+{selectedRecipients.length - 6} người khác</span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="notification-recipient-placeholder">
+                      Chưa chọn người nhận nào. Bấm &ldquo;Tìm &amp; chọn nhân viên&rdquo; để tìm kiếm theo tên, mã nhân viên hoặc email.
+                    </p>
+                  )}
+                  {createTouched.recipients && selectedUserIds.length === 0 && (
+                    <small className="field-error" role="alert">
+                      Vui lòng chọn ít nhất một người dùng nhận thông báo.
+                    </small>
+                  )}
+                </div>
+              )}
+
+              <div className="notification-create-row">
+                <div className="notification-create-field">
+                  <span className="notification-create-label">Phân loại thông báo</span>
+                  <FilterSelect
+                    ariaLabel="Phân loại thông báo"
+                    menuPortal
+                    menuPlacement="auto"
+                    value={createType}
+                    options={createTypeOptions}
+                    onChange={(value) => setCreateType(value as NotificationType)}
+                  />
+                </div>
+
+                <div className="notification-create-field">
+                  <span className="notification-create-label">Liên kết đính kèm (tùy chọn)</span>
+                  <FilterSelect
+                    ariaLabel="Liên kết đính kèm"
+                    menuPortal
+                    menuPlacement="auto"
+                    value={createLink}
+                    options={linkPresets}
+                    onChange={setCreateLink}
+                  />
+                </div>
+              </div>
+
+              <label className="notification-create-field">
+                <span className="notification-create-label required-field-label">Tiêu đề thông báo</span>
+                <input
+                  ref={createTitleInputRef}
+                  type="text"
+                  maxLength={160}
+                  value={createTitle}
+                  aria-invalid={Boolean(createTouched.title && !createTitle.trim())}
+                  onChange={(event) => setCreateTitle(event.target.value)}
+                  onBlur={() => setCreateTouched((current) => ({ ...current, title: true }))}
+                  placeholder="Ví dụ: Thông báo bảo trì hệ thống định kỳ tối thứ Bảy"
+                />
+                {createTouched.title && !createTitle.trim() && (
+                  <small className="field-error" role="alert">
+                    Tiêu đề thông báo là bắt buộc.
+                  </small>
+                )}
+              </label>
+
+              <label className="notification-create-field">
+                <span className="notification-create-label required-field-label">Nội dung chi tiết</span>
+                <textarea
+                  ref={createDescriptionInputRef}
+                  rows={4}
+                  maxLength={500}
+                  value={createDescription}
+                  aria-invalid={Boolean(createTouched.description && !createDescription.trim())}
+                  onChange={(event) => setCreateDescription(event.target.value)}
+                  onBlur={() => setCreateTouched((current) => ({ ...current, description: true }))}
+                  placeholder="Nhập nội dung thông báo gửi đến người dùng (tối đa 500 ký tự)..."
+                />
+                {createTouched.description && !createDescription.trim() && (
+                  <small className="field-error" role="alert">
+                    Nội dung thông báo là bắt buộc.
+                  </small>
+                )}
+                <small className="notification-char-counter">{createDescription.length}/500 ký tự</small>
+              </label>
+            </div>
+
+            <footer className="notification-create-footer">
+              <button className="secondary-button" type="button" disabled={isSubmittingCreate} onClick={() => setIsCreateOpen(false)}>
+                Hủy
+              </button>
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={isSubmittingCreate}
+              >
+                <Send size={15} aria-hidden="true" />
+                <span>{isSubmittingCreate ? 'Đang gửi...' : 'Gửi thông báo'}</span>
+              </button>
+            </footer>
+          </form>
+        </section>
+      </div>,
+      document.body,
+    )}
+    {isCreateOpen && isRecipientPickerOpen && (
+      <NotificationRecipientPickerDialog
+        recipients={recipients}
+        isLoading={isRecipientsLoading}
+        selectedUserIds={selectedUserIds}
+        onCancel={() => setIsRecipientPickerOpen(false)}
+        onConfirm={(nextIds) => {
+          setSelectedUserIds(nextIds)
+          setIsRecipientPickerOpen(false)
+          if (nextIds.length > 0) {
+            setCreateTouched((current) => ({ ...current, recipients: false }))
+          }
+        }}
+      />
+    )}
   </>
 }

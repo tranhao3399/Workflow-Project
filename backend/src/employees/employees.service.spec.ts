@@ -85,4 +85,77 @@ describe('EmployeesService manager hierarchy validation', () => {
     ).rejects.toThrow('Cấu trúc quản lý nhân viên không được tạo thành vòng lặp.');
     expect(employees.findById).toHaveBeenCalledTimes(2);
   });
+
+  it('given a manager employee whose user account lacks APPROVALS.HANDLE, when validated as direct manager, then validation rejects', async () => {
+    const employees = { exists: vi.fn().mockResolvedValue(true) };
+    const users = { findOne: vi.fn().mockReturnValue(query({ roleIds: ['role-employee'] })) };
+    const roles = { exists: vi.fn().mockResolvedValue(null) };
+    const service = new EmployeesService(
+      employees as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      users as never,
+      roles as never,
+    );
+
+    await expect(
+      (service as unknown as ManagerValidator).ensureManagerIsValid('emp-staff'),
+    ).rejects.toThrow('Quản lý trực tiếp phải là nhân viên đang hoạt động có quyền Phê duyệt phiếu.');
+  });
+});
+
+describe('EmployeesService company leader display flag', () => {
+  it('given employees without managerId where one manages a COMPANY unit and another holds DIRECTOR role, when formatted for display, then flags top company leaders without flagging ordinary staff', async () => {
+    const companyLeaderId = '65f000000000000000000001';
+    const directorId = '65f000000000000000000002';
+    const staffWithoutManagerId = '65f000000000000000000003';
+
+    const departments = {
+      find: vi.fn().mockImplementation((filter: Record<string, unknown>) => {
+        if ('unitType' in filter) {
+          return query([{ managerEmployeeId: { toString: () => companyLeaderId } }]);
+        }
+        return query([]);
+      }),
+    };
+    const roles = {
+      find: vi.fn().mockReturnValue(query([{ _id: 'role-director' }])),
+    };
+    const users = {
+      find: vi.fn().mockReturnValue(query([{ employeeId: { toString: () => directorId } }])),
+    };
+    const service = new EmployeesService(
+      {} as never,
+      departments as never,
+      { find: vi.fn().mockReturnValue(query([])) } as never,
+      {} as never,
+      { findLinksByEmployeeIds: vi.fn().mockResolvedValue(new Map()) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      users as never,
+      roles as never,
+    );
+
+    const rows = await (
+      service as unknown as {
+        toDisplayMany(list: object[]): Promise<Array<Record<string, unknown>>>;
+      }
+    ).toDisplayMany([
+      { _id: companyLeaderId, fullName: 'Tổng Giám Đốc' },
+      { _id: directorId, fullName: 'Giám Đốc Điều Hành' },
+      { _id: staffWithoutManagerId, fullName: 'Nhân Viên Thiếu Quản Lý' },
+    ]);
+
+    expect(rows[0]?.isCompanyLeader).toBe(true);
+    expect(rows[1]?.isCompanyLeader).toBe(true);
+    expect(rows[2]?.isCompanyLeader).toBeUndefined();
+  });
 });

@@ -3,10 +3,12 @@ import { ArrowLeft, ArrowRight, Trash2 } from 'lucide-react'
 import {
   formFieldTypes,
   tableColumnTypes,
+  type ConditionOperator,
   type FormAutoFillSource,
   type FormField,
   type FormFieldOption,
   type FormFieldType,
+  type FormFieldVisibilityCondition,
   type FormTableColumn,
   type TableColumnType,
 } from '../../types/workflow'
@@ -26,6 +28,7 @@ import {
 import {
   replaceFieldKeyInFormula,
 } from '../../utils/form-calculation'
+import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FormulaEditorPanel, type FormulaVariableOption } from './FormulaTokenInput'
 import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
@@ -111,7 +114,7 @@ export function FormFieldProperties({
     }
     const source = nextSource as FormAutoFillSource
     const readOnly = field.autoFill ? field.autoFill.readOnly : defaultAutoFillReadOnly(source)
-    const next = {
+    const next: FormField = {
       ...field,
       required: readOnly ? false : field.required,
       autoFill: {
@@ -120,16 +123,19 @@ export function FormFieldProperties({
       },
     }
     delete next.defaultValue
+    if (readOnly) delete next.validation
     onChange(next)
   }
 
   function updateAutoFillReadOnly(readOnly: boolean) {
     if (!field.autoFill) return
-    onChange({
+    const next: FormField = {
       ...field,
       required: readOnly ? false : field.required,
       autoFill: { ...field.autoFill, readOnly },
-    })
+    }
+    if (readOnly) delete next.validation
+    onChange(next)
   }
 
   function updateColumnSpan(nextSpan: number) {
@@ -187,14 +193,30 @@ export function FormFieldProperties({
     onChange(next)
   }
 
+  const isFormulaMode = field.formula !== undefined
+  const hasDefaultValueBlock =
+    !field.autoFill &&
+    !isFormulaMode &&
+    field.type !== 'SECTION' &&
+    field.type !== 'FILE' &&
+    field.type !== 'TABLE' &&
+    !optionTypes.has(field.type)
+  const hasTextLengthBlock = field.type === 'TEXT' || field.type === 'TEXTAREA'
+  const hasNumericRangeBlock = (field.type === 'NUMBER' || field.type === 'CURRENCY') && !isFormulaMode
+  const hasDateRangeFields =
+    (field.type === 'DATE' || field.type === 'DATETIME') &&
+    !field.autoFill &&
+    (allFields.some((item, index) => index !== fieldIndex && (item.type === 'DATE' || item.type === 'DATETIME')) ||
+      Boolean(issueForPath(issues, path('validation.minDateFieldKey'))))
+  const hasDataConstraintSection =
+    hasDefaultValueBlock ||
+    hasTextLengthBlock ||
+    hasNumericRangeBlock ||
+    hasDateRangeFields
+
   return (
     <div className="form-builder-properties-body">
-      {systemField && (
-        <div className="form-builder-system-field-note">
-          <strong>Trường hệ thống</strong>
-          <span>Giá trị được hệ thống tự động cập nhật. Bạn có thể di chuyển và thay đổi độ rộng trường.</span>
-        </div>
-      )}
+      {/* Cụm 1 — Thiết lập chính */}
       <PropertyField
         label={field.type === 'SECTION' ? 'Nội dung tiêu đề' : 'Nhãn hiển thị'}
         required={!systemField && field.type !== 'SECTION'}
@@ -224,80 +246,56 @@ export function FormFieldProperties({
           <FilterSelect
             menuPortal
             menuPlacement="auto"
-            disabled={disabled || systemField}
+            disabled={disabled || systemField || Boolean(field.autoFill)}
             ariaLabel="Loại trường"
             value={displayFieldType(field.type)}
             options={propertyFieldTypes.map((type) => ({ value: type, label: typeLabels[type] }))}
             onChange={(value) => onChange(changeDisplayFieldType(field, value as FormFieldType))}
           />
+          {Boolean(field.autoFill) && !systemField && (
+            <small className="form-builder-field-hint">
+              Đã khóa loại trường để giữ đúng ánh xạ nguồn tự động điền.
+            </small>
+          )}
         </PropertyField>
       )}
 
-      {field.autoFill && !systemField && compatibleAutoFillSources.length > 0 && (
-        <section className="form-builder-property-section form-builder-autofill-section">
-          <div className="form-builder-property-title">
-            <strong>Tự động điền khi tạo phiếu</strong>
-          </div>
-          <PropertyField
-            label="Nguồn dữ liệu tự động"
-            error={issueForPath(issues, path('autoFill'))}
-          >
-            <FilterSelect
-              menuPortal
-              menuPlacement="auto"
-              disabled={disabled}
-              ariaLabel="Nguồn dữ liệu tự động"
-              value={field.autoFill.source}
-              options={compatibleAutoFillSources.map((source) => ({
-                value: source,
-                label: autoFillSourceLabels[source],
-              }))}
-              onChange={updateAutoFillSource}
+      {field.type !== 'SECTION' && !systemField && !field.autoFill?.readOnly && (
+        <div className="form-builder-switch-stack">
+          <div>
+            <SettingSwitch
+              checked={isFormulaMode ? false : field.required}
+              disabled={disabled || isFormulaMode}
+              label="Bắt buộc nhập"
+              onChange={(checked) => update('required', checked)}
             />
-          </PropertyField>
-          <SettingSwitch
-            checked={field.autoFill.readOnly}
-            disabled={disabled}
-            label="Khóa chỉnh sửa đối với người tạo"
-            onChange={updateAutoFillReadOnly}
-          />
-          <small className="form-builder-field-hint">
-            {field.autoFill.readOnly
-              ? 'Hệ thống tự điền và không cho nhân viên sửa lại.'
-              : 'Hệ thống tự điền sẵn, nhân viên vẫn có thể chỉnh sửa.'}
-          </small>
-        </section>
-      )}
-
-      {field.type !== 'SECTION' && !systemField && !field.autoFill?.readOnly && field.formula === undefined && (
-        <SettingSwitch
-          checked={field.required}
-          disabled={disabled}
-          label="Bắt buộc nhập"
-          onChange={(checked) => update('required', checked)}
-        />
-      )}
-
-      {(field.type === 'TEXT' || field.type === 'TEXTAREA') && !systemField && !field.autoFill && (
-        <SettingSwitch
-          checked={field.type === 'TEXTAREA'}
-          disabled={disabled}
-          label="Cho phép nhập nhiều dòng"
-          onChange={(checked) => onChange(changeMultilineMode(field, checked))}
-        />
-      )}
-
-      {optionTypes.has(field.type) && !systemField && (
-        <SettingSwitch
-          checked={isMultipleOptionType(field.type)}
-          disabled={disabled}
-          label="Cho phép chọn nhiều"
-          onChange={(checked) => onChange(changeSelectionMode(field, checked))}
-        />
+            {isFormulaMode && (
+              <small className="form-builder-field-hint">
+                Tự động tắt khi trường dùng công thức tính toán.
+              </small>
+            )}
+          </div>
+          {(field.type === 'TEXT' || field.type === 'TEXTAREA') && !field.autoFill && (
+            <SettingSwitch
+              checked={field.type === 'TEXTAREA'}
+              disabled={disabled}
+              label="Cho phép nhập nhiều dòng"
+              onChange={(checked) => onChange(changeMultilineMode(field, checked))}
+            />
+          )}
+          {optionTypes.has(field.type) && (
+            <SettingSwitch
+              checked={isMultipleOptionType(field.type)}
+              disabled={disabled}
+              label="Cho phép chọn nhiều"
+              onChange={(checked) => onChange(changeSelectionMode(field, checked))}
+            />
+          )}
+        </div>
       )}
 
       {optionTypes.has(field.type) && (
-        <section className="form-builder-property-section">
+        <div className="form-builder-subblock">
           <div className="form-builder-property-title">
             <strong>Danh sách lựa chọn</strong>
             <div className="form-builder-option-title-actions">
@@ -308,7 +306,7 @@ export function FormFieldProperties({
                   disabled={disabled}
                   onClick={() => onChange(clearOptionDefault(field))}
                 >
-                  Bỏ mặc định
+                  Bỏ chọn
                 </button>
               )}
               <button
@@ -323,6 +321,10 @@ export function FormFieldProperties({
               </button>
             </div>
           </div>
+          <small className="form-builder-field-hint">
+            Tích chọn để đặt mặc định
+            {field.defaultValue !== undefined ? ' · Bấm “Bỏ chọn” để xóa mặc định' : ''}
+          </small>
           {issueForPath(issues, path('options')) && (
             <p className="field-error">{issueForPath(issues, path('options'))}</p>
           )}
@@ -334,7 +336,7 @@ export function FormFieldProperties({
               >
                 <label
                   className="form-builder-option-default"
-                  title="Đặt làm giá trị mặc định"
+                  title="Tích chọn để đặt mặc định"
                 >
                   <input
                     type={isMultipleOptionType(field.type) ? 'checkbox' : 'radio'}
@@ -380,226 +382,11 @@ export function FormFieldProperties({
               </div>
             ))}
           </div>
-        </section>
+        </div>
       )}
 
-      {(field.type === 'TEXT' || field.type === 'TEXTAREA') && !systemField && (() => {
-        const minLengthError = issueForPath(issues, path('validation.minLength'))
-        const maxLengthError =
-          issueForPath(issues, path('validation.maxLength')) ?? issueForPath(issues, path('validation'))
-        return (
-          <section className="form-builder-property-section">
-            <div className="form-builder-property-title">
-              <strong>Giới hạn độ dài ký tự</strong>
-            </div>
-            <div className="form-builder-rule-grid">
-              <PropertyField
-                label="Độ dài tối thiểu"
-                error={minLengthError}
-                hideErrorMessage
-              >
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Tối thiểu"
-                  value={field.validation?.minLength ?? ''}
-                  disabled={disabled}
-                  aria-invalid={Boolean(minLengthError)}
-                  onChange={(event) =>
-                    update(
-                      'validation',
-                      compactValidation({
-                        ...(field.validation ?? {}),
-                        minLength: optionalNonNegativeInteger(event.target.value),
-                      }),
-                    )
-                  }
-                />
-              </PropertyField>
-              <PropertyField
-                label="Độ dài tối đa"
-                error={maxLengthError}
-                hideErrorMessage
-              >
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Không giới hạn"
-                  value={field.validation?.maxLength ?? ''}
-                  disabled={disabled}
-                  aria-invalid={Boolean(maxLengthError)}
-                  onChange={(event) =>
-                    update(
-                      'validation',
-                      compactValidation({
-                        ...(field.validation ?? {}),
-                        maxLength: optionalNonNegativeInteger(event.target.value),
-                      }),
-                    )
-                  }
-                />
-              </PropertyField>
-              {(minLengthError || maxLengthError) && (
-                <div className="form-builder-rule-grid-errors">
-                  {minLengthError && <small className="field-error">{minLengthError}</small>}
-                  {maxLengthError && (!minLengthError || maxLengthError !== minLengthError) && (
-                    <small className="field-error">{maxLengthError}</small>
-                  )}
-                </div>
-              )}
-            </div>
-          </section>
-        )
-      })()}
-
-      {(field.type === 'NUMBER' || field.type === 'CURRENCY') && !systemField && field.formula === undefined && (() => {
-        const minError = issueForPath(issues, path('validation.min'))
-        const maxError =
-          issueForPath(issues, path('validation.max')) ?? issueForPath(issues, path('validation'))
-        return (
-          <section className="form-builder-property-section">
-            <div className="form-builder-property-title">
-              <strong>Giới hạn giá trị</strong>
-            </div>
-            <div className="form-builder-rule-grid">
-              <PropertyField
-                label="Giá trị tối thiểu"
-                error={minError}
-                hideErrorMessage
-              >
-                <input
-                  type="number"
-                  min="0"
-                  step={field.type === 'NUMBER' ? 'any' : '1'}
-                  placeholder="Tối thiểu"
-                  value={field.validation?.min ?? ''}
-                  disabled={disabled}
-                  aria-invalid={Boolean(minError)}
-                  onChange={(event) =>
-                    update(
-                      'validation',
-                      compactValidation({
-                        ...(field.validation ?? {}),
-                        min: optionalNonNegativeNumber(event.target.value),
-                      }),
-                    )
-                  }
-                />
-              </PropertyField>
-              <PropertyField
-                label="Giá trị tối đa"
-                error={maxError}
-                hideErrorMessage
-              >
-                <input
-                  type="number"
-                  min="0"
-                  step={field.type === 'NUMBER' ? 'any' : '1'}
-                  placeholder="Không giới hạn"
-                  value={field.validation?.max ?? ''}
-                  disabled={disabled}
-                  aria-invalid={Boolean(maxError)}
-                  onChange={(event) =>
-                    update(
-                      'validation',
-                      compactValidation({
-                        ...(field.validation ?? {}),
-                        max: optionalNonNegativeNumber(event.target.value),
-                      }),
-                    )
-                  }
-                />
-              </PropertyField>
-              {(minError || maxError) && (
-                <div className="form-builder-rule-grid-errors">
-                  {minError && <small className="field-error">{minError}</small>}
-                  {maxError && (!minError || maxError !== minError) && (
-                    <small className="field-error">{maxError}</small>
-                  )}
-                </div>
-              )}
-            </div>
-          </section>
-        )
-      })()}
-
-      {(field.type === 'NUMBER' || field.type === 'CURRENCY') && !systemField && !field.autoFill && (() => {
-        const formulaError = issueForPath(issues, path('formula'))
-        const isFormulaMode = field.formula !== undefined
-        const variables: FormulaVariableOption[] = [
-          ...allFields
-            .filter(
-              (item, index) =>
-                index !== fieldIndex &&
-                (item.type === 'NUMBER' || item.type === 'CURRENCY'),
-            )
-            .map((other) => ({
-              id: `field:${other.key}`,
-              label: other.label || other.key,
-              token: `[${other.key}]`,
-              kind: 'FIELD' as const,
-            })),
-          ...allFields.flatMap((item) => {
-            if (item.type !== 'TABLE' || !item.tableConfig) return []
-            return item.tableConfig.columns
-              .filter((col) => col.type === 'NUMBER' || col.type === 'CURRENCY')
-              .map((col) => ({
-                id: `sum:${item.key}.${col.key}`,
-                label: `Tổng: ${item.label || item.key} · ${col.label || col.key}`,
-                token: `SUM([${item.key}].[${col.key}])`,
-                kind: 'SUM' as const,
-              }))
-          }),
-        ]
-        return (
-          <section className="form-builder-property-section form-builder-formula-section">
-            <div className="form-builder-property-title">
-              <strong>Công thức tính toán</strong>
-            </div>
-            <SettingSwitch
-              checked={isFormulaMode}
-              disabled={disabled}
-              label="Tính toán tự động"
-              onChange={toggleStandaloneFormula}
-            />
-            {isFormulaMode && (
-              <FormulaEditorPanel
-                key={field.key}
-                label="Công thức"
-                value={field.formula ?? ''}
-                error={formulaError}
-                disabled={disabled}
-                placeholder="Chọn biến bên dưới hoặc nhập số, + - * /"
-                emptyHint="Thêm các trường Số / Tiền tệ hoặc Bảng dữ liệu khác vào biểu mẫu để tham chiếu trong công thức."
-                variables={variables}
-                allFields={allFields}
-                onChange={(nextFormula) => update('formula', nextFormula)}
-              />
-            )}
-          </section>
-        )
-      })()}
-
-      {!field.autoFill &&
-        field.formula === undefined &&
-        field.type !== 'SECTION' &&
-        field.type !== 'FILE' &&
-        field.type !== 'TABLE' &&
-        !optionTypes.has(field.type) && (
-          <section className="form-builder-property-section form-builder-default-value-section">
-            <DefaultValueControl
-              field={field}
-              disabled={disabled}
-              error={issueForPath(issues, path('defaultValue'))}
-              onChange={(value) => update('defaultValue', value)}
-            />
-          </section>
-        )}
-
       {field.type === 'FILE' && field.fileConfig && (
-        <section className="form-builder-property-section">
+        <div className="form-builder-subblock">
           <div className="form-builder-property-title">
             <strong>Tệp đính kèm</strong>
           </div>
@@ -669,8 +456,345 @@ export function FormFieldProperties({
               </div>
             )
           })()}
+        </div>
+      )}
+
+      {field.autoFill && !systemField && compatibleAutoFillSources.length > 0 && (
+        <section className="form-builder-property-section form-builder-autofill-section">
+          <div className="form-builder-property-title">
+            <strong>Tự động điền khi tạo phiếu</strong>
+          </div>
+          <PropertyField
+            label="Nguồn dữ liệu tự động"
+            error={issueForPath(issues, path('autoFill'))}
+          >
+            <FilterSelect
+              menuPortal
+              menuPlacement="auto"
+              disabled={disabled}
+              ariaLabel="Nguồn dữ liệu tự động"
+              value={field.autoFill.source}
+              options={compatibleAutoFillSources.map((source) => ({
+                value: source,
+                label: autoFillSourceLabels[source],
+              }))}
+              onChange={updateAutoFillSource}
+            />
+          </PropertyField>
+          <SettingSwitch
+            checked={field.autoFill.readOnly}
+            disabled={disabled}
+            label="Khóa chỉnh sửa đối với người tạo"
+            onChange={updateAutoFillReadOnly}
+          />
+          <small className="form-builder-field-hint">
+            {field.autoFill.readOnly
+              ? 'Hệ thống tự điền và không cho nhân viên sửa lại.'
+              : 'Hệ thống tự điền sẵn, nhân viên vẫn có thể chỉnh sửa.'}
+          </small>
         </section>
       )}
+
+      {/* Cụm 2 — Dữ liệu & Ràng buộc */}
+      {!systemField && !field.autoFill?.readOnly && hasDataConstraintSection && (
+        <section className="form-builder-property-section">
+          <div className="form-builder-group-label">Dữ liệu &amp; Ràng buộc</div>
+
+          {hasDefaultValueBlock && (
+            <DefaultValueControl
+              field={field}
+              disabled={disabled}
+              error={issueForPath(issues, path('defaultValue'))}
+              onChange={(value) => update('defaultValue', value)}
+            />
+          )}
+
+          {(field.type === 'TEXT' || field.type === 'TEXTAREA') && (() => {
+            const minLengthError = issueForPath(issues, path('validation.minLength'))
+            const maxLengthError =
+              issueForPath(issues, path('validation.maxLength')) ?? issueForPath(issues, path('validation'))
+            return (
+              <div className="form-builder-subblock">
+                <div className="form-builder-property-title">
+                  <strong>Giới hạn độ dài ký tự</strong>
+                </div>
+                <div className="form-builder-rule-grid">
+                  <PropertyField
+                    label="Độ dài tối thiểu"
+                    error={minLengthError}
+                    hideErrorMessage
+                  >
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Tối thiểu"
+                      value={field.validation?.minLength ?? ''}
+                      disabled={disabled}
+                      aria-invalid={Boolean(minLengthError)}
+                      onChange={(event) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            minLength: optionalNonNegativeInteger(event.target.value),
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                  <PropertyField
+                    label="Độ dài tối đa"
+                    error={maxLengthError}
+                    hideErrorMessage
+                  >
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Không giới hạn"
+                      value={field.validation?.maxLength ?? ''}
+                      disabled={disabled}
+                      aria-invalid={Boolean(maxLengthError)}
+                      onChange={(event) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            maxLength: optionalNonNegativeInteger(event.target.value),
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                  {(minLengthError || maxLengthError) && (
+                    <div className="form-builder-rule-grid-errors">
+                      {minLengthError && <small className="field-error">{minLengthError}</small>}
+                      {maxLengthError && (!minLengthError || maxLengthError !== minLengthError) && (
+                        <small className="field-error">{maxLengthError}</small>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })()}
+
+          {(field.type === 'NUMBER' || field.type === 'CURRENCY') && !isFormulaMode && (() => {
+            const minError = issueForPath(issues, path('validation.min'))
+            const maxError =
+              issueForPath(issues, path('validation.max')) ?? issueForPath(issues, path('validation'))
+            return (
+              <div className="form-builder-subblock">
+                <div className="form-builder-property-title">
+                  <strong>Giới hạn giá trị</strong>
+                </div>
+                <div className="form-builder-rule-grid">
+                  <PropertyField
+                    label="Giá trị tối thiểu"
+                    error={minError}
+                    hideErrorMessage
+                  >
+                    <input
+                      type="number"
+                      min="0"
+                      step={field.type === 'NUMBER' ? 'any' : '1'}
+                      placeholder="Tối thiểu"
+                      value={field.validation?.min ?? ''}
+                      disabled={disabled}
+                      aria-invalid={Boolean(minError)}
+                      onChange={(event) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            min: optionalNonNegativeNumber(event.target.value),
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                  <PropertyField
+                    label="Giá trị tối đa"
+                    error={maxError}
+                    hideErrorMessage
+                  >
+                    <input
+                      type="number"
+                      min="0"
+                      step={field.type === 'NUMBER' ? 'any' : '1'}
+                      placeholder="Không giới hạn"
+                      value={field.validation?.max ?? ''}
+                      disabled={disabled}
+                      aria-invalid={Boolean(maxError)}
+                      onChange={(event) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            max: optionalNonNegativeNumber(event.target.value),
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                  {(minError || maxError) && (
+                    <div className="form-builder-rule-grid-errors">
+                      {minError && <small className="field-error">{minError}</small>}
+                      {maxError && (!minError || maxError !== minError) && (
+                        <small className="field-error">{maxError}</small>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })()}
+
+          {(field.type === 'DATE' || field.type === 'DATETIME') && !field.autoFill && (() => {
+            const fieldsByKey = new Map(allFields.map((item) => [item.key, item]))
+            const reachesField = (startKey: string, targetKey: string): boolean => {
+              const seen = new Set<string>()
+              const stack = [startKey]
+              while (stack.length > 0) {
+                const currentKey = stack.pop()!
+                if (currentKey === targetKey) return true
+                if (seen.has(currentKey)) continue
+                seen.add(currentKey)
+                const current = fieldsByKey.get(currentKey)
+                const minRef = current?.validation?.minDateFieldKey?.trim()
+                const maxRef = current?.validation?.maxDateFieldKey?.trim()
+                if (minRef) stack.push(minRef)
+                if (maxRef) stack.push(maxRef)
+              }
+              return false
+            }
+            const otherDateFields = allFields.filter(
+              (item, index) =>
+                index !== fieldIndex &&
+                (item.type === 'DATE' || item.type === 'DATETIME') &&
+                !reachesField(item.key, field.key),
+            )
+            const minDateRefError = issueForPath(issues, path('validation.minDateFieldKey'))
+            if (otherDateFields.length === 0 && !minDateRefError) return null
+            const hasMinField = Boolean(field.validation?.minDateFieldKey)
+            return (
+              <div className="form-builder-subblock">
+                <div className="form-builder-property-title">
+                  <strong>Ràng buộc thời gian</strong>
+                </div>
+                <PropertyField label="So với trường" error={minDateRefError}>
+                  <FilterSelect
+                    menuPortal
+                    menuPlacement="auto"
+                    disabled={disabled}
+                    ariaLabel="So với trường"
+                    value={field.validation?.minDateFieldKey ?? ''}
+                    options={[
+                      { value: '', label: 'Không ràng buộc' },
+                      ...otherDateFields.map((other) => ({
+                        value: other.key,
+                        label: distinctFieldOptionLabel(other, otherDateFields),
+                      })),
+                    ]}
+                    onChange={(nextKey) =>
+                      update(
+                        'validation',
+                        compactValidation({
+                          ...(field.validation ?? {}),
+                          minDateFieldKey: nextKey || undefined,
+                          minDateStrict: nextKey ? field.validation?.minDateStrict : undefined,
+                        }),
+                      )
+                    }
+                  />
+                </PropertyField>
+                {hasMinField && (
+                  <PropertyField label="Điều kiện">
+                    <FilterSelect
+                      menuPortal
+                      menuPlacement="auto"
+                      disabled={disabled}
+                      ariaLabel="Điều kiện"
+                      value={field.validation?.minDateStrict ? 'GT' : 'GTE'}
+                      options={[
+                        { value: 'GTE', label: 'Lớn hơn hoặc bằng (>=)' },
+                        { value: 'GT', label: 'Lớn hơn (>)' },
+                      ]}
+                      onChange={(mode) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            minDateStrict: mode === 'GT' ? true : undefined,
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                )}
+              </div>
+            )
+          })()}
+        </section>
+      )}
+
+      {/* Cụm 3 — Logic & Nâng cao */}
+      {(field.type === 'NUMBER' || field.type === 'CURRENCY') && !systemField && !field.autoFill && (() => {
+        const formulaError = issueForPath(issues, path('formula'))
+        const variables: FormulaVariableOption[] = [
+          ...allFields
+            .filter(
+              (item, index) =>
+                index !== fieldIndex &&
+                (item.type === 'NUMBER' || item.type === 'CURRENCY'),
+            )
+            .map((other) => ({
+              id: `field:${other.key}`,
+              label: other.label || other.key,
+              token: `[${other.key}]`,
+              kind: 'FIELD' as const,
+            })),
+          ...allFields.flatMap((item) => {
+            if (item.type !== 'TABLE' || !item.tableConfig) return []
+            return item.tableConfig.columns
+              .filter((col) => col.type === 'NUMBER' || col.type === 'CURRENCY')
+              .map((col) => ({
+                id: `sum:${item.key}.${col.key}`,
+                label: `Tổng: ${item.label || item.key} · ${col.label || col.key}`,
+                token: `SUM([${item.key}].[${col.key}])`,
+                kind: 'SUM' as const,
+              }))
+          }),
+        ]
+        return (
+          <section className="form-builder-property-section form-builder-formula-section">
+            <div className="form-builder-property-title">
+              <strong>Công thức tính toán</strong>
+            </div>
+            <SettingSwitch
+              checked={isFormulaMode}
+              disabled={disabled}
+              label="Tính toán tự động"
+              onChange={toggleStandaloneFormula}
+            />
+            {isFormulaMode && (
+              <FormulaEditorPanel
+                key={field.key}
+                label="Công thức"
+                value={field.formula ?? ''}
+                error={formulaError}
+                disabled={disabled}
+                placeholder="Chọn biến bên dưới hoặc nhập số, + - * /"
+                emptyHint="Thêm các trường Số / Tiền tệ hoặc Bảng dữ liệu khác vào biểu mẫu để tham chiếu trong công thức."
+                variables={variables}
+                allFields={allFields}
+                onChange={(nextFormula) => update('formula', nextFormula)}
+              />
+            )}
+          </section>
+        )
+      })()}
 
       {field.type === 'TABLE' && field.tableConfig && (
         <section className="form-builder-property-section form-builder-table-config">
@@ -1170,6 +1294,25 @@ export function FormFieldProperties({
         </section>
       )}
 
+      {!systemField && (
+        <VisibilityConditionSection
+          field={field}
+          fieldIndex={fieldIndex}
+          allFields={allFields}
+          issues={issues}
+          disabled={disabled}
+          onChange={(condition) => {
+            if (!condition) {
+              const next = { ...field }
+              delete next.visibilityCondition
+              onChange(next)
+              return
+            }
+            update('visibilityCondition', condition)
+          }}
+        />
+      )}
+
       {field.type !== 'SECTION' && (() => {
         const keyError = issueForPath(issues, path('key'))
         const isLockedKey = systemField || Boolean(field.autoFill)
@@ -1381,6 +1524,346 @@ function DefaultValueControl({
       />
     </PropertyField>
   )
+}
+
+function distinctFieldOptionLabel(item: FormField, siblings: readonly FormField[]): string {
+  const baseLabel = item.label.trim()
+  if (!baseLabel) return item.key
+  const duplicateCount = siblings.filter((other) => other.label.trim() === baseLabel).length
+  return duplicateCount > 1 ? `${baseLabel} (${item.key})` : baseLabel
+}
+
+function VisibilityConditionSection({
+  field,
+  fieldIndex,
+  allFields,
+  issues,
+  disabled,
+  onChange,
+}: {
+  field: FormField
+  fieldIndex: number
+  allFields: readonly FormField[]
+  issues: readonly FormBuilderIssue[]
+  disabled: boolean
+  onChange: (condition: FormFieldVisibilityCondition | undefined) => void
+}) {
+  const pathPrefix = `fields.${fieldIndex}.visibilityCondition`
+  const condition = field.visibilityCondition
+  const triggerCandidates = allFields.filter(
+    (other, index) =>
+      index !== fieldIndex &&
+      other.type !== 'SECTION' &&
+      other.type !== 'FILE' &&
+      other.type !== 'TABLE',
+  )
+  const preferredTrigger =
+    triggerCandidates.find((item) => item.key !== 'request_code' && item.key !== 'request_status') ??
+    triggerCandidates[0]
+  const targetField = condition
+    ? triggerCandidates.find((item) => item.key === condition.fieldKey)
+    : undefined
+  const allowedOperators = operatorOptionsForField(targetField)
+  const generalError =
+    issueForPath(issues, pathPrefix) ?? issueForPath(issues, `${pathPrefix}.fieldKey`)
+  const operatorError = issueForPath(issues, `${pathPrefix}.operator`)
+  const valueError = issueForPath(issues, `${pathPrefix}.value`)
+
+  function defaultConditionFor(target?: FormField): FormFieldVisibilityCondition {
+    return {
+      fieldKey: target?.key ?? '',
+      operator: 'EQUALS',
+      value: defaultVisibilityValue(target, 'EQUALS'),
+    }
+  }
+
+  return (
+    <section className="form-builder-property-section">
+      <div className="form-builder-property-title">
+        <strong>Điều kiện hiển thị</strong>
+      </div>
+      <SettingSwitch
+        checked={Boolean(condition)}
+        disabled={disabled || (!condition && triggerCandidates.length === 0)}
+        label="Chỉ hiển thị theo điều kiện"
+        onChange={(checked) => onChange(checked ? defaultConditionFor(preferredTrigger) : undefined)}
+      />
+      {!condition && triggerCandidates.length === 0 && (
+        <small className="form-builder-field-hint">
+          Thêm ít nhất một trường dữ liệu khác vào biểu mẫu để cấu hình điều kiện hiển thị.
+        </small>
+      )}
+      {condition && (
+        <>
+          <PropertyField label="Khi trường" required error={generalError}>
+            <FilterSelect
+              menuPortal
+              menuPlacement="auto"
+              disabled={disabled}
+              ariaLabel="Trường điều kiện hiển thị"
+              value={condition.fieldKey}
+              options={[
+                { value: '', label: 'Chọn trường điều kiện' },
+                ...triggerCandidates.map((item) => ({
+                  value: item.key,
+                  label: distinctFieldOptionLabel(item, triggerCandidates),
+                })),
+              ]}
+              onChange={(nextKey) => {
+                const nextTarget = triggerCandidates.find((item) => item.key === nextKey)
+                const nextOperators = operatorOptionsForField(nextTarget)
+                const nextOperator = nextOperators.includes(condition.operator)
+                  ? condition.operator
+                  : 'EQUALS'
+                onChange({
+                  fieldKey: nextKey,
+                  operator: nextOperator,
+                  value: defaultVisibilityValue(nextTarget, nextOperator),
+                })
+              }}
+            />
+          </PropertyField>
+          <PropertyField label="Toán tử" required error={operatorError}>
+            <FilterSelect
+              menuPortal
+              menuPlacement="auto"
+              disabled={disabled}
+              ariaLabel="Toán tử điều kiện hiển thị"
+              value={condition.operator}
+              options={allowedOperators.map((op) => ({
+                value: op,
+                label: conditionOperatorLabels[op],
+              }))}
+              onChange={(nextOp) => {
+                const operator = nextOp as ConditionOperator
+                onChange({
+                  ...condition,
+                  operator,
+                  value: defaultVisibilityValue(targetField, operator),
+                })
+              }}
+            />
+          </PropertyField>
+          <VisibilityValueControl
+            targetField={targetField}
+            operator={condition.operator}
+            value={condition.value}
+            disabled={disabled}
+            error={valueError}
+            onChange={(value) => onChange({ ...condition, value })}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+function VisibilityValueControl({
+  targetField,
+  operator,
+  value,
+  disabled,
+  error,
+  onChange,
+}: {
+  targetField?: FormField
+  operator: ConditionOperator
+  value: unknown
+  disabled: boolean
+  error?: string
+  onChange: (value: unknown) => void
+}) {
+  if (targetField?.type === 'BOOLEAN') {
+    if (operator === 'IN') {
+      const selected = Array.isArray(value)
+        ? value.filter((item): item is boolean => typeof item === 'boolean').map(String)
+        : []
+      return (
+        <div className="form-builder-property-field">
+          <span>Giá trị so sánh</span>
+          <div className="form-builder-option-list">
+            {[
+              { id: 'true', label: 'Có (Đúng)' },
+              { id: 'false', label: 'Không (Sai)' },
+            ].map((item) => (
+              <label key={item.id} className="form-builder-option-row">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(item.id)}
+                  disabled={disabled}
+                  onChange={() => {
+                    const nextIds = selected.includes(item.id)
+                      ? selected.filter((entry) => entry !== item.id)
+                      : [...selected, item.id]
+                    onChange(nextIds.map((entry) => entry === 'true'))
+                  }}
+                />
+                <span>{item.label}</span>
+              </label>
+            ))}
+          </div>
+          {error && <small className="field-error">{error}</small>}
+        </div>
+      )
+    }
+    const current = typeof value === 'boolean' ? String(value) : ''
+    return (
+      <PropertyField label="Giá trị so sánh" error={error}>
+        <FilterSelect
+          menuPortal
+          menuPlacement="auto"
+          disabled={disabled}
+          ariaLabel="Giá trị điều kiện hiển thị"
+          value={current}
+          options={[
+            { value: '', label: 'Chọn giá trị' },
+            { value: 'true', label: 'Có (Đúng)' },
+            { value: 'false', label: 'Không (Sai)' },
+          ]}
+          onChange={(next) => onChange(next === '' ? '' : next === 'true')}
+        />
+      </PropertyField>
+    )
+  }
+
+  if (targetField && optionTypes.has(targetField.type) && targetField.options?.length) {
+    if (operator === 'IN') {
+      const selected = Array.isArray(value) ? value.map(String) : []
+      return (
+        <div className="form-builder-property-field">
+          <span>Giá trị so sánh</span>
+          <div className="form-builder-option-list">
+            {targetField.options.map((option) => (
+              <label key={option.value} className="form-builder-option-row">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(option.value)}
+                  disabled={disabled}
+                  onChange={() => {
+                    const nextValues = selected.includes(option.value)
+                      ? selected.filter((entry) => entry !== option.value)
+                      : [...selected, option.value]
+                    onChange(nextValues)
+                  }}
+                />
+                <span>{option.label || option.value}</span>
+              </label>
+            ))}
+          </div>
+          {error && <small className="field-error">{error}</small>}
+        </div>
+      )
+    }
+    return (
+      <PropertyField label="Giá trị so sánh" error={error}>
+        <FilterSelect
+          menuPortal
+          menuPlacement="auto"
+          disabled={disabled}
+          ariaLabel="Giá trị điều kiện hiển thị"
+          value={typeof value === 'string' ? value : ''}
+          options={[
+            { value: '', label: 'Chọn giá trị' },
+            ...targetField.options.map((option) => ({
+              value: option.value,
+              label: option.label || option.value,
+            })),
+          ]}
+          onChange={onChange}
+        />
+      </PropertyField>
+    )
+  }
+
+  const isNumeric = targetField?.type === 'NUMBER' || targetField?.type === 'CURRENCY'
+  if (operator === 'IN') {
+    const textVal = Array.isArray(value) ? value.map(String).join(', ') : ''
+    return (
+      <PropertyField
+        label={isNumeric ? 'Giá trị số (phân cách bằng dấu phẩy)' : 'Giá trị (phân cách bằng dấu phẩy)'}
+        error={error}
+      >
+        <input
+          type="text"
+          value={textVal}
+          disabled={disabled}
+          placeholder={isNumeric ? 'VD: 1, 2, 3' : 'VD: A, B, C'}
+          onChange={(event) => {
+            const parts = event.target.value
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean)
+            if (isNumeric) {
+              onChange(parts.map(Number).filter((item) => Number.isFinite(item)))
+            } else {
+              onChange(parts)
+            }
+          }}
+        />
+      </PropertyField>
+    )
+  }
+
+  if (targetField?.type === 'DATE') {
+    return (
+      <PropertyField label="Giá trị so sánh" error={error}>
+        <DatePicker
+          ariaLabel="Giá trị điều kiện hiển thị"
+          value={typeof value === 'string' ? value : undefined}
+          placeholder="Chọn ngày"
+          disabled={disabled}
+          onChange={(next) => onChange(next ?? '')}
+        />
+      </PropertyField>
+    )
+  }
+
+  if (targetField?.type === 'DATETIME') {
+    return (
+      <PropertyField label="Giá trị so sánh" error={error}>
+        <DateTimePicker
+          ariaLabel="Giá trị điều kiện hiển thị"
+          value={typeof value === 'string' ? value : undefined}
+          placeholder="Chọn ngày giờ"
+          disabled={disabled}
+          onChange={(next) => onChange(next ?? '')}
+        />
+      </PropertyField>
+    )
+  }
+
+  const stringValue =
+    typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+  return (
+    <PropertyField label="Giá trị so sánh" error={error}>
+      <input
+        type={isNumeric ? 'number' : 'text'}
+        step={targetField?.type === 'CURRENCY' ? '1' : isNumeric ? 'any' : undefined}
+        value={stringValue}
+        disabled={disabled}
+        placeholder="Nhập giá trị so sánh"
+        onChange={(event) => {
+          if (isNumeric) {
+            onChange(event.target.value === '' ? '' : Number(event.target.value))
+          } else {
+            onChange(event.target.value)
+          }
+        }}
+      />
+    </PropertyField>
+  )
+}
+
+function defaultVisibilityValue(
+  targetField: FormField | undefined,
+  operator: ConditionOperator,
+): unknown {
+  if (operator === 'IN') return []
+  if (targetField?.type === 'BOOLEAN') return true
+  if (targetField && optionTypes.has(targetField.type) && targetField.options?.length) {
+    return targetField.options[0].value
+  }
+  return ''
 }
 
 function newOption(options: readonly FormFieldOption[]): FormFieldOption {

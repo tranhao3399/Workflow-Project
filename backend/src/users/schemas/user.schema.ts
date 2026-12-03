@@ -3,6 +3,20 @@ import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 
 export type UserDocument = HydratedDocument<User>;
 
+export interface UserPreferences {
+  emailNotifications?: {
+    approvalAssigned?: boolean;
+    revisionRequested?: boolean;
+    decisionCompleted?: boolean;
+    slaOverdue?: boolean;
+  };
+  workspace?: {
+    defaultDashboardView?: 'MY_WORK' | 'HR' | 'SYSTEM';
+    defaultPageSize?: 10 | 20 | 50;
+    sidebarCollapsedByDefault?: boolean;
+  };
+}
+
 @Schema({ timestamps: true, collection: 'users' })
 export class User {
   @Prop({ required: false, trim: true, maxlength: 100 })
@@ -48,6 +62,9 @@ export class User {
 
   @Prop({ required: true, default: Date.now })
   passwordChangedAt: Date;
+
+  @Prop({ type: MongooseSchema.Types.Mixed, required: false })
+  preferences?: UserPreferences;
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: false })
   createdBy?: Types.ObjectId;

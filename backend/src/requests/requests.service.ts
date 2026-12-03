@@ -20,6 +20,7 @@ import { FilesService } from '../files/files.service.js';
 import { DynamicFormValidatorService } from '../form-definitions/dynamic-form-validator.service.js';
 import { evaluateFormCalculations } from '../form-definitions/form-calculation.helper.js';
 import { FormDefinition } from '../form-definitions/schemas/form-definition.schema.js';
+import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { WorkflowHistoryService } from '../workflow-runtime/workflow-history.service.js';
@@ -30,8 +31,8 @@ import {
   UpdateRequestDto,
 } from './dto/request.dto.js';
 import {
+  extractEffectiveLeaveDeductionConfig,
   extractLeaveDaysFromFormData,
-  extractLeaveDeductionConfig,
   roundLeaveDays,
 } from './leave-deduction.helper.js';
 import { RequestAccessPolicy } from './request-access.policy.js';
@@ -87,8 +88,12 @@ export class RequestsService {
     private readonly requestNumbers: RequestNumberService,
   ) {}
 
-  availableForms() {
-    return this.queryService.availableForms();
+  availableForms(userId?: string) {
+    return this.queryService.availableForms(userId);
+  }
+
+  composeDraftContext(userId: string, formDefinitionId: string) {
+    return this.queryService.composeDraftContext(userId, formDefinitionId);
   }
 
   findOwn(userId: string, query: ListRequestsDto) {
@@ -99,8 +104,8 @@ export class RequestsService {
     return this.queryService.findAll(query);
   }
 
-  findManaged(userId: string, query: ListRequestsDto) {
-    return this.queryService.findManaged(userId, query);
+  findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
+    return this.queryService.findManaged(userId, query, permissionKeys);
   }
 
   findOne(userId: string, id: string, permissionKeys: readonly string[]) {
@@ -154,6 +159,7 @@ export class RequestsService {
         if (request.requesterUserId.toString() !== userId) {
           recipients.add(request.requesterUserId.toString());
         }
+        const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
         await this.notifyRequestParticipants(
           recipients,
           request,
@@ -161,7 +167,7 @@ export class RequestsService {
           historyEntry.sequenceNo,
           'COMMENTED',
           'Có bình luận mới trên phiếu',
-          `${actorSnapshot.fullName || 'Một người dùng'} đã bình luận trên phiếu ${request.requestNo}.`,
+          `${actorSnapshot.fullName || 'Một người dùng'} đã bình luận trên ${requestSummary}.`,
           userId,
           session,
         );
@@ -198,6 +204,7 @@ export class RequestsService {
       const form = await this.forms.findOne({ _id: input.formDefinitionId, status: 'PUBLISHED' })
         .session(session).exec();
       if (!form) throw new NotFoundException('Không tìm thấy biểu mẫu đang được phát hành.');
+      await this.queryService.assertActorCanAccessForm(form.settings, actor.requesterSnapshot, session);
       const workflow = await this.workflows.findOne({ formDefinitionId: form._id, status: 'PUBLISHED' })
         .session(session).exec();
       if (!workflow) {
@@ -209,9 +216,18 @@ export class RequestsService {
       await this.lockPublishedPackage(form, workflow, session);
 
       const requestNo = await this.requestNumbers.next(form.code, session);
+      const initialFormData = buildInitialRequestFormData(form.fields, actor.autoFillProfile);
+      const formData = input.formData !== undefined
+        ? (hasLockedAutoFillFields(form.fields)
+            ? enforceLockedAutoFillFormData(form.fields, input.formData, initialFormData, actor.autoFillProfile)
+            : evaluateFormCalculations(form.fields, input.formData))
+        : initialFormData;
+      if (!input.submit && input.formData !== undefined) {
+        this.dynamicFormValidator.assertFormDataValid({ fields: form.fields }, formData, { mode: 'draft' });
+      }
       const [request] = await this.requests.create([{
         requestNo,
-        title: form.name,
+        title: input.title ?? form.name,
         formDefinitionId: form._id,
         workflowDefinitionId: workflow._id,
         formVersion: form.version,
@@ -219,32 +235,36 @@ export class RequestsService {
         requesterUserId: actor.userId,
         requesterEmployeeId: actor.employeeId,
         requesterSnapshot: actor.requesterSnapshot,
-        formData: buildInitialRequestFormData(form.fields, actor.autoFillProfile),
+        formData,
         formSnapshot: this.snapshots.createFormSnapshot(form),
         status: 'DRAFT',
         revisionRound: 0,
         historySequence: 0,
         updatedBy: actor.userId,
       }], { session });
-      await this.workflowHistory.record(request, {
-        actorUserId: actor.userId,
-        actorSnapshot: actor.requesterSnapshot,
-        action: 'CREATED',
-        toStatus: 'DRAFT',
-      }, session);
-      await this.recordRequestAudit(
-        context,
-        request,
-        'REQUEST.DRAFT_CREATED',
-        'Đã tạo phiếu yêu cầu nháp.',
-        session,
-        undefined,
-        {
-          requestNo: request.requestNo,
-          title: request.title,
-          status: request.status,
-        },
-      );
+      if (input.submit) {
+        await this.performSubmitInTransaction(context, request, actor, form, workflow, session, true);
+      } else {
+        await this.workflowHistory.record(request, {
+          actorUserId: actor.userId,
+          actorSnapshot: actor.requesterSnapshot,
+          action: 'CREATED',
+          toStatus: 'DRAFT',
+        }, session);
+        await this.recordRequestAudit(
+          context,
+          request,
+          'REQUEST.DRAFT_CREATED',
+          'Đã tạo phiếu yêu cầu nháp.',
+          session,
+          undefined,
+          {
+            requestNo: request.requestNo,
+            title: request.title,
+            status: request.status,
+          },
+        );
+      }
       return request._id.toString();
     });
     return this.findOne(userId, requestId, permissionKeys);
@@ -284,7 +304,10 @@ export class RequestsService {
             request.formData,
             actor.autoFillProfile,
           );
+        } else {
+          nextFormData = evaluateFormCalculations(source.fields, input.formData);
         }
+        this.dynamicFormValidator.assertFormDataValid(source, nextFormData, { mode: 'draft' });
         await this.files.attachRequestFileReferences(request._id, nextFormData, source, session);
         request.formData = nextFormData;
         request.markModified('formData');
@@ -360,6 +383,7 @@ export class RequestsService {
       await this.lockPublishedPackage(form, workflow, session);
 
       const actor = await this.actorContext.resolve(userId, session);
+      await this.queryService.assertActorCanAccessForm(form.settings, actor.requesterSnapshot, session);
       const sourceForm = isRecord(source.formSnapshot) && Array.isArray(source.formSnapshot.fields)
         ? undefined
         : await this.forms.findById(source.formDefinitionId).select({ fields: 1 }).session(session).lean().exec();
@@ -446,49 +470,63 @@ export class RequestsService {
         excludeRequestId: request._id,
       });
       const { form, workflow } = await this.publishedPackage(request, session);
-      request.formData = hasLockedAutoFillFields(form.fields)
-        ? enforceLockedAutoFillFormData(
-            form.fields,
-            request.formData,
-            request.formData,
-            actor.autoFillProfile,
-          )
-        : evaluateFormCalculations(form.fields, request.formData);
-      request.markModified('formData');
-      this.dynamicFormValidator.assertFormDataValid({ fields: form.fields }, request.formData);
-      await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields: form.fields }, session);
-      this.assertLeaveBalanceSufficient(form.settings, request.formData, actor.autoFillProfile);
-
-      request.requesterEmployeeId = actor.employeeId;
-      request.requesterSnapshot = actor.requesterSnapshot;
-      request.formSnapshot = this.snapshots.createFormSnapshot(form);
-      request.workflowSnapshot = this.snapshots.createWorkflowSnapshot(workflow);
-      request.submittedAt = new Date();
-      request.updatedBy = actor.userId;
-      await this.workflowHistory.record(request, {
-        actorUserId: actor.userId,
-        actorSnapshot: actor.requesterSnapshot,
-        action: 'SUBMITTED',
-        fromStatus: 'DRAFT',
-        toStatus: 'IN_PROGRESS',
-      }, session);
-      await this.runtime.start(request, session);
-      await this.recordRequestAudit(
-        context,
-        request,
-        'REQUEST.SUBMITTED',
-        'Đã gửi phiếu yêu cầu vào quy trình phê duyệt.',
-        session,
-        { status: 'DRAFT' },
-        {
-          status: request.status,
-          stepKey: request.currentStepKey,
-          stepRunNo: request.currentStepRunNo,
-          submittedAt: request.submittedAt,
-        },
-      );
+      await this.queryService.assertActorCanAccessForm(form.settings, actor.requesterSnapshot, session);
+      await this.performSubmitInTransaction(context, request, actor, form, workflow, session);
     });
     return this.findOne(userId, id, permissionKeys);
+  }
+
+  private async performSubmitInTransaction(
+    context: RequestWithContext,
+    request: RequestDocument,
+    actor: Awaited<ReturnType<RequestActorContextService['resolve']>>,
+    form: FormDefinition & { _id: Types.ObjectId },
+    workflow: WorkflowDefinition & { _id: Types.ObjectId },
+    session: ClientSession,
+    createdOnSubmit = false,
+  ): Promise<void> {
+    request.formData = hasLockedAutoFillFields(form.fields)
+      ? enforceLockedAutoFillFormData(
+          form.fields,
+          request.formData,
+          request.formData,
+          actor.autoFillProfile,
+        )
+      : evaluateFormCalculations(form.fields, request.formData);
+    request.markModified('formData');
+    this.dynamicFormValidator.assertFormDataValid({ fields: form.fields }, request.formData);
+    await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields: form.fields }, session);
+    this.assertLeaveBalanceSufficient(form.settings, workflow.steps, request.formData, actor.autoFillProfile);
+
+    request.requesterEmployeeId = actor.employeeId;
+    request.requesterSnapshot = actor.requesterSnapshot;
+    request.formSnapshot = this.snapshots.createFormSnapshot(form);
+    request.workflowSnapshot = this.snapshots.createWorkflowSnapshot(workflow);
+    request.submittedAt = new Date();
+    request.updatedBy = actor.userId;
+    await this.workflowHistory.record(request, {
+      actorUserId: actor.userId,
+      actorSnapshot: actor.requesterSnapshot,
+      action: 'SUBMITTED',
+      ...(createdOnSubmit ? {} : { fromStatus: 'DRAFT' }),
+      toStatus: 'IN_PROGRESS',
+      ...(createdOnSubmit ? { metadata: { createdOnSubmit: true } } : {}),
+    }, session);
+    await this.runtime.start(request, session);
+    await this.recordRequestAudit(
+      context,
+      request,
+      'REQUEST.SUBMITTED',
+      'Đã gửi phiếu yêu cầu vào quy trình phê duyệt.',
+      session,
+      { status: 'DRAFT' },
+      {
+        status: request.status,
+        stepKey: request.currentStepKey,
+        stepRunNo: request.currentStepRunNo,
+        submittedAt: request.submittedAt,
+      },
+    );
   }
 
   async resubmit(
@@ -507,7 +545,8 @@ export class RequestsService {
       }
       const formSnapshot = this.snapshots.requireSnapshot(request.formSnapshot, 'Form Snapshot');
       const fields = Array.isArray(formSnapshot.fields) ? formSnapshot.fields : [];
-      const leaveConfig = extractLeaveDeductionConfig(formSnapshot.settings);
+      const workflowSteps = (request.workflowSnapshot as { steps?: unknown } | undefined)?.steps;
+      const leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps);
       const needsActor = hasLockedAutoFillFields(fields) || Boolean(leaveConfig?.enabled);
       const actor = needsActor
         ? await this.actorContext.resolve(userId, session, { excludeRequestId: request._id })
@@ -531,7 +570,7 @@ export class RequestsService {
       }
       await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields }, session);
       if (actor) {
-        this.assertLeaveBalanceSufficient(formSnapshot.settings, request.formData, actor.autoFillProfile);
+        this.assertLeaveBalanceSufficient(formSnapshot.settings, workflowSteps, request.formData, actor.autoFillProfile);
       }
       if (request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt) {
         const nextDays = extractLeaveDaysFromFormData(
@@ -601,12 +640,14 @@ export class RequestsService {
         session,
       );
       revisionActors.add(request.requesterUserId.toString());
+      const requesterName = request.requesterSnapshot?.fullName?.trim();
+      const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       for (const recipientUserId of revisionActors) {
         await this.notifications.createPersonal({
           recipientUserId,
           type: 'REVISION',
           title: 'Phiếu đã được gửi lại',
-          message: `Phiếu ${request.requestNo} đã được bổ sung và gửi lại.`,
+          message: `${requesterName ? `${requesterName} vừa gửi lại ` : ''}${requestSummary} sau khi bổ sung thông tin.`,
           link: `/requests/${request._id.toString()}`,
           resource: { type: 'REQUEST', id: request._id },
           createdByUserId: userId,
@@ -640,185 +681,6 @@ export class RequestsService {
       );
     });
     return this.findOne(userId, id, permissionKeys);
-  }
-
-  async cancel(
-    context: RequestWithContext,
-    userId: string,
-    id: string,
-    reason: string,
-    permissionKeys: readonly string[] = [],
-  ) {
-    await this.inTransaction(async (session) => {
-      const request = await this.accessPolicy.ownedRequest(id, userId, session);
-      if (request.status !== 'IN_PROGRESS' && request.status !== 'REVISION_REQUESTED') {
-        throw new ConflictException({
-          code: 'REQUEST_NOT_CANCELLABLE',
-          message: 'Trạng thái hiện tại không cho phép hủy phiếu.',
-        });
-      }
-      if (!this.accessPolicy.isCancellationAllowed(request.formSnapshot)) {
-        throw new ConflictException({
-          code: 'REQUEST_CANCELLATION_DISABLED',
-          message: 'Biểu mẫu không cho phép người tạo hủy phiếu sau khi gửi.',
-        });
-      }
-      const fromStatus = request.status;
-      const stepKey = request.currentStepKey ?? 'REQUEST';
-      const stepRunNo = request.currentStepRunNo ?? 0;
-      const notificationRecipients = await this.requestParticipantUserIds(request._id, userId, session);
-      notificationRecipients.add(request.requesterUserId.toString());
-      await this.cancelPendingTasks(request._id, 'Phiếu đã bị người tạo hủy.', session);
-      if (request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt) {
-        const refundDays = roundLeaveDays(request.leaveDeductionApplied.days);
-        if (refundDays > 0) {
-          await this.employees
-            .findOneAndUpdate(
-              { _id: request.requesterEmployeeId },
-              { $inc: { annualLeaveDays: refundDays } },
-              { session, returnDocument: 'after' },
-            )
-            .select({ annualLeaveDays: 1 })
-            .exec();
-          request.leaveDeductionApplied = {
-            ...request.leaveDeductionApplied,
-            refundedAt: new Date(),
-          };
-          request.markModified('leaveDeductionApplied');
-        }
-      }
-      request.status = 'CANCELLED';
-      request.cancelledAt = new Date();
-      request.cancelledBy = new Types.ObjectId(userId);
-      request.cancelReason = reason;
-      request.currentStepKey = undefined;
-      request.currentStepRunNo = undefined;
-      request.updatedBy = new Types.ObjectId(userId);
-      await request.save({ session });
-      await this.workflowHistory.record(request, {
-        actorUserId: new Types.ObjectId(userId),
-        actorSnapshot: request.requesterSnapshot,
-        action: 'CANCELLED',
-        fromStatus,
-        toStatus: 'CANCELLED',
-        comment: reason,
-      }, session);
-      await this.notifyRequestParticipants(
-        notificationRecipients,
-        request,
-        stepKey,
-        stepRunNo,
-        'CANCELLED',
-        'Phiếu đã bị hủy',
-        `Phiếu ${request.requestNo} đã bị người tạo hủy.`,
-        userId,
-        session,
-      );
-      await this.recordRequestAudit(
-        context,
-        request,
-        'REQUEST.CANCELLED',
-        'Đã hủy phiếu yêu cầu.',
-        session,
-        { status: fromStatus, stepKey, stepRunNo },
-        { status: request.status },
-        { reason },
-      );
-    });
-    return this.findOne(userId, id, permissionKeys);
-  }
-
-  async voidRequest(
-    context: RequestWithContext,
-    userId: string,
-    id: string,
-    reason: string,
-    permissionKeys: readonly string[] = [],
-  ) {
-    await this.inTransaction(async (session) => {
-      const request = await this.requests.findById(id).session(session).exec();
-      if (!request) throw this.accessPolicy.notFound();
-      if (!this.accessPolicy.isVoidable(request.status)) {
-        throw new ConflictException({
-          code: 'REQUEST_NOT_VOIDABLE',
-          message: 'Trạng thái hiện tại không cho phép vô hiệu hóa phiếu.',
-        });
-      }
-      const actorUserId = new Types.ObjectId(userId);
-      const fromStatus = request.status;
-      const stepKey = request.currentStepKey ?? 'REQUEST';
-      const stepRunNo = request.currentStepRunNo ?? 0;
-      const notificationRecipients = await this.requestParticipantUserIds(request._id, userId, session);
-      notificationRecipients.add(request.requesterUserId.toString());
-      await this.cancelPendingTasks(request._id, 'Phiếu đã bị vô hiệu hóa.', session);
-      let leaveRefundedDays: number | undefined;
-      if (request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt) {
-        const refundDays = roundLeaveDays(request.leaveDeductionApplied.days);
-        if (refundDays > 0) {
-          const updatedEmployee = await this.employees
-            .findOneAndUpdate(
-              { _id: request.requesterEmployeeId },
-              { $inc: { annualLeaveDays: refundDays } },
-              { session, returnDocument: 'after' },
-            )
-            .select({ annualLeaveDays: 1 })
-            .exec();
-          if (!updatedEmployee) {
-            throw new ConflictException({
-              code: 'EMPLOYEE_NOT_FOUND',
-              message: 'Không tìm thấy hồ sơ nhân viên để hoàn lại ngày phép năm.',
-            });
-          }
-          request.leaveDeductionApplied = {
-            ...request.leaveDeductionApplied,
-            refundedAt: new Date(),
-          };
-          request.markModified('leaveDeductionApplied');
-          leaveRefundedDays = refundDays;
-        }
-      }
-      request.status = 'VOIDED';
-      request.voidedAt = new Date();
-      request.voidedBy = actorUserId;
-      request.voidReason = reason;
-      request.currentStepKey = undefined;
-      request.currentStepRunNo = undefined;
-      request.updatedBy = actorUserId;
-      await request.save({ session });
-      await this.workflowHistory.record(request, {
-        actorUserId,
-        action: 'VOIDED',
-        fromStatus,
-        toStatus: 'VOIDED',
-        comment: reason,
-        ...(leaveRefundedDays !== undefined ? { metadata: { leaveRefundedDays } } : {}),
-      }, session);
-      await this.notifyRequestParticipants(
-        notificationRecipients,
-        request,
-        stepKey,
-        stepRunNo,
-        'VOIDED',
-        'Phiếu đã bị vô hiệu hóa',
-        `Phiếu ${request.requestNo} đã bị vô hiệu hóa.`,
-        userId,
-        session,
-      );
-      await this.recordRequestAudit(
-        context,
-        request,
-        'REQUEST.VOIDED',
-        'Đã vô hiệu hóa phiếu yêu cầu.',
-        session,
-        { status: fromStatus, stepKey, stepRunNo },
-        { status: request.status },
-        {
-          reason,
-          ...(leaveRefundedDays !== undefined ? { leaveRefundedDays } : {}),
-        },
-      );
-    });
-    return this.findOne(userId, id, [...permissionKeys, 'REQUESTS.VIEW_ALL']);
   }
 
   async remove(
@@ -928,18 +790,6 @@ export class RequestsService {
     return { fields: form.fields };
   }
 
-  private async cancelPendingTasks(
-    requestId: Types.ObjectId,
-    cancelReason: string,
-    session: ClientSession,
-  ): Promise<void> {
-    await this.tasks.updateMany(
-      { requestId, status: 'PENDING' },
-      { $set: { status: 'CANCELLED', cancelReason } },
-      { session, runValidators: true },
-    ).exec();
-  }
-
   private async requestParticipantUserIds(
     requestId: Types.ObjectId,
     excludedUserId: string,
@@ -973,7 +823,7 @@ export class RequestsService {
     request: RequestDocument,
     stepKey: string,
     stepRunNo: number,
-    action: 'CANCELLED' | 'VOIDED' | 'COMMENTED',
+    action: 'COMMENTED',
     title: string,
     message: string,
     actorUserId: string,
@@ -1084,10 +934,11 @@ export class RequestsService {
 
   private assertLeaveBalanceSufficient(
     settings: unknown,
+    workflowSteps: unknown,
     formData: Record<string, unknown>,
     profile: RequestActorAutoFillProfile,
   ): void {
-    const config = extractLeaveDeductionConfig(settings);
+    const config = extractEffectiveLeaveDeductionConfig(settings, workflowSteps);
     if (!config?.enabled) return;
     const days = extractLeaveDaysFromFormData(formData, config.fieldKey);
     if (days === undefined) {
@@ -1110,14 +961,12 @@ export class RequestsService {
         message: 'Nhân viên chưa được cấu hình số ngày phép năm.',
       });
     }
-    if (!config.allowNegative) {
-      const available = profile.availableAnnualLeaveDays ?? 0;
-      if (days > available) {
-        throw new ConflictException({
-          code: 'INSUFFICIENT_ANNUAL_LEAVE',
-          message: `Số ngày phép năm khả dụng không đủ (cần ${days} ngày, còn ${available} ngày khả dụng).`,
-        });
-      }
+    const available = roundLeaveDays(profile.availableAnnualLeaveDays ?? 0);
+    if (days > available) {
+      throw new ConflictException({
+        code: 'INSUFFICIENT_ANNUAL_LEAVE',
+        message: `Quỹ phép năm còn lại không đủ để trừ (còn ${available} ngày).`,
+      });
     }
   }
 

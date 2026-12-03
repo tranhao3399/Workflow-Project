@@ -37,6 +37,7 @@ export interface AuditLogRecord {
     before?: Record<string, unknown>
     after?: Record<string, unknown>
   }
+  metadata?: Record<string, unknown>
   context?: {
     ipAddress?: string
     userAgent?: string

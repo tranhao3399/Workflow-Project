@@ -13,6 +13,7 @@ import {
 } from '../employees/schemas/employee.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import type { RequestDocument } from '../requests/schemas/request.schema.js';
+import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import { User, type UserDocument } from '../users/schemas/user.schema.js';
 import type {
@@ -20,7 +21,6 @@ import type {
   RuntimeAssigneeRule,
 } from './workflow-runtime.types.js';
 
-const APPROVER_PERMISSION = 'APPROVALS.APPROVE_ASSIGNED';
 const MAX_ORGANIZATION_HOPS = 100;
 
 @Injectable()
@@ -37,15 +37,13 @@ export class AssigneeResolverService {
   async resolve(
     request: RequestDocument,
     rule: RuntimeAssigneeRule,
-    allowSelfApproval: boolean,
     session: ClientSession,
+    options?: { allowSelfApproval?: boolean },
   ): Promise<ResolvedAssignee[]> {
     const initialUsers = await this.resolveRuleUsers(request, rule, session);
     const uniqueUsers = new Map(
       initialUsers.map((user) => [user._id.toString(), user]),
     );
-    if (!allowSelfApproval)
-      uniqueUsers.delete(request.requesterUserId.toString());
 
     const candidates = [...uniqueUsers.values()];
     const employeeIds = candidates.flatMap((user) =>
@@ -73,7 +71,7 @@ export class AssigneeResolverService {
           .find({
             _id: { $in: roleIds },
             isActive: true,
-            permissionKeys: APPROVER_PERMISSION,
+            permissionKeys: APPROVAL_HANDLE_PERMISSION,
           })
           .select({ _id: 1 })
           .session(session)
@@ -83,7 +81,11 @@ export class AssigneeResolverService {
       approverRoles.map((role) => role._id.toString()),
     );
 
+    const excludeSelf = options?.allowSelfApproval !== true;
     const eligible = candidates.filter((user) => {
+      if (excludeSelf && request.requesterUserId && user._id.equals(request.requesterUserId)) {
+        return false;
+      }
       if (user.employeeId && !employeesById.has(user.employeeId.toString()))
         return false;
       return (user.roleIds ?? []).some((roleId) =>
@@ -98,13 +100,22 @@ export class AssigneeResolverService {
     if (!snapshots.length) {
       throw new ConflictException({
         code: 'NO_APPROVER_FOUND',
-        message:
-          'Không tìm thấy người phê duyệt đang hoạt động và có quyền xử lý phiếu.',
+        message: this.noApproverMessage(rule.type),
       });
     }
     return snapshots.sort((first, second) =>
       first.userId.toString().localeCompare(second.userId.toString()),
     );
+  }
+
+  private noApproverMessage(ruleType: RuntimeAssigneeRule['type']): string {
+    if (ruleType === 'ROLE_IN_REQUESTER_DEPARTMENT') {
+      return 'Không tìm thấy người phê duyệt phù hợp trong phòng ban của người gửi cho vai trò đã chọn (đã loại trừ người tạo phiếu).';
+    }
+    if (ruleType === 'ROLE') {
+      return 'Không tìm thấy người phê duyệt đang hoạt động cho vai trò đã chọn (đã loại trừ người tạo phiếu).';
+    }
+    return 'Không tìm thấy người phê duyệt đang hoạt động phù hợp cho bước quy trình này.';
   }
 
   async resolveNotificationRecipients(
@@ -230,7 +241,7 @@ export class AssigneeResolverService {
             throw new ConflictException({
               code: 'INVALID_ORGANIZATION_HIERARCHY',
               message:
-                'Cáº¥u trÃºc phÃ²ng ban khÃ´ng há»£p lá»‡ nÃªn khÃ´ng thá»ƒ xÃ¡c Ä‘á»‹nh ngÆ°á»i phÃª duyá»‡t.',
+                'Cấu trúc phòng ban không hợp lệ nên không thể xác định người phê duyệt.',
             });
           }
           visited.add(key);

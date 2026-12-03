@@ -22,13 +22,13 @@ export function ProfileField({ label, value, editControl, isEditing, required = 
     && !editControl.props.value.trim(),
   )
   const displayedLabel = label === 'Email công việc' ? 'Email' : label
-  const displayedError = error ?? (isRequiredEmpty ? `${displayedLabel} không được để trống.` : undefined)
+  const displayedError = error ?? (isRequiredEmpty ? `${displayedLabel} là bắt buộc.` : undefined)
   const control = isValidElement<InputHTMLAttributes<HTMLInputElement>>(editControl) && editControl.type === 'input'
     ? cloneElement(editControl, { 'aria-invalid': Boolean(displayedError) })
     : editControl
 
   return (
-    <div className="profile-field">
+    <div className={displayedError ? 'profile-field has-error' : 'profile-field'}>
       <span className={isEditing && required ? 'profile-field-label required-field-label' : 'profile-field-label'}>{displayedLabel}</span>
       {isEditing && editControl ? (
         <div className="profile-field-control">{control}{displayedError && <small className="profile-field-error" role="alert">{displayedError}</small>}</div>

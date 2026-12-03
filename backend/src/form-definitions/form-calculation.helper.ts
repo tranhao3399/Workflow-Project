@@ -954,9 +954,8 @@ function evalAst(
 
 function normalizeNumericResult(raw: number, targetType: 'NUMBER' | 'CURRENCY'): number {
   if (!Number.isFinite(raw)) return 0;
-  const clamped = Math.max(0, raw);
-  if (targetType === 'CURRENCY') {
-    return Math.round(clamped);
-  }
-  return Math.round(clamped * 10000) / 10000;
+  const rounded = targetType === 'CURRENCY'
+    ? Math.round(raw)
+    : Math.round(raw * 10000) / 10000;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }

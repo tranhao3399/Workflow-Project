@@ -83,8 +83,16 @@ describe('DynamicFormValidatorService TABLE fields', () => {
     }));
   });
 
-  it('given a form without request metadata, when system fields are ensured, then code and status are added once and remain movable', () => {
+  it('given a form with or without legacy request metadata, when system fields are normalized, then code and status are stripped and non-system autoFill rules remain', () => {
     const normalized = validator.ensureSystemRequestFields([
+      {
+        key: 'request_code',
+        label: 'Mã phiếu',
+        type: 'TEXT',
+        required: false,
+        order: 5,
+        autoFill: { source: 'REQUEST_CODE', readOnly: true },
+      },
       { key: 'reason', label: 'Lý do', type: 'TEXTAREA', required: true, order: 10 },
       {
         key: 'employee_name',
@@ -105,21 +113,30 @@ describe('DynamicFormValidatorService TABLE fields', () => {
       },
     ]);
 
-    expect(normalized.map((field) => field.key)).toEqual(['request_code', 'reason', 'employee_name', 'request_status']);
-    expect(normalized[2]).toEqual(expect.objectContaining({ required: false }));
-    expect(normalized[3]).toEqual(expect.objectContaining({
-      layout: { columnSpan: 12 },
-      autoFill: { source: 'REQUEST_STATUS', readOnly: true },
-    }));
+    expect(normalized.map((field) => field.key)).toEqual(['reason', 'employee_name']);
+    expect(normalized[1]).toEqual(expect.objectContaining({ required: false }));
     expect(() => validator.assertSystemRequestFieldsValid(normalized)).not.toThrow();
   });
 
-  it('given a system request field is deleted or reconfigured, when the invariant is checked, then saving the definition is rejected', () => {
-    const missingStatus = validator.ensureSystemRequestFields([]).filter((field) => (
-      typeof field === 'object' && field !== null && 'key' in field && field.key !== 'request_status'
-    ));
+  it('given legacy request code or status fields in formData, when request data is validated, then unknown legacy system keys do not block submission', () => {
+    const result = validator.validateFormData(
+      {
+        fields: [
+          {
+            key: 'request_code',
+            label: 'Mã phiếu',
+            type: 'TEXT',
+            required: true,
+            order: 10,
+            autoFill: { source: 'REQUEST_CODE', readOnly: true },
+          },
+          { key: 'reason', label: 'Lý do', type: 'TEXTAREA', required: true, order: 20 },
+        ],
+      },
+      { request_code: 'OLD-001', reason: 'Công việc' },
+    );
 
-    expect(() => validator.assertSystemRequestFieldsValid(missingStatus)).toThrow();
+    expect(result).toEqual({ valid: true, errors: [] });
   });
 
   it('given a valid table definition and rows, when the request data is validated, then every row is accepted', () => {
@@ -559,6 +576,269 @@ describe('DynamicFormValidatorService TABLE fields', () => {
     expect(nonNumberTarget).toContainEqual(expect.objectContaining({
       path: 'settings.leaveDeduction.fieldKey',
       code: 'LEAVE_DEDUCTION_FIELD_TYPE_INVALID',
+    }));
+  });
+
+  it('given GREATER_THAN_OR_EQUALS and LESS_THAN_OR_EQUALS visibility operators and negative formula values, when validated, then inclusive bounds work and formula deltas may be negative', () => {
+    const fields = [
+      { key: 'tam_ung', label: 'Tạm ứng', type: 'CURRENCY', required: true, order: 10 },
+      { key: 'thuc_chi', label: 'Thực chi', type: 'CURRENCY', required: true, order: 20 },
+      {
+        key: 'chenh_lech',
+        label: 'Chênh lệch',
+        type: 'NUMBER',
+        required: false,
+        order: 30,
+        formula: '[thuc_chi] - [tam_ung]',
+      },
+      {
+        key: 'ghi_chu_hoan_ung',
+        label: 'Ghi chú hoàn ứng',
+        type: 'TEXT',
+        required: true,
+        order: 40,
+        visibilityCondition: {
+          fieldKey: 'tam_ung',
+          operator: 'GREATER_THAN_OR_EQUALS',
+          value: 10000000,
+        },
+      },
+      {
+        key: 'xac_nhan_chi_nho',
+        label: 'Xác nhận chi nhỏ',
+        type: 'TEXT',
+        required: true,
+        order: 50,
+        visibilityCondition: {
+          fieldKey: 'tam_ung',
+          operator: 'LESS_THAN_OR_EQUALS',
+          value: 500000,
+        },
+      },
+    ];
+
+    expect(validator.validateDefinition(fields)).toEqual([]);
+    const calculated = evaluateFormCalculations(fields, {
+      tam_ung: 10000000,
+      thuc_chi: 8500000,
+      ghi_chu_hoan_ung: 'Chuyển khoản',
+    });
+    expect(calculated.chenh_lech).toBe(-1500000);
+    expect(
+      validator.validateFormData(
+        { fields },
+        calculated,
+      ),
+    ).toEqual({ valid: true, errors: [] });
+
+    expect(
+      validator.validateFormData(
+        { fields },
+        { tam_ung: 10000000, thuc_chi: 8500000, chenh_lech: -1500000 },
+      ).errors,
+    ).toContainEqual(expect.objectContaining({ fieldKey: 'ghi_chu_hoan_ung', code: 'REQUIRED' }));
+
+    expect(
+      validator.validateFormData(
+        { fields },
+        { tam_ung: 500000, thuc_chi: 500000, chenh_lech: 0 },
+      ).errors,
+    ).toContainEqual(expect.objectContaining({ fieldKey: 'xac_nhan_chi_nho', code: 'REQUIRED' }));
+  });
+
+  it('given hydrated Mongoose-like field subdocuments with toObject and visibilityCondition, when validateDefinition runs during publish, then prototype visibilityCondition values are validated cleanly', () => {
+    const plainFields = [
+      { key: 'tam_ung', label: 'Tạm ứng', type: 'CURRENCY', required: true, order: 10 },
+      {
+        key: 'ghi_chu',
+        label: 'Ghi chú',
+        type: 'TEXT',
+        required: true,
+        order: 20,
+        visibilityCondition: {
+          fieldKey: 'tam_ung',
+          operator: 'GREATER_THAN_OR_EQUALS',
+          value: 10000000,
+        },
+      },
+    ];
+    const hydratedSubdocLike = plainFields.map((field) => ({
+      ...('visibilityCondition' in field
+        ? {
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            required: field.required,
+            order: field.order,
+            visibilityCondition: Object.create({
+              fieldKey: field.visibilityCondition?.fieldKey,
+              operator: field.visibilityCondition?.operator,
+              value: field.visibilityCondition?.value,
+            }),
+          }
+        : field),
+      toObject: () => field,
+    }));
+
+    expect(validator.validateDefinition(hydratedSubdocLike)).toEqual([]);
+  });
+
+  it('given DATETIME fields with strict minDateFieldKey comparison, when validating definition and form data, then rejects equal or earlier timestamps and accepts strictly later timestamps', () => {
+    const fields = [
+      { key: 'ngay_nhan', label: 'Ngày nhận', type: 'DATETIME', required: true, order: 10 },
+      {
+        key: 'ngay_tra',
+        label: 'Ngày trả',
+        type: 'DATETIME',
+        required: false,
+        order: 20,
+        validation: { minDateFieldKey: 'ngay_nhan', minDateStrict: true },
+      },
+    ];
+
+    expect(validator.validateDefinition(fields)).toEqual([]);
+
+    const equalResult = validator.validateFormData(
+      { fields },
+      { ngay_nhan: '2026-11-30T09:00', ngay_tra: '2026-11-30T09:00' },
+    );
+    expect(equalResult.valid).toBe(false);
+    expect(equalResult.errors).toContainEqual({
+      fieldKey: 'ngay_tra',
+      code: 'DATE_BEFORE_MIN_FIELD',
+      message: 'Ngày trả phải sau Ngày nhận.',
+    });
+
+    const earlierResult = validator.validateFormData(
+      { fields },
+      { ngay_nhan: '2026-11-30T09:00', ngay_tra: '2026-11-30T08:30' },
+    );
+    expect(earlierResult.valid).toBe(false);
+
+    const laterSameDayResult = validator.validateFormData(
+      { fields },
+      { ngay_nhan: '2026-11-30T09:00', ngay_tra: '2026-11-30T09:30' },
+    );
+    expect(laterSameDayResult).toEqual({ valid: true, errors: [] });
+  });
+
+  it('given DATE reference compared with DATETIME before 07:00 local time, when validating, then normalizes DATE to local 00:00 without UTC offset rejection', () => {
+    const fields = [
+      { key: 'ngay_tao', label: 'Ngày tạo phiếu', type: 'DATE', required: true, order: 10 },
+      {
+        key: 'ngay_tra',
+        label: 'Ngày trả',
+        type: 'DATETIME',
+        required: false,
+        order: 20,
+        validation: { minDateFieldKey: 'ngay_tao', minDateStrict: true },
+      },
+    ];
+
+    const result = validator.validateFormData(
+      { fields },
+      { ngay_tao: '2026-11-30', ngay_tra: '2026-11-30T06:30' },
+    );
+    expect(result).toEqual({ valid: true, errors: [] });
+  });
+
+  it('given a conditional DATETIME field hidden by visibilityCondition, when validating even with stale earlier timestamp, then skips range check', () => {
+    const fields = [
+      {
+        key: 'loai_thiet_bi',
+        label: 'Loại thiết bị',
+        type: 'SELECT',
+        required: true,
+        order: 10,
+        options: [
+          { value: 'LAPTOP', label: 'Laptop', order: 10, isActive: true },
+          { value: 'PAPER', label: 'Giấy A4', order: 20, isActive: true },
+        ],
+      },
+      { key: 'ngay_nhan', label: 'Ngày nhận', type: 'DATETIME', required: false, order: 20 },
+      {
+        key: 'ngay_tra',
+        label: 'Ngày trả',
+        type: 'DATETIME',
+        required: false,
+        order: 30,
+        validation: { minDateFieldKey: 'ngay_nhan', minDateStrict: true },
+        visibilityCondition: { fieldKey: 'loai_thiet_bi', operator: 'EQUALS', value: 'LAPTOP' },
+      },
+    ];
+
+    const hiddenResult = validator.validateFormData(
+      { fields },
+      { loai_thiet_bi: 'PAPER', ngay_nhan: '2026-11-30T10:00', ngay_tra: '2026-11-30T08:00' },
+    );
+    expect(hiddenResult).toEqual({ valid: true, errors: [] });
+
+    const emptyVisibleResult = validator.validateFormData(
+      { fields },
+      { loai_thiet_bi: 'LAPTOP', ngay_nhan: '2026-11-30T10:00' },
+    );
+    expect(emptyVisibleResult).toEqual({ valid: true, errors: [] });
+  });
+
+  it('given circular minDateFieldKey references between two fields, when validating definition, then rejects the cycle', () => {
+    const errors = validator.validateDefinition([
+      {
+        key: 'ngay_nhan',
+        label: 'Ngày nhận',
+        type: 'DATETIME',
+        required: true,
+        order: 10,
+        validation: { minDateFieldKey: 'ngay_tra' },
+      },
+      {
+        key: 'ngay_tra',
+        label: 'Ngày trả',
+        type: 'DATETIME',
+        required: false,
+        order: 20,
+        validation: { minDateFieldKey: 'ngay_nhan' },
+      },
+    ]);
+
+    expect(errors).toContainEqual(expect.objectContaining({
+      code: 'DATE_REFERENCE_CYCLE',
+    }));
+  });
+
+  it('given draft mode, when required fields are empty or cross-field ranges are incomplete, then saves without REQUIRED or range errors while still rejecting invalid field types', () => {
+    const fields = [
+      { key: 'loai_thiet_bi', label: 'Loại thiết bị', type: 'SELECT', required: true, order: 10, options: [{ value: 'LAPTOP', label: 'Laptop', order: 10, isActive: true }] },
+      { key: 'so_luong', label: 'Số lượng', type: 'NUMBER', required: true, order: 20, validation: { min: 1, max: 10 } },
+      { key: 'ngay_nhan', label: 'Ngày nhận', type: 'DATETIME', required: true, order: 30 },
+      { key: 'ngay_tra', label: 'Ngày trả', type: 'DATETIME', required: false, order: 40, validation: { minDateFieldKey: 'ngay_nhan', minDateStrict: true } },
+    ];
+
+    // Partial draft missing required ngay_nhan and exceeding strict submit constraints should still pass draft mode
+    const partialDraftResult = validator.validateFormData(
+      { fields },
+      { loai_thiet_bi: 'LAPTOP', so_luong: 20, ngay_tra: '2026-11-30T08:00' },
+      { mode: 'draft' },
+    );
+    expect(partialDraftResult).toEqual({ valid: true, errors: [] });
+
+    // Strict submit mode still enforces required fields and numeric limits
+    const submitResult = validator.validateFormData(
+      { fields },
+      { loai_thiet_bi: 'LAPTOP', so_luong: 20, ngay_tra: '2026-11-30T08:00' },
+    );
+    expect(submitResult.valid).toBe(false);
+    expect(submitResult.errors.map((e) => e.code)).toEqual(expect.arrayContaining(['MAX', 'REQUIRED']));
+
+    // Draft mode still rejects wrong value types on entered fields (e.g. non-number in NUMBER field)
+    const invalidTypeDraftResult = validator.validateFormData(
+      { fields },
+      { loai_thiet_bi: 'LAPTOP', so_luong: 'abc' },
+      { mode: 'draft' },
+    );
+    expect(invalidTypeDraftResult.valid).toBe(false);
+    expect(invalidTypeDraftResult.errors).toContainEqual(expect.objectContaining({
+      fieldKey: 'so_luong',
+      code: 'INVALID_TYPE',
     }));
   });
 });

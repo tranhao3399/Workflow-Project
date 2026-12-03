@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionGuard } from '../common/authorization/permission.guard.js';
-import { RequireBodyPermissions, RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
+import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { CreateJobTitleDto, ListPositionsDto, PositionIdParamDto, UpdateJobTitleDto, UpdateJobTitleStatusDto } from './dto/position.dto.js';
 import { PositionsService } from './positions.service.js';
@@ -49,8 +49,7 @@ export class JobTitlesController {
 
   @Patch(':id')
   @RequirePermissions('JOB_TITLE.UPDATE')
-  @RequireBodyPermissions({ isActive: 'JOB_TITLE.CHANGE_STATUS' })
-  @ApiOperation({ summary: 'Cập nhật chức danh', description: 'Yêu cầu quyền: JOB_TITLE.UPDATE. Sửa isActive cần JOB_TITLE.CHANGE_STATUS.' })
+  @ApiOperation({ summary: 'Cập nhật chức danh', description: 'Yêu cầu quyền: JOB_TITLE.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của chức danh.' })
   @ApiBody({ type: UpdateJobTitleDto })
   @ApiOkResponse({ description: 'Chức danh sau cập nhật.', type: ApiDataResponseDto })
@@ -60,8 +59,8 @@ export class JobTitlesController {
   async update(@Req() request: RequestWithContext, @Param() params: PositionIdParamDto, @Body() input: UpdateJobTitleDto) { return dataResponse(await this.positions.updateCatalog(request, params.id, input)); }
 
   @Patch(':id/status')
-  @RequirePermissions('JOB_TITLE.CHANGE_STATUS')
-  @ApiOperation({ summary: 'Đổi trạng thái chức danh', description: 'Yêu cầu quyền: JOB_TITLE.CHANGE_STATUS.' })
+  @RequirePermissions('JOB_TITLE.UPDATE')
+  @ApiOperation({ summary: 'Đổi trạng thái chức danh', description: 'Yêu cầu quyền: JOB_TITLE.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của chức danh.' })
   @ApiBody({ type: UpdateJobTitleStatusDto })
   @ApiOkResponse({ description: 'Chức danh sau đổi trạng thái.', type: ApiDataResponseDto })

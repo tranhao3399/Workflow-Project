@@ -132,6 +132,11 @@ export class Request {
   @Prop({ required: false, trim: true, maxlength: 1000 }) voidReason?: string;
   @Prop({ type: LeaveDeductionAppliedSchema, required: false })
   leaveDeductionApplied?: LeaveDeductionApplied;
+  @Prop({
+    type: [{ type: MongooseSchema.Types.ObjectId, ref: 'User' }],
+    default: () => [],
+  })
+  notifiedUserIds?: Types.ObjectId[];
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: false })
   updatedBy?: Types.ObjectId;
   createdAt: Date;

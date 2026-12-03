@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listOwnRequests } from '../../services/requests.service'
-import type { RequestFilter, RequestStatus, RequestSummary } from '../../types/workflow'
-import { formatDateTime, formatRequestFormSubtitle, toFilterDateIso } from '../../utils/formatters'
+import { requestStatuses, type RequestFilter, type RequestStatus, type RequestSummary } from '../../types/workflow'
+import { toFilterDateIso } from '../../utils/formatters'
 import { buildRequestStatusFilterOptions } from '../../utils/workflow-status'
 import { RequestStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
+import { RequestCreateModal } from './RequestCreateModal'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { DatePicker } from '../ui/DatePicker'
@@ -17,22 +18,40 @@ import { TablePagination } from '../ui/TablePagination'
 
 interface RequestCatalogPageProps {
   canCreate: boolean
-  onCreate: () => void
+  isCreateModalOpen?: boolean
+  initialFormId?: string
+  initialFormSearch?: string
+  onOpenCreateModal?: () => void
+  onCloseCreateModal?: () => void
+  onSelectForm: (formId: string) => void
   onOpen: (id: string) => void
 }
 
 const statusOptions: FilterSelectOption[] = buildRequestStatusFilterOptions()
 
-export function RequestCatalogPage({ canCreate, onCreate, onOpen }: RequestCatalogPageProps) {
+export function RequestCatalogPage({
+  canCreate,
+  isCreateModalOpen: controlledCreateOpen,
+  initialFormId,
+  initialFormSearch,
+  onOpenCreateModal,
+  onCloseCreateModal,
+  onSelectForm,
+  onOpen,
+}: RequestCatalogPageProps) {
+  const initialStatus = (() => {
+    const raw = new URLSearchParams(window.location.search).get('status')
+    return raw && requestStatuses.includes(raw as RequestStatus) ? (raw as RequestStatus) : ''
+  })()
   const [items, setItems] = useState<RequestSummary[]>([])
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<string>(initialStatus)
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
   const [sort, setSort] = useState('updatedAt:desc')
   const [hasUserSorted, setHasUserSorted] = useState(false)
-  const [isFilterOpen, setIsFilterOpen] = useState(false)
+  const [isFilterOpen, setIsFilterOpen] = useState(Boolean(initialStatus))
   const [openSelect, setOpenSelect] = useState<'status' | null>(null)
   const [page, setPage] = useState(1)
   const [limit, setLimit] = useState(10)
@@ -42,7 +61,17 @@ export function RequestCatalogPage({ canCreate, onCreate, onOpen }: RequestCatal
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [hasError, setHasError] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
+  const [localCreateOpen, setLocalCreateOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const createModalOpen = controlledCreateOpen ?? localCreateOpen
+  const handleOpenCreateModal = () => {
+    if (onOpenCreateModal) onOpenCreateModal()
+    else setLocalCreateOpen(true)
+  }
+  const handleCloseCreateModal = () => {
+    if (onCloseCreateModal) onCloseCreateModal()
+    else setLocalCreateOpen(false)
+  }
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => { setSearch(searchInput.trim()); setPage(1) }, 300)
@@ -106,18 +135,9 @@ export function RequestCatalogPage({ canCreate, onCreate, onOpen }: RequestCatal
   }
 
   function refresh() {
-    setSearchInput('')
-    setSearch('')
-    setStatus('')
-    setDateFrom('')
-    setDateTo('')
-    setSort('updatedAt:desc')
-    setHasUserSorted(false)
-    setIsFilterOpen(false)
+    setSearch(searchInput.trim())
     setOpenSelect(null)
-    setPage(1)
     setIsRefreshing(true)
-    setIsLoading(true)
     setReloadVersion((value) => value + 1)
   }
 
@@ -139,7 +159,7 @@ export function RequestCatalogPage({ canCreate, onCreate, onOpen }: RequestCatal
       className="catalog-page-header"
       title="Phiếu của tôi"
       actions={canCreate ? (
-        <button className="primary-button compact-button" type="button" onClick={onCreate}>
+        <button className="primary-button compact-button" type="button" onClick={handleOpenCreateModal}>
           Tạo phiếu
         </button>
       ) : undefined}
@@ -244,8 +264,34 @@ export function RequestCatalogPage({ canCreate, onCreate, onOpen }: RequestCatal
         <SortableTableHeader column="title" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Tiêu đề</SortableTableHeader>
         <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
         <th>Bước hiện tại</th>
-        <SortableTableHeader column="createdAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày tạo</SortableTableHeader>
-      </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có phiếu phù hợp." /> : items.map((item) => <tr className="request-row" key={item.id} onClick={() => onOpen(item.id)}><td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpen(item.id) }}>{item.requestNo}</button></td><td><strong>{item.title}</strong><small className="request-form-version">{formatRequestFormSubtitle(item)}</small></td><td><RequestStatusBadge status={item.status} /></td><td>{item.currentStepName || item.currentStepKey || '—'}</td><td>{formatDateTime(item.createdAt)}</td></tr>)}</tbody></DataTable><TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} /></>}
+      </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={4} message="Không có phiếu phù hợp." /> : items.map((item) => (
+        <tr
+          className="request-row"
+          key={item.id}
+          tabIndex={0}
+          onClick={() => onOpen(item.id)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              onOpen(item.id)
+            }
+          }}
+        >
+          <td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpen(item.id) }}>{item.requestNo}</button></td>
+          <td><strong>{item.title}</strong></td>
+          <td><RequestStatusBadge status={item.status} /></td>
+          <td>{item.currentStepName || '—'}</td>
+        </tr>
+      ))}</tbody></DataTable><TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} /></>}
     </SurfaceCard>
+    {!onOpenCreateModal && (
+      <RequestCreateModal
+        isOpen={createModalOpen}
+        initialFormId={initialFormId}
+        initialSearch={initialFormSearch}
+        onClose={handleCloseCreateModal}
+        onSelectForm={onSelectForm}
+      />
+    )}
   </>
 }

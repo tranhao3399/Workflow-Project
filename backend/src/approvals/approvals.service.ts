@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +9,7 @@ import {
   ClientSession,
   Connection,
   Model,
+  type PipelineStage,
   QueryFilter,
   Types,
 } from 'mongoose';
@@ -21,9 +21,11 @@ import type { RequestWithContext } from '../common/http/request-context.interfac
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
+import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { Request, type RequestDocument } from '../requests/schemas/request.schema.js';
+import { isApprovalStepFlagEnabled } from '../requests/workflow-snapshot-step.helper.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import { WorkflowHistoryService } from '../workflow-runtime/workflow-history.service.js';
@@ -48,6 +50,7 @@ const SCOPE_STATUSES: Readonly<Record<ApprovalInboxScope, readonly ApprovalTaskS
   pending: ['PENDING'],
   processed: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
   closed: ['CANCELLED', 'SKIPPED', 'EXPIRED'],
+  all: ['PENDING', 'APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
 };
 
 @Injectable()
@@ -76,21 +79,10 @@ export class ApprovalsService {
     if (query.overdue && query.scope !== 'pending') {
       throw new BadRequestException('Bộ lọc quá hạn chỉ áp dụng cho scope pending.');
     }
-
-    const taskFilter: QueryFilter<ApprovalTask> = {
-      assigneeUserId: new Types.ObjectId(userId),
-      status: query.status ?? { $in: scopeStatuses },
-    };
-    if (query.approvalMode) taskFilter.approvalMode = query.approvalMode;
-    if (query.overdue) taskFilter.dueAt = { $lt: new Date() };
-    if (query.dateFrom || query.dateTo) {
-      const from = query.dateFrom ? new Date(query.dateFrom) : undefined;
-      const to = query.dateTo ? new Date(query.dateTo) : undefined;
-      if (from && to && from > to) throw new BadRequestException('dateFrom không được sau dateTo.');
-      taskFilter.assignedAt = {
-        ...(from ? { $gte: from } : {}),
-        ...(to ? { $lte: to } : {}),
-      };
+    const dateFrom = query.dateFrom ? new Date(query.dateFrom) : undefined;
+    const dateTo = query.dateTo ? new Date(query.dateTo) : undefined;
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      throw new BadRequestException('dateFrom không được sau dateTo.');
     }
 
     const requestFilter: QueryFilter<Request> = {};
@@ -99,40 +91,110 @@ export class ApprovalsService {
     if (Object.keys(requestFilter).length) {
       const requests = await this.requests.find(requestFilter).select({ _id: 1 }).lean().exec();
       allowedRequestIds = requests.map((request) => request._id);
-      taskFilter.requestId = { $in: allowedRequestIds };
+      if (allowedRequestIds.length === 0) {
+        return {
+          data: [],
+          pagination: createPaginationMetadata(query.page, query.limit, 0),
+        };
+      }
     }
+
+    let searchRegex: RegExp | undefined;
+    let matchingRequestIds: Types.ObjectId[] = [];
     if (query.search) {
-      const search = new RegExp(escapeRegExp(query.search), 'i');
+      searchRegex = new RegExp(escapeRegExp(query.search), 'i');
       const matchingRequests = await this.requests.find({
         ...(allowedRequestIds ? { _id: { $in: allowedRequestIds } } : {}),
         $or: [
-          { requestNo: search },
-          { title: search },
-          { 'requesterSnapshot.fullName': search },
-          { 'requesterSnapshot.employeeCode': search },
+          { requestNo: searchRegex },
+          { title: searchRegex },
+          { 'requesterSnapshot.fullName': searchRegex },
+          { 'requesterSnapshot.employeeCode': searchRegex },
         ],
       }).select({ _id: 1 }).lean().exec();
-      taskFilter.$or = [
-        { stepNameSnapshot: search },
-        { stepKey: search },
-        { requestId: { $in: matchingRequests.map((request) => request._id) } },
+      matchingRequestIds = matchingRequests.map((request) => request._id);
+    }
+
+    const postGroupMatch: Record<string, unknown> = {
+      status: query.status ?? { $in: scopeStatuses },
+    };
+    if (query.approvalMode) postGroupMatch.approvalMode = query.approvalMode;
+    if (query.overdue) postGroupMatch.dueAt = { $lt: new Date() };
+    if (dateFrom || dateTo) {
+      postGroupMatch.assignedAt = {
+        ...(dateFrom ? { $gte: dateFrom } : {}),
+        ...(dateTo ? { $lte: dateTo } : {}),
+      };
+    }
+    if (searchRegex) {
+      postGroupMatch.$or = [
+        { stepNameSnapshot: searchRegex },
+        { stepKey: searchRegex },
+        { requestId: { $in: matchingRequestIds } },
       ];
     }
 
     const direction: 1 | -1 = query.sortOrder === 'asc' ? 1 : -1;
     const sort: Record<string, 1 | -1> = { [query.sortBy]: direction, _id: direction };
     const skip = (query.page - 1) * query.limit;
-    const [items, total] = await Promise.all([
-      this.tasks.find(taskFilter).sort(sort).skip(skip).limit(query.limit).lean().exec(),
-      this.tasks.countDocuments(taskFilter).exec(),
-    ]);
+
+    const pipeline: PipelineStage[] = [
+      {
+        $match: {
+          assigneeUserId: new Types.ObjectId(userId),
+          ...(allowedRequestIds ? { requestId: { $in: allowedRequestIds } } : {}),
+        },
+      },
+      {
+        $addFields: {
+          _isPendingPriority: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] },
+          _processedRecency: { $ifNull: ['$actedAt', '$updatedAt'] },
+        },
+      },
+      {
+        $sort: {
+          _isPendingPriority: -1,
+          _processedRecency: -1,
+          updatedAt: -1,
+          assignedAt: -1,
+          _id: -1,
+        },
+      },
+      {
+        $group: {
+          _id: '$requestId',
+          task: { $first: '$$ROOT' },
+        },
+      },
+      { $replaceRoot: { newRoot: '$task' } },
+      { $unset: ['_isPendingPriority', '_processedRecency'] },
+      { $match: postGroupMatch },
+      {
+        $facet: {
+          items: [
+            { $sort: sort },
+            { $skip: skip },
+            { $limit: query.limit },
+          ],
+          totalCount: [{ $count: 'count' }],
+        },
+      },
+    ];
+
+    const aggregated = await this.tasks.aggregate<{
+      items: StoredTask[];
+      totalCount: Array<{ count: number }>;
+    }>(pipeline).exec();
+    const items = aggregated[0]?.items ?? [];
+    const total = aggregated[0]?.totalCount[0]?.count ?? 0;
+
     const requests = items.length
       ? await this.requests.find({ _id: { $in: items.map((task) => task.requestId) } }).lean().exec()
       : [];
     const requestsById = new Map(requests.map((request) => [request._id.toString(), request as StoredRequest]));
     return {
       data: items.map((task) => this.toTaskResponse(
-        task as StoredTask,
+        task,
         requestsById.get(task.requestId.toString()),
       )),
       pagination: createPaginationMetadata(query.page, query.limit, total),
@@ -211,12 +273,11 @@ export class ApprovalsService {
     }
     const request = await this.requests.findById(storedTask.requestId).lean().exec();
     if (!request) throw this.notFound();
-    const storedRequest = request as StoredRequest;
 
     const [eligibleRoles, existingStepTasks, callerUser] = await Promise.all([
       this.roles.find({
         isActive: true,
-        permissionKeys: 'APPROVALS.APPROVE_ASSIGNED',
+        permissionKeys: 'APPROVALS.HANDLE',
       }).select({ _id: 1 }).lean().exec(),
       this.tasks.find({
         requestId: storedTask.requestId,
@@ -231,16 +292,14 @@ export class ApprovalsService {
       storedTask.assigneeUserId.toString(),
       ...existingStepTasks.map((item) => item.assigneeUserId.toString()),
     ]);
-    if (!this.selfApprovalAllowed(storedRequest, storedTask.stepKey)) {
-      excludedUserIds.add(storedRequest.requesterUserId.toString());
-    }
 
     const candidateUsers = await this.users.find({
       isActive: true,
+      employeeId: { $exists: true, $ne: null },
       roleIds: { $in: eligibleRoles.map((role) => role._id) },
       _id: { $nin: [...excludedUserIds].map((candidateId) => new Types.ObjectId(candidateId)) },
     })
-      .select({ _id: 1, displayName: 1, email: 1, employeeId: 1 })
+      .select({ _id: 1, employeeId: 1 })
       .lean()
       .exec();
     if (!candidateUsers.length) return [];
@@ -257,7 +316,6 @@ export class ApprovalsService {
             _id: 1,
             employeeCode: 1,
             fullName: 1,
-            workEmail: 1,
             departmentId: 1,
             workUnitId: 1,
             positionId: 1,
@@ -304,23 +362,24 @@ export class ApprovalsService {
         const emp = candidate.employeeId
           ? employeesById.get(candidate.employeeId.toString())
           : undefined;
-        if (candidate.employeeId && !emp) return null;
-        const departmentId = emp?.departmentId?.toString();
-        const workUnitId = emp?.workUnitId?.toString();
-        const positionId = emp?.positionId?.toString();
+        if (!emp) return null;
+        const departmentId = emp.departmentId?.toString();
+        const workUnitId = emp.workUnitId?.toString();
+        const positionId = emp.positionId?.toString();
         const dept = departmentId ? departmentsById.get(departmentId) : undefined;
         const workUnit = workUnitId ? departmentsById.get(workUnitId) : undefined;
         const pos = positionId ? positionsById.get(positionId) : undefined;
         const isSameDepartment = Boolean(
           (callerDepartmentId && departmentId && callerDepartmentId === departmentId)
-          || (callerWorkUnitId && workUnitId && callerWorkUnitId === workUnitId),
+          || (!callerDepartmentId && !departmentId && callerWorkUnitId && workUnitId && callerWorkUnitId === workUnitId),
         );
         const isSamePosition = Boolean(callerPositionId && positionId && callerPositionId === positionId);
         return {
+          id: candidate._id.toString(),
           userId: candidate._id.toString(),
-          ...(emp ? { employeeId: emp._id.toString(), employeeCode: emp.employeeCode } : {}),
-          fullName: emp?.fullName ?? candidate.displayName ?? candidate.email,
-          email: emp?.workEmail ?? candidate.email,
+          employeeId: emp._id.toString(),
+          employeeCode: emp.employeeCode,
+          fullName: emp.fullName,
           ...(departmentId ? { departmentId } : {}),
           ...(dept?.name ? { departmentName: dept.name } : {}),
           ...(workUnitId ? { workUnitId } : {}),
@@ -351,7 +410,7 @@ export class ApprovalsService {
     reason: string,
     permissionKeys: readonly string[],
   ) {
-    const newTaskId = await this.inTransaction(async (session) => {
+    const newTaskId = await this.withTaskConflictContext(id, () => this.inTransaction(async (session) => {
       const task = await this.assignedTask(id, userId, session);
       if (task.status !== 'PENDING') throw this.taskAlreadyProcessed();
       const request = await this.currentRequest(task, session);
@@ -365,15 +424,6 @@ export class ApprovalsService {
         throw new BadRequestException({
           code: 'SAME_APPROVAL_ASSIGNEE',
           message: 'Người nhận mới phải khác người đang được giao task.',
-        });
-      }
-      if (
-        request.requesterUserId.toString() === newAssigneeUserId
-        && !this.selfApprovalAllowed(request, task.stepKey)
-      ) {
-        throw new ConflictException({
-          code: 'SELF_APPROVAL_NOT_ALLOWED',
-          message: 'Không thể chuyển task cho chính người tạo phiếu.',
         });
       }
       const assignee = await this.resolveEligibleAssignee(newAssigneeUserId, session);
@@ -449,13 +499,16 @@ export class ApprovalsService {
         metadata: {
           newTaskId: replacement._id,
           newAssigneeUserId: assignee.userId,
+          newAssigneeSnapshot: assignee.snapshot,
         },
       }, session);
+      const requesterName = request.requesterSnapshot?.fullName || 'Nhân viên';
+      const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       await this.notifications.createPersonal({
         recipientUserId: assignee.userId,
         type: 'APPROVAL',
         title: 'Bạn được chuyển giao một task phê duyệt',
-        message: `Phiếu ${request.requestNo} đã được chuyển cho bạn xử lý tại bước ${task.stepNameSnapshot}.`,
+        message: `${requesterName} — ${requestSummary} được chuyển cho bạn — Bước: ${task.stepNameSnapshot}.`,
         link: `/requests/${request._id.toString()}?from=approval-inbox`,
         resource: { type: 'APPROVAL_TASK', id: replacement._id },
         createdByUserId: userId,
@@ -464,6 +517,8 @@ export class ApprovalsService {
           requestNo: request.requestNo,
           stepKey: task.stepKey,
           stepRunNo: task.stepRunNo,
+          assignedAt: replacement.assignedAt.toISOString(),
+          ...(task.dueAt ? { dueAt: task.dueAt.toISOString() } : {}),
         },
         dedupeKey: this.notificationDedupeKey(
           request._id,
@@ -494,14 +549,17 @@ export class ApprovalsService {
         },
         metadata: {
           requestId: request._id.toString(),
+          requestNo: request.requestNo,
+          requestTitle: request.title,
           newTaskId: replacement._id.toString(),
           stepKey: task.stepKey,
+          stepName: task.stepNameSnapshot,
           stepRunNo: task.stepRunNo,
           reason,
         },
       }, session);
       return replacement._id.toString();
-    });
+    }));
     return {
       previousTask: await this.findOne(userId, id, permissionKeys),
       newTaskId,
@@ -519,17 +577,17 @@ export class ApprovalsService {
     if (decision !== 'APPROVED' && !comment?.trim()) {
       throw new BadRequestException('Nhận xét là bắt buộc khi từ chối hoặc yêu cầu chỉnh sửa.');
     }
-    await this.inTransaction(async (session) => {
+    await this.withTaskConflictContext(id, () => this.inTransaction(async (session) => {
       const task = await this.assignedTask(id, userId, session);
       if (task.status !== 'PENDING') throw this.taskAlreadyProcessed();
       const request = await this.currentRequest(task, session);
       if (
-        request.requesterUserId.toString() === userId
-        && !this.selfApprovalAllowed(request, task.stepKey)
+        decision === 'REVISION_REQUESTED'
+        && !this.revisionAllowed(request, task.stepKey)
       ) {
-        throw new ForbiddenException({
-          code: 'SELF_APPROVAL_NOT_ALLOWED',
-          message: 'Người tạo phiếu không được tự phê duyệt phiếu của mình.',
+        throw new ConflictException({
+          code: 'REVISION_NOT_ALLOWED',
+          message: 'Bước phê duyệt hiện tại không cho phép yêu cầu bổ sung.',
         });
       }
 
@@ -573,7 +631,11 @@ export class ApprovalsService {
       const outcome = this.stepOutcome(updated, decision, runTasks);
       if (outcome) {
         await this.closeRemainingTasks(request, updated, outcome, runTasks, session);
-        await this.runtime.continueTransition(request, outcome, session);
+        await this.runtime.continueTransition(request, outcome, session, {
+          comment: comment?.trim() || undefined,
+          actorName: updated.assigneeSnapshot?.fullName,
+          decisionStepKey: updated.stepKey,
+        });
       }
       await this.auditLogs.record(context, {
         action: `APPROVAL.${decision}`,
@@ -591,13 +653,16 @@ export class ApprovalsService {
         },
         metadata: {
           requestId: request._id.toString(),
+          requestNo: request.requestNo,
+          requestTitle: request.title,
           stepKey: updated.stepKey,
+          stepName: updated.stepNameSnapshot,
           stepRunNo: updated.stepRunNo,
           approvalMode: updated.approvalMode,
           stepOutcome: outcome,
         },
       }, session);
-    });
+    }));
     return this.findOne(userId, id, permissionKeys);
   }
 
@@ -696,20 +761,20 @@ export class ApprovalsService {
     const role = await this.roles.exists({
       _id: { $in: user.roleIds },
       isActive: true,
-      permissionKeys: 'APPROVALS.APPROVE_ASSIGNED',
+      permissionKeys: 'APPROVALS.HANDLE',
     }).session(session);
     if (!role) {
       throw new BadRequestException({
         code: 'ASSIGNEE_PERMISSION_REQUIRED',
-        message: 'Người nhận mới không có quyền xử lý phê duyệt.',
+        message: 'Người nhận mới chưa có vai trò đang hoạt động được cấp quyền Phê duyệt phiếu.',
       });
     }
 
     if (!user.employeeId) {
-      return {
-        userId: user._id,
-        snapshot: { fullName: user.displayName ?? user.email } satisfies ApprovalAssigneeSnapshot,
-      };
+      throw new BadRequestException({
+        code: 'INVALID_APPROVAL_ASSIGNEE',
+        message: 'Người nhận mới chưa được liên kết hồ sơ nhân viên đang hoạt động.',
+      });
     }
     const employee = await this.employees.findOne({ _id: user.employeeId, isActive: true })
       .select({ employeeCode: 1, fullName: 1, departmentId: 1, positionId: 1 })
@@ -747,20 +812,12 @@ export class ApprovalsService {
       && request.status === 'IN_PROGRESS'
       && request.currentStepKey === task.stepKey
       && request.currentStepRunNo === task.stepRunNo;
-    const selfApprovalBlocked = request.requesterUserId.toString() === userId
-      && !this.selfApprovalAllowed(request, task.stepKey);
-    const canDecide = assigned
-      && current
-      && !selfApprovalBlocked
-      && permissionKeys.includes('APPROVALS.APPROVE_ASSIGNED');
+    const canDecide = assigned && current && permissionKeys.includes('APPROVALS.HANDLE');
     return {
       canApprove: canDecide,
       canReject: canDecide,
-      canRequestRevision: canDecide,
-      canReassign: assigned
-        && current
-        && this.reassignAllowed(request, task.stepKey)
-        && (permissionKeys.includes('APPROVALS.REASSIGN') || permissionKeys.includes('APPROVALS.APPROVE_ASSIGNED')),
+      canRequestRevision: canDecide && this.revisionAllowed(request, task.stepKey),
+      canReassign: canDecide && this.reassignAllowed(request, task.stepKey),
     };
   }
 
@@ -829,11 +886,108 @@ export class ApprovalsService {
     }
   }
 
-  private taskAlreadyProcessed(): ConflictException {
+  private taskAlreadyProcessed(
+    message = 'Bước này đã được xử lý hoặc trạng thái phiếu đã thay đổi. Vui lòng tải lại dữ liệu.',
+  ): ConflictException {
     return new ConflictException({
       code: 'TASK_ALREADY_PROCESSED',
-      message: 'Task đã được xử lý hoặc trạng thái đã thay đổi. Vui lòng tải lại dữ liệu.',
+      message,
     });
+  }
+
+  private async withTaskConflictContext<T>(taskId: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (this.isTaskAlreadyProcessedError(error)) {
+        throw await this.buildTaskAlreadyProcessedConflict(taskId);
+      }
+      throw error;
+    }
+  }
+
+  private isTaskAlreadyProcessedError(error: unknown): boolean {
+    if (!(error instanceof ConflictException)) return false;
+    const response = error.getResponse();
+    return this.isRecord(response) && response.code === 'TASK_ALREADY_PROCESSED';
+  }
+
+  private async buildTaskAlreadyProcessedConflict(taskId: string): Promise<ConflictException> {
+    try {
+      // Read outside the aborted/completed transaction session so MongoDB sees the committed writer.
+      const task = await this.tasks
+        .findById(taskId)
+        .select({ requestId: 1, stepKey: 1, stepRunNo: 1, status: 1, assigneeSnapshot: 1 })
+        .lean()
+        .exec();
+      if (!task) return this.taskAlreadyProcessed();
+
+      const decidedTask = await this.tasks
+        .findOne({
+          requestId: task.requestId,
+          stepKey: task.stepKey,
+          stepRunNo: task.stepRunNo,
+          status: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'] },
+        })
+        .sort({ actedAt: -1, updatedAt: -1 })
+        .select({ status: 1, assigneeSnapshot: 1 })
+        .lean()
+        .exec();
+      if (decidedTask) {
+        const actorName = decidedTask.assigneeSnapshot?.fullName?.trim();
+        const verb = this.decisionVerb(decidedTask.status as Decision);
+        return this.taskAlreadyProcessed(
+          actorName ? `Bước này vừa được ${actorName} ${verb}.` : `Bước này vừa được ${verb}.`,
+        );
+      }
+
+      const [request, latestEvent] = await Promise.all([
+        this.requests.findById(task.requestId).select({ status: 1 }).lean().exec(),
+        this.histories
+          .findOne({
+            requestId: task.requestId,
+            action: { $in: ['REASSIGNED', 'CANCELLED', 'VOIDED'] },
+          })
+          .sort({ sequenceNo: -1 })
+          .select({ action: 1, stepKey: 1, stepRunNo: 1, actorSnapshot: 1 })
+          .lean()
+          .exec(),
+      ]);
+
+      const eventActorName = latestEvent?.actorSnapshot?.fullName?.trim();
+      if (
+        latestEvent?.action === 'REASSIGNED'
+        && latestEvent.stepKey === task.stepKey
+        && latestEvent.stepRunNo === task.stepRunNo
+      ) {
+        return this.taskAlreadyProcessed(
+          eventActorName
+            ? `Bước này vừa được ${eventActorName} chuyển cho người xử lý khác.`
+            : 'Bước này vừa được chuyển cho người xử lý khác.',
+        );
+      }
+      if (request?.status === 'CANCELLED' || latestEvent?.action === 'CANCELLED') {
+        return this.taskAlreadyProcessed(
+          eventActorName ? `Phiếu này vừa được ${eventActorName} hủy.` : 'Phiếu này vừa bị hủy.',
+        );
+      }
+      if (request?.status === 'VOIDED' || latestEvent?.action === 'VOIDED') {
+        return this.taskAlreadyProcessed(
+          eventActorName
+            ? `Phiếu này vừa được ${eventActorName} vô hiệu hóa.`
+            : 'Phiếu này vừa bị vô hiệu hóa.',
+        );
+      }
+      return this.taskAlreadyProcessed();
+    } catch {
+      return this.taskAlreadyProcessed();
+    }
+  }
+
+  private decisionVerb(decision: Decision): string {
+    if (decision === 'APPROVED') return 'phê duyệt';
+    if (decision === 'REJECTED') return 'từ chối';
+    return 'yêu cầu bổ sung thông tin';
   }
 
   private decisionAuditDescription(decision: Decision): string {
@@ -842,33 +996,18 @@ export class ApprovalsService {
     return 'Đã yêu cầu người gửi bổ sung thông tin.';
   }
 
-  private selfApprovalAllowed(
-    request: Pick<Request, 'workflowSnapshot'>,
-    stepKey: string,
-  ): boolean {
-    const snapshot = request.workflowSnapshot;
-    if (!this.isRecord(snapshot) || !Array.isArray(snapshot.steps)) return false;
-    const step = snapshot.steps.find((candidate) => (
-      this.isRecord(candidate)
-      && candidate.stepKey === stepKey
-      && candidate.type === 'APPROVAL'
-    ));
-    return this.isRecord(step) && step.allowSelfApproval === true;
-  }
-
   private reassignAllowed(
     request: Pick<Request, 'workflowSnapshot'>,
     stepKey: string,
   ): boolean {
-    const snapshot = request.workflowSnapshot;
-    if (!this.isRecord(snapshot) || !Array.isArray(snapshot.steps)) return true;
-    const step = snapshot.steps.find((candidate) => (
-      this.isRecord(candidate)
-      && candidate.stepKey === stepKey
-      && candidate.type === 'APPROVAL'
-    ));
-    if (!this.isRecord(step)) return true;
-    return step.allowReassign !== false;
+    return isApprovalStepFlagEnabled(request.workflowSnapshot, stepKey, 'allowReassign', true);
+  }
+
+  private revisionAllowed(
+    request: Pick<Request, 'workflowSnapshot'>,
+    stepKey: string,
+  ): boolean {
+    return isApprovalStepFlagEnabled(request.workflowSnapshot, stepKey, 'allowRevision', true);
   }
 
   private notificationDedupeKey(

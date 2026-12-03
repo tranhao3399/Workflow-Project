@@ -47,6 +47,20 @@ export class ListEmployeesDto {
   isActive?: boolean;
 
   @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  hasAccount?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  hiredThisMonth?: boolean;
+
+  @IsOptional()
   @IsIn(employeeSortFields)
   sortBy: EmployeeSortField = 'createdAt';
 

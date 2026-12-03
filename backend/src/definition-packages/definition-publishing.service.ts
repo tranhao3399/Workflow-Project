@@ -5,6 +5,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -30,6 +31,7 @@ import {
 } from './dto/definition-package.dto.js';
 import { WorkflowGraphValidatorService } from '../workflow-definitions/workflow-graph-validator.service.js';
 import { BpmnWorkflowCompilerService } from '../workflow-definitions/bpmn-workflow-compiler.service.js';
+import { WorkflowDefinitionsService } from '../workflow-definitions/workflow-definitions.service.js';
 
 type PackageOperation = 'PUBLISH' | 'DEACTIVATE' | 'REACTIVATE' | 'ARCHIVE';
 
@@ -54,6 +56,7 @@ export class DefinitionPublishingService {
     private readonly bpmnCompiler: BpmnWorkflowCompilerService,
     private readonly workflowValidator: WorkflowGraphValidatorService,
     private readonly auditLogs: AuditLogService,
+    @Optional() private readonly workflowDefinitions?: WorkflowDefinitionsService,
   ) {}
 
   publish(request: RequestWithContext, input: PublishDefinitionPackageDto) {
@@ -64,7 +67,7 @@ export class DefinitionPublishingService {
       this.requirePublishPermissions(request, mode);
 
       const now = new Date();
-      this.formValidator.assertDefinitionValid(pair.form.fields);
+      this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
       this.prepareForPublish(pair, actorId, now, true, mode);
       await this.validateForPublish(pair);
       const auditContext = mode === 'FULL_PACKAGE'
@@ -118,7 +121,7 @@ export class DefinitionPublishingService {
       }
 
       const now = new Date();
-      this.formValidator.assertDefinitionValid(pair.form.fields);
+      this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
       this.prepareForPublish(pair, actorId, now, false);
       await this.validateForPublish(pair);
       await pair.form.save({ session });
@@ -338,6 +341,7 @@ export class DefinitionPublishingService {
           field: graphValidation.errors[0]?.path,
         });
       }
+      await this.workflowDefinitions?.assertApprovalStepAssigneesAuthorized(pair.workflow.steps);
       await pair.form.validate();
       await pair.workflow.validate();
     } catch (error) {

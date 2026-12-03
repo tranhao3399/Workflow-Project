@@ -27,7 +27,15 @@ export type FormFieldType = (typeof formFieldTypes)[number]
 export const tableColumnTypes = ['TEXT', 'NUMBER', 'CURRENCY', 'DATE', 'SELECT', 'BOOLEAN'] as const
 export type TableColumnType = (typeof tableColumnTypes)[number]
 
-export const conditionOperators = ['EQUALS', 'NOT_EQUALS', 'IN', 'GREATER_THAN', 'LESS_THAN'] as const
+export const conditionOperators = [
+  'EQUALS',
+  'NOT_EQUALS',
+  'IN',
+  'GREATER_THAN',
+  'GREATER_THAN_OR_EQUALS',
+  'LESS_THAN',
+  'LESS_THAN_OR_EQUALS',
+] as const
 export type ConditionOperator = (typeof conditionOperators)[number]
 
 export const formAutoFillSources = [
@@ -65,6 +73,10 @@ export interface FormFieldValidation {
   maxLength?: number
   pattern?: string
   errorMessage?: string
+  minDateFieldKey?: string
+  maxDateFieldKey?: string
+  minDateStrict?: boolean
+  maxDateStrict?: boolean
 }
 
 export interface FormFieldVisibilityCondition {
@@ -133,8 +145,10 @@ export interface DynamicFormValidationResult {
 export interface FormLeaveDeductionSettings {
   enabled: boolean
   fieldKey?: string
-  allowNegative?: boolean
 }
+
+export const formAccessScopes = ['ALL', 'RESTRICTED'] as const
+export type FormAccessScope = (typeof formAccessScopes)[number]
 
 export interface FormSettings {
   allowSaveDraft?: boolean
@@ -142,12 +156,20 @@ export interface FormSettings {
   titleTemplate?: string
   instructions?: string
   leaveDeduction?: FormLeaveDeductionSettings
+  accessScope?: FormAccessScope
+  allowedDepartmentIds?: string[]
+}
+
+export interface FormBuilderReferenceData {
+  departments: Array<{ id: string; code: string; name: string; unitType?: string; parentId?: string }>
+  positions: Array<{ id: string; code: string; name: string }>
 }
 
 export interface FormGroupSummary {
   id: string
   code: string
   name: string
+  description?: string
   isActive: boolean
 }
 
@@ -168,6 +190,7 @@ export interface FormDefinition {
   category?: FormCategory
   description?: string
   status: DefinitionStatus
+  hasRequests?: boolean
   fields: FormField[]
   settings: FormSettings
   previousVersionId?: string
@@ -177,11 +200,11 @@ export interface FormDefinition {
   updatedAt: string
 }
 
-export type FormDefinitionSnapshot = Pick<FormDefinition, 'id' | 'code' | 'version' | 'name' | 'fields' | 'settings'>
+export type FormDefinitionSnapshot = Pick<FormDefinition, 'id' | 'code' | 'version' | 'name' | 'description' | 'fields' | 'settings'>
 
 export const workflowStepTypes = ['APPROVAL', 'CONDITION', 'ACTION', 'END'] as const
 export type WorkflowStepType = (typeof workflowStepTypes)[number]
-export const workflowActionTypes = ['BALANCE_DEDUCT', 'BALANCE_ADD', 'SEND_NOTIFICATION'] as const
+export const workflowActionTypes = ['BALANCE_DEDUCT', 'SEND_NOTIFICATION'] as const
 export type WorkflowActionType = (typeof workflowActionTypes)[number]
 export const workflowEndResults = ['APPROVED', 'REJECTED'] as const
 export type WorkflowEndResult = (typeof workflowEndResults)[number]
@@ -202,8 +225,12 @@ export const assigneeRuleTypes = [
 ] as const
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number]
 
-// Legacy rules remain readable for existing workflow definitions, but are not offered for new setup.
+// Legacy/advanced rules remain readable for existing workflow definitions, but are hidden from the streamlined dropdown.
 export const legacyAssigneeRuleTypes = [
+  'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
+  'COMPANY_MANAGER',
+  'REQUESTER_PARENT_WORK_UNIT_MANAGER',
+  'POSITION_IN_REQUESTER_DEPARTMENT',
   'REQUESTER_DEPARTMENT_MANAGER',
   'REQUESTER_PARENT_DEPARTMENT_MANAGER',
 ] as const
@@ -211,12 +238,7 @@ export const legacyAssigneeRuleTypes = [
 export const selectableAssigneeRuleTypes = [
   'REQUESTER_DIRECT_MANAGER',
   'REQUESTER_WORK_UNIT_MANAGER',
-  'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
-  'REQUESTER_PARENT_WORK_UNIT_MANAGER',
-  'COMPANY_MANAGER',
   'ROLE',
-  'ROLE_IN_REQUESTER_DEPARTMENT',
-  'POSITION_IN_REQUESTER_DEPARTMENT',
   'SPECIFIC_USER',
 ] as const satisfies readonly AssigneeRuleType[]
 export const workflowConditionSources = ['FORM_FIELD', 'REQUESTER_ATTRIBUTE', 'APPROVAL_OUTCOME'] as const
@@ -241,7 +263,6 @@ export interface WorkflowCondition {
 export interface WorkflowActionConfig {
   actionType: WorkflowActionType
   fieldKey?: string
-  allowNegative?: boolean
   assigneeRule?: WorkflowAssigneeRule
   notificationTitle?: string
   notificationMessage?: string
@@ -254,8 +275,8 @@ export interface WorkflowStep {
   uiPosition?: { x: number; y: number }
   assigneeRule?: WorkflowAssigneeRule
   approvalMode?: ApprovalMode
-  allowSelfApproval?: boolean
   allowReassign?: boolean
+  allowRevision?: boolean
   dueInHours?: number
   condition?: WorkflowCondition
   actionConfig?: WorkflowActionConfig
@@ -279,6 +300,7 @@ export interface WorkflowDefinition {
   formDefinitionId: string
   formDefinition?: Pick<FormDefinition, 'id' | 'code' | 'name' | 'version' | 'status'>
   status: DefinitionStatus
+  hasRequests?: boolean
   bpmnXml?: string
   startStepKey: string
   steps: WorkflowStep[]
@@ -305,10 +327,12 @@ export interface WorkflowGraphValidationResult {
 
 export interface WorkflowBuilderReferenceData {
   roles: Array<{ id: string; key: string; name: string }>
+  approverRoles?: Array<{ id: string; key: string; name: string }>
   positions: Array<{ id: string; code: string; name: string }>
   departments?: Array<{ id: string; code: string; name: string; unitType?: string }>
   employees?: Array<{ id: string; employeeCode: string; fullName: string }>
   users: Array<{ id: string; name: string; email: string; employeeCode?: string }>
+  approverUsers?: Array<{ id: string; name: string; email: string; employeeCode?: string }>
 }
 
 export type WorkflowDefinitionSnapshot = Pick<WorkflowDefinition, 'id' | 'code' | 'version' | 'name' | 'startStepKey' | 'steps'>
@@ -353,12 +377,10 @@ export interface AvailableActions {
   canEdit: boolean
   canSubmit: boolean
   canResubmit: boolean
-  canCancel: boolean
   canApprove: boolean
   canReject: boolean
   canRequestRevision: boolean
   canReassign?: boolean
-  canVoid: boolean
   canDelete: boolean
   canRecreate: boolean
 }
@@ -405,9 +427,14 @@ export interface RequestSummary {
   requestNo: string
   title: string
   status: RequestStatus
+  displayStatusLabel?: string
+  approvalProgress?: {
+    approvedCount: number
+    totalCount: number
+  }
   formDefinitionId: string
   formVersion: number
-  form?: { id: string; code: string; name: string; version: number }
+  form?: { id: string; code: string; name: string; version: number; groupName?: string }
   requesterUserId: string
   requesterSnapshot: RequesterSnapshot
   submittedAt?: string
@@ -430,6 +457,7 @@ export interface Request extends RequestSummary {
   workflowSnapshot?: WorkflowDefinitionSnapshot
   currentStepKey?: string
   currentStepRunNo?: number
+  currentApprovers?: string[]
   revisionRound: number
   historySequence: number
   cancelledAt?: string
@@ -443,6 +471,7 @@ export interface Request extends RequestSummary {
     refundedAt?: string
   }
   currentApprovalTaskId?: string
+  markedNotificationsRead?: number
   definitionVersion: RequestDefinitionVersion
   availableActions: AvailableActions
 }
@@ -461,6 +490,18 @@ export interface AvailableFormDefinition {
   fields: FormField[]
   settings: FormSettings
   workflow: Pick<WorkflowDefinition, 'id' | 'code' | 'version'>
+}
+
+export interface RequestComposeContext {
+  formDefinitionId: string
+  workflowDefinitionId: string
+  formVersion: number
+  workflowVersion: number
+  defaultTitle: string
+  requesterSnapshot: RequesterSnapshot
+  formData: Record<string, unknown>
+  systemAutoFillValues: Partial<Record<FormAutoFillSource, unknown>>
+  formSnapshot: FormDefinitionSnapshot
 }
 
 export interface DefinitionPackageInput {
@@ -536,12 +577,11 @@ export interface ApprovalTaskActions {
 }
 
 export interface ApprovalReassignCandidate {
+  id?: string
   userId: string
   employeeId?: string
   employeeCode?: string
   fullName: string
-  email: string
-  avatarUrl?: string
   departmentId?: string
   departmentName?: string
   workUnitId?: string
@@ -684,7 +724,7 @@ export interface RequestFilter extends PaginationFilter {
   sortOrder?: SortDirection
 }
 
-export const approvalInboxScopes = ['pending', 'processed', 'closed'] as const
+export const approvalInboxScopes = ['pending', 'processed', 'all'] as const
 export type ApprovalInboxScope = (typeof approvalInboxScopes)[number]
 export const approvalTaskSortFields = ['assignedAt', 'dueAt', 'actedAt', 'status', 'stepNameSnapshot', 'updatedAt'] as const
 export type ApprovalTaskSortField = (typeof approvalTaskSortFields)[number]
@@ -692,7 +732,6 @@ export interface ApprovalTaskFilter extends PaginationFilter {
   scope?: ApprovalInboxScope
   search?: string
   status?: ApprovalTaskStatus
-  approvalMode?: ApprovalMode
   requestStatus?: RequestStatus
   overdue?: boolean
   dateFrom?: string

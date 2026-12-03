@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { brandConfig } from '../../config/brand-config'
 import { BrandLogo } from './BrandLogo'
 
@@ -7,6 +8,12 @@ interface SidebarBrandProps {
 }
 
 export function SidebarBrand({ isCollapsed, onToggle }: SidebarBrandProps) {
+  const [, setBrandVersion] = useState(0)
+  useEffect(() => {
+    const refresh = () => setBrandVersion((value) => value + 1)
+    window.addEventListener('workflow:brand-updated', refresh)
+    return () => window.removeEventListener('workflow:brand-updated', refresh)
+  }, [])
   const toggleLabel = isCollapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'
 
   return (

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { Request } from '../requests/schemas/request.schema.js';
 import { ApprovalTask } from './schemas/approval-task.schema.js';
@@ -51,28 +52,30 @@ export class ApprovalSlaReminderService implements OnModuleInit, OnModuleDestroy
 
       const requestIds = [...new Set(tasks.map((task) => task.requestId.toString()))];
       const requests = await this.requests.find({ _id: { $in: requestIds } })
-        .select({ requestNo: 1 })
+        .select({ requestNo: 1, title: 1 })
         .lean()
         .exec();
-      const requestNoById = new Map(
-        requests.map((request) => [request._id.toString(), request.requestNo]),
+      const requestById = new Map(
+        requests.map((request) => [request._id.toString(), request]),
       );
 
       let notifiedCount = 0;
       for (const task of tasks) {
         const taskId = task._id.toString();
         const requestId = task.requestId.toString();
-        const requestNo = requestNoById.get(requestId);
+        const reqInfo = requestById.get(requestId);
+        const requestNo = reqInfo?.requestNo;
         if (!requestNo) {
           this.logger.warn(`Không thể gửi nhắc SLA cho công việc ${taskId}: không tìm thấy phiếu.`);
           continue;
         }
+        const requestSummary = formatRequestNotificationSummary(reqInfo?.title, requestNo);
         try {
           await this.notifications.createPersonal({
             recipientUserId: task.assigneeUserId,
             type: 'SLA',
-            title: 'Công việc phê duyệt đã quá hạn',
-            message: `Phiếu ${requestNo} đã quá hạn xử lý tại bước ${task.stepNameSnapshot}. Vui lòng xem và xử lý.`,
+            title: 'Phiếu chờ phê duyệt đã quá hạn',
+            message: `${requestSummary} đã quá hạn xử lý — Bước: ${task.stepNameSnapshot}.`,
             link: `/requests/${requestId}?from=approval-inbox&taskId=${encodeURIComponent(taskId)}`,
             resource: { type: 'APPROVAL_TASK', id: task._id },
             data: {
@@ -80,6 +83,7 @@ export class ApprovalSlaReminderService implements OnModuleInit, OnModuleDestroy
               requestNo,
               stepKey: task.stepKey,
               stepRunNo: task.stepRunNo,
+              assignedAt: task.assignedAt instanceof Date ? task.assignedAt.toISOString() : undefined,
               dueAt: task.dueAt?.toISOString(),
             },
             dedupeKey: `APPROVAL_TASK:${taskId}:SLA_OVERDUE`,

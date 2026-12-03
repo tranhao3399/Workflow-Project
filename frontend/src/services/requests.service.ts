@@ -3,6 +3,7 @@ import type {
   AvailableFormDefinition,
   PaginatedResponse,
   Request as RequestRecord,
+  RequestComposeContext,
   RequestFilter,
   RecreateDraftResult,
   RequestSummary,
@@ -10,6 +11,12 @@ import type {
 import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
 import { withQuery } from './query-params'
+
+export interface CreateRequestInput {
+  title?: string
+  formData?: Record<string, unknown>
+  submit?: boolean
+}
 
 export interface UpdateRequestInput {
   title?: string
@@ -20,12 +27,12 @@ export async function getAvailableForms(): Promise<AvailableFormDefinition[]> {
   return (await apiClient<ApiDataResponse<AvailableFormDefinition[]>>('/requests/available-forms')).data
 }
 
-export function listOwnRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
-  return apiClient(withQuery('/requests', filter))
+export async function getRequestComposeContext(formDefinitionId: string): Promise<RequestComposeContext> {
+  return (await apiClient<ApiDataResponse<RequestComposeContext>>(`/requests/compose/${encodeURIComponent(formDefinitionId)}`)).data
 }
 
-export function listManagedRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
-  return apiClient(withQuery('/requests/managed', filter))
+export function listOwnRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
+  return apiClient(withQuery('/requests', filter))
 }
 
 export function listAllRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
@@ -49,10 +56,13 @@ export async function addRequestComment(id: string, comment: string): Promise<Ap
   ).data
 }
 
-export async function createRequest(formDefinitionId: string): Promise<RequestRecord> {
+export async function createRequest(
+  formDefinitionId: string,
+  input?: CreateRequestInput,
+): Promise<RequestRecord> {
   return (await apiClient<ApiDataResponse<RequestRecord>>('/requests', {
     method: 'POST',
-    body: JSON.stringify({ formDefinitionId }),
+    body: JSON.stringify({ formDefinitionId, ...input }),
   })).data
 }
 
@@ -77,16 +87,6 @@ async function transitionRequest(id: string, action: 'submit' | 'resubmit'): Pro
 
 export const submitRequest = (id: string) => transitionRequest(id, 'submit')
 export const resubmitRequest = (id: string) => transitionRequest(id, 'resubmit')
-
-async function closeRequest(id: string, action: 'cancel' | 'void', reason: string): Promise<RequestRecord> {
-  return (await apiClient<ApiDataResponse<RequestRecord>>(`/requests/${encodeURIComponent(id)}/${action}`, {
-    method: 'POST',
-    body: JSON.stringify({ reason }),
-  })).data
-}
-
-export const cancelRequest = (id: string, reason: string) => closeRequest(id, 'cancel', reason)
-export const voidRequest = (id: string, reason: string) => closeRequest(id, 'void', reason)
 
 export async function deleteRequest(id: string): Promise<{ id: string }> {
   return (await apiClient<ApiDataResponse<{ id: string }>>(`/requests/${encodeURIComponent(id)}`, {

@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Clock3, MessageSquareText } from 'lucide-react'
+import { Check, Clock3, MessageSquareText } from 'lucide-react'
 import {
   addRequestComment,
-  cancelRequest,
+  createRequest,
   deleteRequest,
   getRequest,
+  getRequestComposeContext,
   getRequestHistory,
   recreateRequestFromDraft,
   resubmitRequest,
   submitRequest,
   updateRequest,
-  voidRequest,
 } from '../../services/requests.service'
+import { uploadRequestFile } from '../../services/files.service'
 import { approveTask, getApprovalTask, reassignApprovalTask, rejectTask, requestTaskRevision } from '../../services/approvals.service'
 import { ApiError } from '../../services/api-client'
 import {
@@ -21,76 +22,123 @@ import {
   type ApprovalTask,
   type DraftMigrationReviewItem,
   type Request as RequestRecord,
+  type RequestComposeContext,
 } from '../../types/workflow'
-import { isApiErrorCode } from '../../utils/api-errors'
-import { formatAuditSentence } from '../../utils/audit-display'
+import { isApiErrorCode, vietnameseToastMessage } from '../../utils/api-errors'
+import { buildRequestTimeline, resolveHistoryStepName } from '../../utils/request-history-display'
+import { emitNotificationUnreadDelta } from '../../utils/notification-events'
 import { notifyRequestMutation } from '../../utils/request-events'
 import { formatDateTime } from '../../utils/formatters'
 import { workflowStatusLabel } from '../../utils/workflow-status'
-import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../dynamic-form'
+import { DynamicFormRenderer, PENDING_FILE_PREFIX, type DynamicFormRendererHandle } from '../dynamic-form'
 import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
-import { ApprovalTaskStatusBadge, RequestStatusBadge } from '../StatusBadge'
+import { RequestStatusBadge } from '../StatusBadge'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { ReassignTaskDialog } from './ReassignTaskDialog'
 
 interface RequestDetailPageProps {
-  requestId: string
+  requestId?: string
+  composeFormId?: string
   currentUserId: string
   taskId?: string
   viewContext?: 'requester' | 'approver'
   onBack: () => void
   onDeleted: () => void
-  onOpenRequest: (requestId: string) => void
-  onNotify: (message: string, tone?: 'success' | 'error') => void
+  onOpenRequest: (requestId: string, replace?: boolean) => void
+  onNotify: (message: string, tone?: 'success' | 'warning' | 'error') => void
 }
 
-type ConfirmAction = 'cancel' | 'void' | 'delete'
+type ConfirmAction = 'delete'
 type DecisionAction = 'approve' | 'reject' | 'revision'
 type AccessError = 'forbidden' | 'not-found' | 'general' | null
 
-export function RequestDetailPage({ requestId, currentUserId, taskId, viewContext = 'requester', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
+const REQUEST_TITLE_MAX_LENGTH = 150
+
+export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
   const rendererRef = useRef<DynamicFormRendererHandle>(null)
+  const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [request, setRequest] = useState<RequestRecord | null>(null)
+  const [composeContext, setComposeContext] = useState<RequestComposeContext | null>(null)
   const [history, setHistory] = useState<ApprovalHistory[]>([])
   const [approvalTask, setApprovalTask] = useState<ApprovalTask | null>(null)
   const [title, setTitle] = useState('')
+  const [titleTouched, setTitleTouched] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
   const [savedFingerprint, setSavedFingerprint] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [accessError, setAccessError] = useState<AccessError>(null)
   const [mutation, setMutation] = useState<string | null>(null)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
-  const [reason, setReason] = useState('')
   const [decisionAction, setDecisionAction] = useState<DecisionAction | null>(null)
   const [decisionComment, setDecisionComment] = useState('')
+  const [decisionCommentTouched, setDecisionCommentTouched] = useState(false)
   const [isReassignOpen, setIsReassignOpen] = useState(false)
-  const [chatterTab, setChatterTab] = useState<'COMMENT' | 'HISTORY'>('COMMENT')
+  const [isActionMenuOpen, setIsActionMenuOpen] = useState(false)
+  const [chatterTab, setChatterTab] = useState<'COMMENT' | 'HISTORY'>('HISTORY')
   const [commentInput, setCommentInput] = useState('')
+  const actionMenuRef = useRef<HTMLDivElement | null>(null)
   const commentInputRef = useRef<HTMLTextAreaElement | null>(null)
-  const [migrationReview] = useState<DraftMigrationReviewItem[]>(() => readMigrationReview(requestId))
+  const composedDraftIdRef = useRef<string | null>(null)
+  const [migrationReview] = useState<DraftMigrationReviewItem[]>(() => (requestId ? readMigrationReview(requestId) : []))
 
-  const isApproverView = viewContext === 'approver' || Boolean(taskId)
-  const fingerprint = useMemo(() => JSON.stringify({ title: title.trim(), formData }), [formData, title])
-  const isDirty = Boolean(!isApproverView && request?.availableActions.canEdit && savedFingerprint && fingerprint !== savedFingerprint)
+  const isComposeMode = Boolean(!requestId && composeFormId)
+  const isApproverView = !isComposeMode && (viewContext === 'approver' || Boolean(taskId))
+  const fingerprint = useMemo(() => canonicalRequestFingerprint(title, formData), [formData, title])
+  const canEditActive = isComposeMode || Boolean(!isApproverView && request?.availableActions.canEdit)
+  const isDirty = Boolean(canEditActive && savedFingerprint && fingerprint !== savedFingerprint)
+
+  useEffect(() => {
+    if (!isActionMenuOpen) return
+    function handlePointerDown(event: MouseEvent) {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(event.target as Node)) {
+        setIsActionMenuOpen(false)
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setIsActionMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isActionMenuOpen])
 
   const applyRequest = useCallback((nextRequest: RequestRecord) => {
-    const nextTitle = nextRequest.title ?? ''
+    const nextTitle = nextRequest.title || nextRequest.formSnapshot?.name || nextRequest.form?.name || ''
     const nextData = nextRequest.formData ?? {}
+    setComposeContext(null)
     setRequest(nextRequest)
     setTitle(nextTitle)
+    setTitleTouched(false)
     setFormData(nextData)
-    setSavedFingerprint(JSON.stringify({ title: nextTitle.trim(), formData: nextData }))
+    setSavedFingerprint(canonicalRequestFingerprint(nextTitle, nextData))
+  }, [])
+
+  const applyComposeContext = useCallback((nextContext: RequestComposeContext) => {
+    const nextTitle = nextContext.defaultTitle || nextContext.formSnapshot.name || ''
+    const nextData = nextContext.formData ?? {}
+    composedDraftIdRef.current = null
+    setRequest(null)
+    setHistory([])
+    setApprovalTask(null)
+    setComposeContext(nextContext)
+    setTitle(nextTitle)
+    setTitleTouched(false)
+    setFormData(nextData)
+    setSavedFingerprint(canonicalRequestFingerprint(nextTitle, nextData))
   }, [])
 
   const fetchBundle = useCallback(async () => {
+    if (!requestId) return null
     const [nextRequest, nextHistory] = await Promise.all([
       getRequest(requestId),
       getRequestHistory(requestId),
     ])
     let nextTask: ApprovalTask | null = null
-    const contextualTaskId = isApproverView ? (taskId ?? nextRequest.currentApprovalTaskId) : undefined
+    const contextualTaskId = taskId ?? nextRequest.currentApprovalTaskId
     if (contextualTaskId) {
       try {
         nextTask = await getApprovalTask(contextualTaskId)
@@ -99,7 +147,7 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
       }
     }
     return { nextRequest, nextHistory, nextTask }
-  }, [isApproverView, requestId, taskId])
+  }, [requestId, taskId])
 
   const applyBundle = useCallback((bundle: { nextRequest: RequestRecord; nextHistory: ApprovalHistory[]; nextTask: ApprovalTask | null }) => {
     applyRequest(bundle.nextRequest)
@@ -110,7 +158,17 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
   const load = useCallback(async () => {
     setIsLoading(true)
     try {
-      applyBundle(await fetchBundle())
+      if (requestId) {
+        const bundle = await fetchBundle()
+        if (bundle) {
+          applyBundle(bundle)
+          if (bundle.nextRequest.markedNotificationsRead && bundle.nextRequest.markedNotificationsRead > 0) {
+            emitNotificationUnreadDelta(-bundle.nextRequest.markedNotificationsRead)
+          }
+        }
+      } else if (composeFormId) {
+        applyComposeContext(await getRequestComposeContext(composeFormId))
+      }
       setAccessError(null)
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) setAccessError('forbidden')
@@ -119,7 +177,7 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
     } finally {
       setIsLoading(false)
     }
-  }, [applyBundle, fetchBundle])
+  }, [applyBundle, applyComposeContext, composeFormId, fetchBundle, requestId])
 
   // Route changes intentionally synchronize the detail state with the API.
   // oxlint-disable-next-line react/set-state-in-effect
@@ -146,8 +204,9 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
   }
 
   async function refreshAfterMutation(message: string) {
-    applyBundle(await fetchBundle())
-    notifyRequestMutation(requestId)
+    const bundle = await fetchBundle()
+    if (bundle) applyBundle(bundle)
+    if (requestId) notifyRequestMutation(requestId)
     onNotify(message)
   }
 
@@ -155,12 +214,13 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
     setDecisionAction(null)
     setDecisionComment('')
     try {
-      applyBundle(await fetchBundle())
-      notifyRequestMutation(requestId)
+      const bundle = await fetchBundle()
+      if (bundle) applyBundle(bundle)
+      if (requestId) notifyRequestMutation(requestId)
     } catch {
       // Preserve the conflict message even if the follow-up refresh also fails.
     } finally {
-      onNotify(message, 'error')
+      onNotify(message, 'warning')
     }
   }
 
@@ -180,21 +240,173 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
     onNotify(error instanceof Error ? error.message : fallback, 'error')
   }
 
+  function validateEditableTitle(options?: { focus?: boolean; notify?: boolean }): string | null {
+    const shouldFocus = options?.focus !== false
+    const shouldNotify = options?.notify !== false
+    const trimmed = title.trim()
+    if (!trimmed) {
+      setTitleTouched(true)
+      if (shouldNotify) onNotify('Tiêu đề phiếu là bắt buộc.', 'error')
+      if (shouldFocus) {
+        titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        titleInputRef.current?.focus()
+      }
+      return null
+    }
+    if (trimmed.length > REQUEST_TITLE_MAX_LENGTH) {
+      setTitleTouched(true)
+      if (shouldNotify) onNotify(`Tiêu đề phiếu không được vượt quá ${REQUEST_TITLE_MAX_LENGTH} ký tự.`, 'error')
+      if (shouldFocus) {
+        titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        titleInputRef.current?.focus()
+      }
+      return null
+    }
+    return trimmed
+  }
+
+  async function persistComposedRequest(submitAfterCreate: boolean): Promise<boolean> {
+    if (!composeFormId || !composeContext || mutation) return false
+    if (!submitAfterCreate && !isDirty) {
+      onNotify('Vui lòng nhập ít nhất một thông tin trước khi lưu nháp.', 'warning')
+      return false
+    }
+    const validatedTitle = validateEditableTitle({ focus: false, notify: false })
+    const validation = rendererRef.current?.validate({
+      mode: submitAfterCreate ? 'submit' : 'draft',
+      focus: Boolean(validatedTitle),
+    })
+    const formInvalid = Boolean(validation && !validation.valid)
+    if (!validatedTitle || formInvalid) {
+      if (!validatedTitle) {
+        titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        titleInputRef.current?.focus()
+      }
+      onNotify(
+        !validatedTitle && !formInvalid
+          ? (title.trim().length > REQUEST_TITLE_MAX_LENGTH
+              ? `Tiêu đề phiếu không được vượt quá ${REQUEST_TITLE_MAX_LENGTH} ký tự.`
+              : 'Tiêu đề phiếu là bắt buộc.')
+          : submitAfterCreate
+            ? 'Vui lòng kiểm tra các trường thông tin chưa hợp lệ.'
+            : 'Vui lòng kiểm tra kiểu dữ liệu ở các trường đã nhập trước khi lưu nháp.',
+        'error',
+      )
+      return false
+    }
+    setMutation(submitAfterCreate ? 'submit' : 'save')
+    let targetRequestId = composedDraftIdRef.current
+    let savedFilesReady = false
+    try {
+      const latestFormData = rendererRef.current?.getValues() ?? formData
+      const pendingFiles = rendererRef.current?.getPendingFiles() ?? {}
+      const { cleanData, pendingKeys } = stripPendingFiles(latestFormData)
+
+      if (submitAfterCreate && pendingKeys.length === 0 && !targetRequestId) {
+        const createdAndSubmitted = await createRequest(composeFormId, {
+          title: title.trim(),
+          formData: cleanData,
+          submit: true,
+        })
+        notifyRequestMutation(createdAndSubmitted.id)
+        onNotify('Gửi phiếu thành công.')
+        onOpenRequest(createdAndSubmitted.id, true)
+        return true
+      }
+
+      if (!targetRequestId) {
+        const created = await createRequest(composeFormId, {
+          title: title.trim(),
+          formData: cleanData,
+        })
+        targetRequestId = created.id
+        composedDraftIdRef.current = created.id
+        notifyRequestMutation(created.id)
+      } else {
+        await updateRequest(targetRequestId, {
+          title: title.trim(),
+          formData: cleanData,
+        })
+      }
+
+      if (pendingKeys.length > 0) {
+        const resolvedData: Record<string, unknown> = { ...cleanData }
+        for (const { fieldKey, multiple, entries } of pendingKeys) {
+          const uploadedIds: string[] = Array.isArray(resolvedData[fieldKey])
+            ? [...(resolvedData[fieldKey] as unknown[]).filter((item): item is string => typeof item === 'string')]
+            : typeof resolvedData[fieldKey] === 'string' && resolvedData[fieldKey]
+              ? [resolvedData[fieldKey] as string]
+              : []
+          for (const tempId of entries) {
+            const file = pendingFiles[tempId]
+            if (!file) continue
+            const metadata = await uploadRequestFile(targetRequestId, file, fieldKey)
+            uploadedIds.push(metadata.id)
+          }
+          if (uploadedIds.length > 0) {
+            resolvedData[fieldKey] = multiple ? uploadedIds : uploadedIds[0]
+          }
+        }
+        await updateRequest(targetRequestId, { formData: resolvedData })
+      }
+      savedFilesReady = true
+
+      if (submitAfterCreate) await submitRequest(targetRequestId)
+      notifyRequestMutation(targetRequestId)
+      onNotify(
+        submitAfterCreate
+          ? 'Gửi phiếu thành công.'
+          : 'Đã lưu bản nháp — phiếu chưa được gửi duyệt.',
+      )
+      onOpenRequest(targetRequestId, true)
+      return true
+    } catch (error) {
+      showMutationError(error, submitAfterCreate ? 'Không thể gửi phiếu.' : 'Không thể lưu bản nháp.')
+      if (submitAfterCreate && targetRequestId && savedFilesReady) {
+        onOpenRequest(targetRequestId, true)
+      }
+      return false
+    } finally {
+      setMutation(null)
+    }
+  }
+
   async function saveDraft(showSuccess = true): Promise<boolean> {
+    if (isComposeMode) return persistComposedRequest(false)
     if (!request || mutation) return false
-    if (!title.trim()) {
-      onNotify('Tiêu đề phiếu là bắt buộc.', 'error')
+    const validatedTitle = validateEditableTitle({ focus: false, notify: false })
+    const validation = rendererRef.current?.validate({ mode: 'draft', focus: Boolean(validatedTitle) })
+    const formInvalid = Boolean(validation && !validation.valid)
+    if (!validatedTitle || formInvalid) {
+      if (!validatedTitle) {
+        titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        titleInputRef.current?.focus()
+      }
+      onNotify(
+        !validatedTitle && !formInvalid
+          ? (title.trim().length > REQUEST_TITLE_MAX_LENGTH
+              ? `Tiêu đề phiếu không được vượt quá ${REQUEST_TITLE_MAX_LENGTH} ký tự.`
+              : 'Tiêu đề phiếu là bắt buộc.')
+          : 'Vui lòng kiểm tra kiểu dữ liệu ở các trường đã nhập trước khi lưu nháp.',
+        'error',
+      )
       return false
     }
     setMutation('save')
     try {
-      const updated = await updateRequest(request.id, { title: title.trim(), formData })
+      const updated = await updateRequest(request.id, { title: validatedTitle, formData })
       applyRequest(updated)
       notifyRequestMutation(request.id)
-      if (showSuccess) onNotify('Lưu phiếu nháp thành công.')
+      if (showSuccess) {
+        onNotify(
+          updated.status === requestStatus.draft
+            ? 'Đã lưu bản nháp — phiếu chưa được gửi duyệt.'
+            : 'Đã lưu thay đổi — bấm "Gửi lại phiếu" khi sẵn sàng gửi duyệt.',
+        )
+      }
       return true
     } catch (error) {
-      showMutationError(error, 'Không thể lưu phiếu nháp.')
+      showMutationError(error, 'Không thể lưu bản nháp.')
       return false
     } finally {
       setMutation(null)
@@ -202,20 +414,33 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
   }
 
   async function send(action: 'submit' | 'resubmit') {
-    if (!request || mutation) return
-    const validation = rendererRef.current?.validate()
-    if (validation && !validation.valid) {
-      onNotify('Vui lòng kiểm tra các trường thông tin chưa hợp lệ.', 'error')
+    if (isComposeMode && action === 'submit') {
+      await persistComposedRequest(true)
       return
     }
-    if (!title.trim()) {
-      onNotify('Tiêu đề phiếu là bắt buộc.', 'error')
+    if (!request || mutation) return
+    const validatedTitle = validateEditableTitle({ focus: false, notify: false })
+    const validation = rendererRef.current?.validate({ mode: 'submit', focus: Boolean(validatedTitle) })
+    const formInvalid = Boolean(validation && !validation.valid)
+    if (!validatedTitle || formInvalid) {
+      if (!validatedTitle) {
+        titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        titleInputRef.current?.focus()
+      }
+      onNotify(
+        !validatedTitle && !formInvalid
+          ? (title.trim().length > REQUEST_TITLE_MAX_LENGTH
+              ? `Tiêu đề phiếu không được vượt quá ${REQUEST_TITLE_MAX_LENGTH} ký tự.`
+              : 'Tiêu đề phiếu là bắt buộc.')
+          : 'Vui lòng kiểm tra các trường thông tin chưa hợp lệ.',
+        'error',
+      )
       return
     }
     setMutation(action)
     try {
       if (isDirty) {
-        const updated = await updateRequest(request.id, { title: title.trim(), formData })
+        const updated = await updateRequest(request.id, { title: validatedTitle, formData })
         applyRequest(updated)
         notifyRequestMutation(request.id)
       }
@@ -246,7 +471,8 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
     } catch (error) {
       showMutationError(error, 'Không thể tạo phiếu mới từ bản nháp này.')
       try {
-        applyBundle(await fetchBundle())
+        const bundle = await fetchBundle()
+        if (bundle) applyBundle(bundle)
       } catch {
         // Keep the actionable API error when refreshing also fails.
       }
@@ -257,25 +483,16 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
 
   async function confirmCloseAction() {
     if (!request || !confirmAction || mutation) return
-    if (confirmAction !== 'delete' && !reason.trim()) return
     const action = confirmAction
     setMutation(action)
     try {
-      if (action === 'delete') {
-        await deleteRequest(request.id)
-        notifyRequestMutation(request.id)
-        setConfirmAction(null)
-        onNotify('Xóa phiếu nháp thành công.')
-        onDeleted()
-        return
-      }
-      if (action === 'cancel') await cancelRequest(request.id, reason.trim())
-      else await voidRequest(request.id, reason.trim())
+      await deleteRequest(request.id)
+      notifyRequestMutation(request.id)
       setConfirmAction(null)
-      setReason('')
-      await refreshAfterMutation(action === 'cancel' ? 'Hủy phiếu thành công.' : 'Vô hiệu hóa phiếu thành công.')
+      onNotify('Xóa phiếu nháp thành công.')
+      onDeleted()
     } catch (error) {
-      showMutationError(error, 'Không thể cập nhật phiếu.')
+      showMutationError(error, 'Không thể xóa phiếu nháp.')
     } finally {
       setMutation(null)
     }
@@ -300,9 +517,12 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
       await refreshAfterMutation(message)
     } catch (error) {
       if (isApiErrorCode(error, 'TASK_ALREADY_PROCESSED') || (error instanceof ApiError && error.status === 409)) {
-        await refreshAfterDecisionConflict('Task đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.')
+        const conflictMessage = error instanceof ApiError && error.message
+          ? vietnameseToastMessage(error.message, 'Bước này đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.')
+          : 'Bước này đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.'
+        await refreshAfterDecisionConflict(conflictMessage)
       } else {
-        showMutationError(error, 'Không thể xử lý task phê duyệt.')
+        showMutationError(error, 'Không thể xử lý bước phê duyệt.')
       }
     } finally {
       setMutation(null)
@@ -315,13 +535,16 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
     try {
       await reassignApprovalTask(approvalTask.id, newAssigneeUserId, reassignReason)
       setIsReassignOpen(false)
-      await refreshAfterMutation('Đã chuyển giao task phê duyệt thành công.')
+      await refreshAfterMutation('Đã chuyển giao bước phê duyệt thành công.')
     } catch (error) {
       if (isApiErrorCode(error, 'TASK_ALREADY_PROCESSED') || (error instanceof ApiError && error.status === 409)) {
         setIsReassignOpen(false)
-        await refreshAfterDecisionConflict(error instanceof ApiError && error.message ? error.message : 'Task đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.')
+        const conflictMessage = error instanceof ApiError && error.message
+          ? vietnameseToastMessage(error.message, 'Bước này đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.')
+          : 'Bước này đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.'
+        await refreshAfterDecisionConflict(conflictMessage)
       } else {
-        showMutationError(error, 'Không thể chuyển giao task phê duyệt.')
+        showMutationError(error, 'Không thể chuyển giao bước phê duyệt.')
       }
     } finally {
       setMutation(null)
@@ -357,35 +580,222 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
   if (isLoading) return <LoadingState />
   if (accessError === 'forbidden') return <PermissionDeniedState />
   if (accessError === 'not-found') return <RequestNotFound onBack={onBack} />
-  if (accessError || !request) return <ErrorState onRetry={() => void load()} />
+  if (accessError || (!request && !composeContext)) return <ErrorState onRetry={() => void load()} />
+
+  const trimmedTitleLength = title.trim().length
+  const titleError = titleTouched && trimmedTitleLength === 0
+    ? 'Tiêu đề phiếu là bắt buộc.'
+    : title.length > REQUEST_TITLE_MAX_LENGTH
+      ? `Tiêu đề phiếu không được vượt quá ${REQUEST_TITLE_MAX_LENGTH} ký tự.`
+      : undefined
+
+  if (!request && composeContext) {
+    const composeFormSnapshot = stripHeaderFieldsFromSnapshot(composeContext.formSnapshot)
+    return <>
+      <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
+        <button className="breadcrumb-link" type="button" onClick={navigateBack}>Phiếu của tôi</button>
+        <span aria-hidden="true">/</span>
+        <strong>{composeContext.formSnapshot.name}</strong>
+      </nav>
+
+      <section className="department-detail-summary request-detail-header">
+        <div className="department-detail-summary-main request-summary-main">
+          <div className="request-summary-title-row">
+            <h1>Tạo phiếu mới</h1>
+            <RequestStatusBadge status={requestStatus.draft} />
+          </div>
+          <p className="request-summary-meta">
+            <span>{composeContext.formSnapshot.name}</span>
+            <span>·</span>
+            <span>{composeContext.requesterSnapshot.fullName}</span>
+            {composeContext.requesterSnapshot.departmentName && (
+              <>
+                <span>·</span>
+                <span>{composeContext.requesterSnapshot.departmentName}</span>
+              </>
+            )}
+          </p>
+        </div>
+        <div className="department-detail-actions request-header-actions" aria-label="Thao tác phiếu">
+          <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={navigateBack}>← Quay lại</button>
+          <button
+            className="secondary-button compact-button"
+            type="button"
+            disabled={Boolean(mutation) || !isDirty}
+            title={!isDirty ? 'Vui lòng nhập ít nhất một thông tin trước khi lưu nháp.' : undefined}
+            onClick={() => void saveDraft()}
+          >
+            {mutation === 'save' ? 'Đang lưu...' : 'Lưu nháp'}
+          </button>
+          <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>
+        </div>
+      </section>
+
+      <SurfaceCard className="request-detail-form-card request-preview-matched-sheet">
+        <header className="request-sheet-header">
+          <div className="request-sheet-heading-copy">
+            <h2>Nội dung phiếu</h2>
+            {composeContext.formSnapshot.description && <p>{composeContext.formSnapshot.description}</p>}
+          </div>
+        </header>
+        <div className="request-sheet-dynamic-fields">
+          <label className={`request-title-field${titleError ? ' has-error' : ''}`}>
+            <span className="request-title-label-row">
+              <span className="required-field-label">Tiêu đề</span>
+              <small className="request-title-counter">{title.length}/{REQUEST_TITLE_MAX_LENGTH}</small>
+            </span>
+            <input
+              ref={titleInputRef}
+              type="text"
+              value={title}
+              maxLength={REQUEST_TITLE_MAX_LENGTH}
+              disabled={Boolean(mutation)}
+              aria-required="true"
+              aria-invalid={Boolean(titleError)}
+              aria-describedby={titleError ? 'request-title-error' : 'request-title-help'}
+              placeholder={`VD: ${composeContext.formSnapshot.name} - ${composeContext.requesterSnapshot.fullName}`}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => setTitleTouched(true)}
+            />
+            {titleError ? (
+              <small id="request-title-error" className="dynamic-form-error" role="alert">{titleError}</small>
+            ) : (
+              <small id="request-title-help" className="dynamic-form-help">
+                Mặc định theo tên biểu mẫu. Bạn có thể sửa để tóm tắt nội dung phiếu giúp người duyệt nhận diện nhanh hơn.
+              </small>
+            )}
+          </label>
+          <DynamicFormRenderer
+            ref={rendererRef}
+            formSnapshot={composeFormSnapshot}
+            initialValues={composeContext.formData}
+            systemAutoFillValues={composeContext.systemAutoFillValues}
+            mode="edit"
+            allowFileDelete
+            onChange={setFormData}
+          />
+        </div>
+      </SurfaceCard>
+    </>
+  }
+
+  if (!request) return <ErrorState onRetry={() => void load()} />
 
   const editable = !isApproverView && request.availableActions.canEdit
   const commentEntries = [...history].filter((item) => item.action === 'COMMENTED').reverse()
-  const auditEntries = history.filter((item) => item.action !== 'COMMENTED')
-  const latestRevision = [...auditEntries].reverse().find((item) => item.action === 'REVISION_REQUESTED')
+  const timelineEntries = buildRequestTimeline(history, {
+    currentUserId,
+    workflowSnapshot: request.workflowSnapshot,
+    currentStepKey: request.currentStepKey,
+    currentStepName: request.currentStepName,
+  })
+  const statusCallout = buildRequestStatusCallout(request, history)
   const formName = request.formSnapshot?.name ?? request.form?.name ?? `Form v${request.formVersion}`
-  const ownsPendingTask = isApproverView
-    && approvalTask?.status === approvalTaskStatus.pending
-    && approvalTask.assigneeUserId === currentUserId
-    && approvalTask.id === request.currentApprovalTaskId
-  const canApprove = Boolean(ownsPendingTask && request.availableActions.canApprove && approvalTask.availableActions?.canApprove)
-  const canReject = Boolean(ownsPendingTask && request.availableActions.canReject && approvalTask.availableActions?.canReject)
-  const canRequestRevision = Boolean(ownsPendingTask && request.availableActions.canRequestRevision && approvalTask.availableActions?.canRequestRevision)
-  const canReassign = Boolean(ownsPendingTask && (request.availableActions.canReassign ?? true) && approvalTask.availableActions?.canReassign)
+  const headerTitle = request.title?.trim() || formName
+  const showFormNameInMeta =
+    formName.trim().length > 0 &&
+    headerTitle.trim().toLocaleLowerCase('vi') !== formName.trim().toLocaleLowerCase('vi')
+  const isInitialDraft = request.status === requestStatus.draft && !isApproverView
+  const showChatter = !isInitialDraft || commentEntries.length > 0 || timelineEntries.length > 1
+  const ownsPendingTask = Boolean(
+    request.status === requestStatus.inProgress
+      && approvalTask?.status === approvalTaskStatus.pending
+      && approvalTask.assigneeUserId === currentUserId
+      && (!request.currentApprovalTaskId || approvalTask.id === request.currentApprovalTaskId),
+  )
+  const canApprove = Boolean(ownsPendingTask && request.availableActions.canApprove && approvalTask?.availableActions?.canApprove)
+  const canReject = Boolean(ownsPendingTask && request.availableActions.canReject && approvalTask?.availableActions?.canReject)
+  const canRequestRevision = Boolean(ownsPendingTask && request.availableActions.canRequestRevision && approvalTask?.availableActions?.canRequestRevision)
+  const canReassign = Boolean(ownsPendingTask && (request.availableActions.canReassign ?? true) && approvalTask?.availableActions?.canReassign)
+  const hasSecondaryActions = canReassign
+  const detailFormSnapshot = stripHeaderFieldsFromSnapshot(request.formSnapshot)
+  const currentApproverLabel = formatCurrentApproversLabel(request, approvalTask)
+  const progressSteps = buildWorkflowProgressSteps(request, history, currentApproverLabel)
+  const revisionRound = approvalTask?.revisionRound ?? request.revisionRound ?? 0
+  const leaveFieldLabel = request.leaveDeductionApplied
+    ? (request.formSnapshot?.fields.find((field) => field.key === request.leaveDeductionApplied?.fieldKey)?.label?.trim()
+      || request.leaveDeductionApplied.fieldKey)
+    : undefined
+  const leaveRefundReason = request.status === requestStatus.rejected
+    ? 'sau khi phiếu bị từ chối'
+    : request.status === requestStatus.cancelled
+      ? 'sau khi hủy phiếu'
+      : request.status === requestStatus.voided
+        ? 'sau khi vô hiệu hóa phiếu'
+        : 'sau khi dừng xử lý phiếu'
 
   return <>
-    <PageHeader
-      title={request.requestNo}
-      description={`${formName} · ${request.requesterSnapshot.fullName}`}
-      actions={<button className="secondary-button" type="button" onClick={navigateBack}>← Quay lại</button>}
-    />
+    <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
+      <button className="breadcrumb-link" type="button" onClick={navigateBack}>
+        {isApproverView ? 'Phê duyệt' : 'Phiếu của tôi'}
+      </button>
+      <span aria-hidden="true">/</span>
+      <strong>{request.requestNo}</strong>
+    </nav>
 
-    <SurfaceCard className="request-detail-summary">
-      <div><span>Trạng thái</span><RequestStatusBadge status={request.status} /></div>
-      <div><span>Bước hiện tại</span><strong>{request.currentStepName || request.currentStepKey || '—'}</strong></div>
-      <div><span>Ngày tạo</span><strong>{formatDateTime(request.createdAt)}</strong></div>
-      <div><span>Cập nhật</span><strong>{formatDateTime(request.updatedAt)}</strong></div>
-    </SurfaceCard>
+    <section className="department-detail-summary request-detail-header">
+      <div className="department-detail-summary-main request-summary-main">
+        <div className="request-summary-title-row">
+          <h1 className="break-words">{headerTitle}</h1>
+          <RequestStatusBadge status={request.status} />
+          {(isApproverView || ownsPendingTask) && approvalTask?.isOverdue && (
+            <span className="approval-overdue-badge">Quá hạn</span>
+          )}
+        </div>
+        <p className="request-summary-meta">
+          <span className="request-summary-code">{request.requestNo}</span>
+          {showFormNameInMeta && (
+            <>
+              <span>·</span>
+              <span>{formName}</span>
+            </>
+          )}
+          <span>·</span>
+          <span>{request.requesterSnapshot.fullName}</span>
+        </p>
+      </div>
+      <div className="department-detail-actions request-header-actions" aria-label="Thao tác phiếu">
+        <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={navigateBack}>← Quay lại</button>
+        {!isApproverView && request.availableActions.canDelete && <button className="danger-outline-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => setConfirmAction('delete')}>Xóa</button>}
+        {editable && <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation) || !isDirty} onClick={() => void saveDraft()}>{mutation === 'save' ? 'Đang lưu...' : request.status === requestStatus.draft ? 'Lưu nháp' : 'Lưu thay đổi'}</button>}
+        {!isApproverView && request.availableActions.canSubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>}
+        {!isApproverView && request.availableActions.canResubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('resubmit')}>{mutation === 'resubmit' ? 'Đang gửi...' : 'Gửi lại phiếu'}</button>}
+        {canRequestRevision && <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('revision') }}>Yêu cầu bổ sung</button>}
+        {canReject && <button className="danger-outline-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('reject') }}>Từ chối</button>}
+        {canApprove && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('approve') }}>Phê duyệt</button>}
+        {hasSecondaryActions && (
+          <div className="user-action-menu" ref={actionMenuRef}>
+            <button
+              className="secondary-button compact-button"
+              type="button"
+              disabled={Boolean(mutation)}
+              aria-haspopup="menu"
+              aria-expanded={isActionMenuOpen}
+              onClick={() => setIsActionMenuOpen((open) => !open)}
+            >
+              ⋯ Thao tác
+            </button>
+            {isActionMenuOpen && (
+              <div className="user-action-menu-popover" role="menu">
+                {canReassign && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(mutation)}
+                    onClick={() => {
+                      setIsActionMenuOpen(false)
+                      setIsReassignOpen(true)
+                    }}
+                  >
+                    Chuyển người duyệt
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
 
     {request.leaveDeductionApplied && (
       <section className="request-leave-deduction-callout" role="status">
@@ -396,8 +806,8 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
         </strong>
         <span>
           {request.leaveDeductionApplied.refundedAt
-            ? `Hoàn quỹ phép lúc ${formatDateTime(request.leaveDeductionApplied.refundedAt)} sau khi vô hiệu hóa phiếu (đã khấu trừ lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt)}).`
-            : `Khấu trừ tự động từ trường "${request.leaveDeductionApplied.fieldKey}" khi phê duyệt lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt)}.`}
+            ? `Hoàn quỹ phép lúc ${formatDateTime(request.leaveDeductionApplied.refundedAt, 'date-first')} ${leaveRefundReason} (đã khấu trừ lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt, 'date-first')}).`
+            : `Khấu trừ tự động từ trường "${leaveFieldLabel}" lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt, 'date-first')}.`}
         </span>
       </section>
     )}
@@ -423,63 +833,132 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
       </section>
     )}
 
-    {isApproverView && approvalTask && <section className="approval-task-context" aria-label="Task phê duyệt đang xem"><div><span>Task phê duyệt</span><strong>{approvalTask.stepName}</strong></div><div><span>Vòng xử lý</span><strong>Vòng bổ sung {approvalTask.revisionRound} · Lần chạy {approvalTask.stepRunNo}</strong></div><div><span>Hạn xử lý</span><strong>{approvalTask.dueAt ? formatDateTime(approvalTask.dueAt) : 'Không có hạn'}</strong></div><div><ApprovalTaskStatusBadge status={approvalTask.status} />{approvalTask.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</div></section>}
-
-    {request.status === requestStatus.revisionRequested && latestRevision && (
-      <section className="request-revision-callout" role="status">
-        <strong>Phiếu cần được bổ sung</strong>
-        <p>{latestRevision.comment || 'Người phê duyệt yêu cầu cập nhật lại thông tin trên phiếu.'}</p>
-        <span>{actorName(latestRevision)} · {formatDateTime(latestRevision.occurredAt)}</span>
+    {progressSteps.length > 0 && (request.status !== requestStatus.draft || Boolean(isApproverView && approvalTask)) && (
+      <section className="request-progress-strip" aria-label="Tiến độ xử lý phiếu">
+        <div className="request-progress-track">
+          {(revisionRound > 0 || (isApproverView && approvalTask?.dueAt)) && (
+            <div className="request-progress-header">
+              <span className="request-progress-heading">Tiến trình phê duyệt</span>
+              <div className="request-progress-meta">
+                {revisionRound > 0 && <span className="request-progress-revision">Bổ sung lần {revisionRound}</span>}
+                {isApproverView && approvalTask?.dueAt && (
+                  <span className={`request-progress-due${approvalTask.isOverdue ? ' is-overdue' : ''}`}>
+                    Hạn bước hiện tại: <strong>{formatDateTime(approvalTask.dueAt, 'date-first')}</strong>
+                    {approvalTask.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          <ol className="request-progress-steps">
+            {progressSteps.map((step, index) => (
+              <li key={step.key} className={`request-progress-step is-${step.state}`}>
+                <span className="request-progress-dot" aria-hidden="true">
+                  {step.state === 'done' ? <Check size={11} strokeWidth={2.8} /> : index + 1}
+                </span>
+                <span className="request-progress-copy">
+                  <strong>{step.label}</strong>
+                  {step.sublabel && <small>{step.sublabel}</small>}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
       </section>
     )}
 
-    <div className="request-detail-layout">
-      <SurfaceCard className="request-detail-form-card">
-        <header className="request-section-heading"><div><h2>Thông tin yêu cầu</h2><p>Dữ liệu được hiển thị theo phiên bản biểu mẫu đã lưu cùng phiếu.</p></div></header>
-        <label className="request-title-field"><span>Tiêu đề <b aria-hidden="true">*</b></span>{editable ? <input value={title} maxLength={300} onChange={(event) => setTitle(event.target.value)} /> : <strong>{request.title}</strong>}</label>
+    {statusCallout && (
+      <section className={`request-revision-callout${statusCallout.tone === 'danger' ? ' is-danger' : ''}`} role="status">
+        <strong>{statusCallout.title}</strong>
+        <p>
+          {statusCallout.reasonLabel ? <strong>{statusCallout.reasonLabel}: </strong> : null}
+          {statusCallout.message}
+        </p>
+        {statusCallout.meta && <span>{statusCallout.meta}</span>}
+      </section>
+    )}
+
+    <SurfaceCard className="request-detail-form-card request-preview-matched-sheet">
+      <header className="request-sheet-header">
+        <div className="request-sheet-heading-copy">
+          <h2>Nội dung phiếu</h2>
+          {editable && request.formSnapshot?.description && <p>{request.formSnapshot.description}</p>}
+        </div>
+      </header>
+      <div className="request-sheet-dynamic-fields">
+        {editable && (
+          <label className={`request-title-field${titleError ? ' has-error' : ''}`}>
+            <span className="request-title-label-row">
+              <span className="required-field-label">Tiêu đề</span>
+              <small className="request-title-counter">{title.length}/{REQUEST_TITLE_MAX_LENGTH}</small>
+            </span>
+            <input
+              ref={titleInputRef}
+              type="text"
+              value={title}
+              maxLength={REQUEST_TITLE_MAX_LENGTH}
+              disabled={Boolean(mutation)}
+              aria-required="true"
+              aria-invalid={Boolean(titleError)}
+              aria-describedby={titleError ? 'request-title-error' : 'request-title-help'}
+              placeholder={`VD: ${formName} - ${request.requesterSnapshot.fullName}`}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={() => setTitleTouched(true)}
+            />
+            {titleError ? (
+              <small id="request-title-error" className="dynamic-form-error" role="alert">{titleError}</small>
+            ) : (
+              <small id="request-title-help" className="dynamic-form-help">
+                Mặc định theo tên biểu mẫu. Bạn có thể sửa để tóm tắt nội dung phiếu giúp người duyệt nhận diện nhanh hơn.
+              </small>
+            )}
+          </label>
+        )}
         <DynamicFormRenderer
           ref={rendererRef}
-          formSnapshot={request.formSnapshot}
+          formSnapshot={detailFormSnapshot}
           initialValues={request.formData}
           systemAutoFillValues={request.systemAutoFillValues ?? {
             REQUEST_CODE: request.requestNo,
-            REQUEST_STATUS: request.currentStepName
-              ? `${workflowStatusLabel(request.status)} · ${request.currentStepName}`
-              : workflowStatusLabel(request.status),
+            REQUEST_STATUS: workflowStatusLabel(request.status),
           }}
           mode={editable ? 'edit' : 'readonly'}
           requestId={request.id}
           allowFileDelete={editable}
           onChange={setFormData}
         />
-      </SurfaceCard>
+      </div>
+    </SurfaceCard>
 
+    {showChatter && (
       <SurfaceCard className="request-history-card">
         <header className="request-chatter-heading">
-          <MessageSquareText size={16} aria-hidden="true" />
-          <h2>Trao đổi &amp; Lịch sử</h2>
-        </header>
+          <div className="request-chatter-heading-title">
+            <MessageSquareText size={16} aria-hidden="true" />
+            <h2>Trao đổi &amp; Lịch sử</h2>
+          </div>
 
-        <div className="request-chatter-tabs" role="tablist" aria-label="Trao đổi và lịch sử thao tác">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={chatterTab === 'COMMENT'}
-            className={chatterTab === 'COMMENT' ? 'is-active' : undefined}
-            onClick={() => setChatterTab('COMMENT')}
-          >
-            Bình luận ({commentEntries.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={chatterTab === 'HISTORY'}
-            className={chatterTab === 'HISTORY' ? 'is-active' : undefined}
-            onClick={() => setChatterTab('HISTORY')}
-          >
-            Lịch sử thao tác ({auditEntries.length})
-          </button>
-        </div>
+          <div className="request-chatter-tabs" role="tablist" aria-label="Trao đổi và lịch sử thao tác">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatterTab === 'HISTORY'}
+              className={chatterTab === 'HISTORY' ? 'is-active' : undefined}
+              onClick={() => setChatterTab('HISTORY')}
+            >
+              Lịch sử thao tác ({timelineEntries.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatterTab === 'COMMENT'}
+              className={chatterTab === 'COMMENT' ? 'is-active' : undefined}
+              onClick={() => setChatterTab('COMMENT')}
+            >
+              Bình luận ({commentEntries.length})
+            </button>
+          </div>
+        </header>
 
         {chatterTab === 'COMMENT' ? (
           <div className="request-chatter-panel">
@@ -502,11 +981,11 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
               <div className="request-comment-box-actions">
                 <button
                   type="button"
-                  className="primary-button"
+                  className="primary-button compact-button"
                   disabled={mutation !== null || !commentInput.trim()}
                   onClick={() => void submitComment()}
                 >
-                  {mutation === 'comment' ? 'Đang gửi...' : 'Gửi bình luận'}
+                  {mutation === 'comment' ? 'Đang gửi...' : 'Gửi'}
                 </button>
               </div>
             </div>
@@ -523,14 +1002,16 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
                       <span className="request-comment-avatar" aria-hidden="true">{actorInitials(name)}</span>
                       <div className="request-comment-content">
                         <div className="request-comment-meta">
-                          <strong>{name}</strong>
-                          {metaParts.length > 0 && <span className="request-comment-submeta">{metaParts.join(' · ')}</span>}
+                          <div className="request-comment-author">
+                            <strong>{name}</strong>
+                            {metaParts.length > 0 && <span className="request-comment-submeta">{metaParts.join(' · ')}</span>}
+                          </div>
+                          <time className="request-comment-time">
+                            <Clock3 size={12} aria-hidden="true" />
+                            {formatDateTime(item.occurredAt, 'date-first')}
+                          </time>
                         </div>
                         {item.comment && <p className="request-comment-body">{item.comment}</p>}
-                        <time className="request-comment-time">
-                          <Clock3 size={12} aria-hidden="true" />
-                          {formatDateTime(item.occurredAt)}
-                        </time>
                       </div>
                     </li>
                   )
@@ -538,59 +1019,36 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
               </ol>
             )}
           </div>
-        ) : auditEntries.length === 0 ? (
+        ) : timelineEntries.length === 0 ? (
           <p className="request-history-empty">Chưa có lịch sử xử lý.</p>
         ) : (
           <ol className="request-timeline">
-            {auditEntries.map((item) => (
-              <li key={item._id} className={item.action === 'REVISION_REQUESTED' ? 'is-revision' : ''}>
-                <span className="request-timeline-marker" aria-hidden="true" />
+            {timelineEntries.map((entry) => (
+              <li key={entry.id} className={`is-tone-${entry.tone}`}>
+                <span className="request-timeline-marker" aria-hidden="true">
+                  {entry.isCompletedSuccess && <Check size={9} strokeWidth={3} />}
+                </span>
                 <div>
-                  <strong className="request-timeline-actor">
-                    {formatAuditSentence({
-                      action: item.action,
-                      actor: item.actorSnapshot
-                        ? {
-                            userId: item.actorUserId,
-                            fullName: actorName(item),
-                            employeeCode: item.actorSnapshot.employeeCode,
-                          }
-                        : undefined,
-                      currentUserId,
-                      resourceType: 'REQUEST',
-                      resourceName: request.title ? `${request.title} (${request.requestNo})` : request.requestNo,
-                    })}
-                  </strong>
-                  <time>{formatDateTime(item.occurredAt)}</time>
-                  {(historyRevisionRound(item) !== undefined || item.stepRunNo !== undefined) && (
-                    <span className="request-history-cycle">
-                      Vòng bổ sung {historyRevisionRound(item) ?? 0} · Lần chạy bước {item.stepRunNo ?? '—'}
-                    </span>
+                  <span className="request-timeline-summary">
+                    <strong className="request-timeline-actor">{entry.actorLabel}</strong>
+                    {entry.actionLabel ? ` ${entry.actionLabel}` : ''}
+                    {entry.stepName && <span className="request-timeline-step"> (Bước: {entry.stepName})</span>}
+                    {entry.revisionBadge && <span className="request-timeline-revision"> ({entry.revisionBadge})</span>}
+                  </span>
+                  <time>{formatDateTime(entry.occurredAt, 'date-first')}</time>
+                  {entry.comment && (
+                    <p>
+                      {entry.commentLabel ? <strong>{entry.commentLabel}: </strong> : null}
+                      {entry.comment}
+                    </p>
                   )}
-                  {item.comment && <p>{item.comment}</p>}
                 </div>
               </li>
             ))}
           </ol>
         )}
       </SurfaceCard>
-    </div>
-
-    <div className="request-action-bar" aria-label="Thao tác phiếu">
-      <div><strong>{request.requestNo}</strong><span>{isDirty ? 'Có thay đổi chưa lưu' : 'Dữ liệu đã được đồng bộ'}</span></div>
-      <div className="request-action-buttons">
-        {canReassign && <button className="secondary-button" type="button" disabled={Boolean(mutation)} onClick={() => setIsReassignOpen(true)}>Chuyển người duyệt</button>}
-        {canRequestRevision && <button className="secondary-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionAction('revision') }}>Yêu cầu bổ sung</button>}
-        {canReject && <button className="danger-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionAction('reject') }}>Từ chối</button>}
-        {canApprove && <button className="primary-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionAction('approve') }}>Phê duyệt</button>}
-        {!isApproverView && request.availableActions.canDelete && <button className="danger-outline-button" type="button" disabled={Boolean(mutation)} onClick={() => { setReason(''); setConfirmAction('delete') }}>Xóa phiếu nháp</button>}
-        {!isApproverView && request.availableActions.canCancel && <button className="secondary-button" type="button" disabled={Boolean(mutation)} onClick={() => { setReason(''); setConfirmAction('cancel') }}>Hủy phiếu</button>}
-        {request.availableActions.canVoid && <button className="danger-button" type="button" disabled={Boolean(mutation)} onClick={() => { setReason(''); setConfirmAction('void') }}>Vô hiệu hóa</button>}
-        {editable && <button className="secondary-button" type="button" disabled={Boolean(mutation) || !isDirty} onClick={() => void saveDraft()}>{mutation === 'save' ? 'Đang lưu...' : 'Lưu nháp'}</button>}
-        {!isApproverView && request.availableActions.canSubmit && <button className="primary-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>}
-        {!isApproverView && request.availableActions.canResubmit && <button className="primary-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('resubmit')}>{mutation === 'resubmit' ? 'Đang gửi...' : 'Gửi lại phiếu'}</button>}
-      </div>
-    </div>
+    )}
 
     {confirmAction && <ConfirmDialog
       title={confirmTitle(confirmAction)}
@@ -598,21 +1056,37 @@ export function RequestDetailPage({ requestId, currentUserId, taskId, viewContex
       confirmLabel={confirmLabel(confirmAction)}
       tone="danger"
       isConfirming={mutation === confirmAction}
-      confirmDisabled={confirmAction !== 'delete' && !reason.trim()}
-      onCancel={() => { if (!mutation) { setConfirmAction(null); setReason('') } }}
+      onCancel={() => { if (!mutation) setConfirmAction(null) }}
       onConfirm={() => void confirmCloseAction()}
-    >{confirmAction !== 'delete' && <label className="request-reason-field"><span>Lý do <b aria-hidden="true">*</b></span><textarea rows={4} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} autoFocus /></label>}</ConfirmDialog>}
+    />}
 
     {decisionAction && <ConfirmDialog
       title={decisionTitle(decisionAction)}
       description={decisionDescription(decisionAction)}
       confirmLabel={decisionLabel(decisionAction)}
-      tone={decisionAction === 'reject' ? 'danger' : 'primary'}
+      tone={decisionAction === 'reject' ? 'danger' : decisionAction === 'revision' ? 'warning' : 'primary'}
       isConfirming={mutation === `decision-${decisionAction}`}
-      confirmDisabled={decisionAction !== 'approve' && !decisionComment.trim()}
-      onCancel={() => { if (!mutation) { setDecisionAction(null); setDecisionComment('') } }}
+      confirmDisabled={decisionAction !== 'approve' && decisionComment.trim().length === 0}
+      onCancel={() => { if (!mutation) { setDecisionAction(null); setDecisionComment(''); setDecisionCommentTouched(false) } }}
       onConfirm={() => void confirmDecision()}
-    ><label className="request-reason-field"><span>{decisionAction === 'approve' ? 'Ghi chú (không bắt buộc)' : decisionAction === 'reject' ? 'Lý do từ chối' : 'Nội dung cần bổ sung'} {decisionAction !== 'approve' && <b aria-hidden="true">*</b>}</span><textarea rows={4} maxLength={2000} value={decisionComment} onChange={(event) => setDecisionComment(event.target.value)} autoFocus /></label></ConfirmDialog>}
+    ><label className="request-reason-field">
+      <span>{decisionAction === 'approve' ? 'Ghi chú (không bắt buộc)' : decisionAction === 'reject' ? 'Lý do từ chối' : 'Nội dung cần bổ sung'} {decisionAction !== 'approve' && <b aria-hidden="true">*</b>}</span>
+      <textarea
+        rows={4}
+        maxLength={2000}
+        value={decisionComment}
+        aria-invalid={decisionAction !== 'approve' && decisionCommentTouched && decisionComment.trim().length === 0}
+        placeholder={decisionAction === 'approve' ? 'Nhập ghi chú phê duyệt (nếu có)...' : decisionAction === 'reject' ? 'Nhập lý do từ chối...' : 'Nêu rõ thông tin hoặc tài liệu người gửi cần bổ sung...'}
+        onChange={(event) => setDecisionComment(event.target.value)}
+        onBlur={() => { if (decisionAction !== 'approve') setDecisionCommentTouched(true) }}
+        autoFocus
+      />
+      {decisionAction !== 'approve' && decisionCommentTouched && decisionComment.trim().length === 0 && (
+        <small className="field-error" role="alert">
+          {decisionAction === 'reject' ? 'Lý do từ chối là bắt buộc.' : 'Nội dung cần bổ sung là bắt buộc.'}
+        </small>
+      )}
+    </label></ConfirmDialog>}
 
     {isReassignOpen && approvalTask && (
       <ReassignTaskDialog
@@ -631,8 +1105,253 @@ function RequestNotFound({ onBack }: { onBack: () => void }) {
   return <section className="data-state error-state" role="alert"><p className="state-kicker">KHÔNG TÌM THẤY PHIẾU</p><h2>Phiếu không tồn tại hoặc bạn không có quyền xem.</h2><p>Kiểm tra lại đường dẫn hoặc quay về danh sách phiếu của bạn.</p><button className="secondary-button" type="button" onClick={onBack}>Quay lại danh sách</button></section>
 }
 
+function stripHeaderFieldsFromSnapshot(snapshot?: RequestRecord['formSnapshot']): RequestRecord['formSnapshot'] {
+  if (!snapshot) return snapshot
+  const fields = snapshot.fields.filter((field) => (
+    field.autoFill?.source !== 'REQUEST_CODE' && field.autoFill?.source !== 'REQUEST_STATUS'
+  ))
+  return { ...snapshot, fields }
+}
+
+interface ProgressStepItem {
+  key: string
+  label: string
+  sublabel?: string
+  state: 'done' | 'current' | 'warning' | 'danger' | 'pending'
+}
+
+function formatCurrentApproversLabel(request: RequestRecord, approvalTask: ApprovalTask | null): string | undefined {
+  const names = request.currentApprovers?.length
+    ? request.currentApprovers
+    : approvalTask?.assigneeSnapshot?.fullName
+      ? [approvalTask.assigneeSnapshot.fullName]
+      : []
+  if (!names.length) return undefined
+  if (names.length <= 2) return names.join(', ')
+  return `${names.slice(0, 2).join(', ')} (+${names.length - 2})`
+}
+
+function evaluateConditionResultForProgress(
+  request: RequestRecord,
+  step: NonNullable<RequestRecord['workflowSnapshot']>['steps'][number],
+  evaluatedByStep: ReadonlyMap<string, boolean>,
+): boolean | undefined {
+  if (evaluatedByStep.has(step.stepKey)) return evaluatedByStep.get(step.stepKey)
+  const condition = step.condition
+  if (!condition) return undefined
+  if (condition.source === 'APPROVAL_OUTCOME' && condition.fieldKey === 'decision') {
+    const expected = String(condition.value ?? '').toUpperCase()
+    if (condition.operator === 'EQUALS') {
+      if (expected === 'APPROVED') return true
+      if (expected === 'REJECTED') return false
+    }
+    if (condition.operator === 'NOT_EQUALS') {
+      if (expected === 'REJECTED') return true
+      if (expected === 'APPROVED') return false
+    }
+    return undefined
+  }
+  if (request.status === requestStatus.draft) return undefined
+  const actual = condition.source === 'FORM_FIELD'
+    ? request.formData?.[condition.fieldKey]
+    : condition.source === 'REQUESTER_ATTRIBUTE'
+      ? (request.requesterSnapshot as unknown as Record<string, unknown>)?.[condition.fieldKey]
+      : undefined
+  if (actual === undefined || actual === null) return undefined
+  const target = condition.value
+  if (condition.operator === 'EQUALS') return actual === target
+  if (condition.operator === 'NOT_EQUALS') return actual !== target
+  if (condition.operator === 'IN' && Array.isArray(target)) return target.includes(actual)
+  const leftNum = typeof actual === 'number' ? actual : Number(actual)
+  const rightNum = typeof target === 'number' ? target : Number(target)
+  if (!Number.isFinite(leftNum) || !Number.isFinite(rightNum)) return undefined
+  if (condition.operator === 'GREATER_THAN') return leftNum > rightNum
+  if (condition.operator === 'GREATER_THAN_OR_EQUALS') return leftNum >= rightNum
+  if (condition.operator === 'LESS_THAN') return leftNum < rightNum
+  if (condition.operator === 'LESS_THAN_OR_EQUALS') return leftNum <= rightNum
+  return undefined
+}
+
+function buildWorkflowProgressSteps(
+  request: RequestRecord,
+  history: readonly ApprovalHistory[],
+  currentApproverLabel?: string,
+): ProgressStepItem[] {
+  const workflowSteps = request.workflowSnapshot?.steps ?? []
+  const stepByKey = new Map(workflowSteps.map((step) => [step.stepKey, step]))
+  const evaluatedByStep = new Map<string, boolean>()
+  const lastDecisionByStep = new Map<string, ApprovalHistory['action']>()
+  for (const item of history) {
+    if (item.stepKey && item.action === 'CONDITION_EVALUATED' && typeof item.metadata?.result === 'boolean') {
+      evaluatedByStep.set(item.stepKey, item.metadata.result)
+    }
+    if (item.stepKey && (item.action === 'APPROVED' || item.action === 'REJECTED' || item.action === 'REVISION_REQUESTED')) {
+      lastDecisionByStep.set(item.stepKey, item.action)
+    }
+  }
+
+  const orderedApprovals: Array<{ stepKey: string; name: string }> = []
+  const seenKeys = new Set<string>()
+  let hasUndeterminedBranch = false
+
+  let cursorKey: string | undefined = request.workflowSnapshot?.startStepKey
+  for (let guard = 0; guard < workflowSteps.length && cursorKey; guard += 1) {
+    if (seenKeys.has(cursorKey)) break
+    seenKeys.add(cursorKey)
+    const step = stepByKey.get(cursorKey)
+    if (!step) break
+    if (step.type === 'APPROVAL') {
+      orderedApprovals.push({ stepKey: step.stepKey, name: step.name || step.stepKey })
+      cursorKey = step.onNextStepKey ?? step.onApproveStepKey
+      continue
+    }
+    if (step.type === 'CONDITION') {
+      const outcome = evaluateConditionResultForProgress(request, step, evaluatedByStep)
+      if (outcome === undefined) {
+        if (step.onTrueStepKey && step.onTrueStepKey === step.onFalseStepKey) {
+          cursorKey = step.onTrueStepKey
+          continue
+        }
+        hasUndeterminedBranch = true
+        break
+      }
+      cursorKey = outcome ? step.onTrueStepKey : step.onFalseStepKey
+      continue
+    }
+    if (step.type === 'END') break
+    cursorKey = step.onNextStepKey
+  }
+
+  // Ensure any approval step already acted on or currently active is represented even if a non-default branch was taken.
+  for (const step of workflowSteps) {
+    if (step.type === 'APPROVAL' && !seenKeys.has(step.stepKey)) {
+      if (step.stepKey === request.currentStepKey || lastDecisionByStep.has(step.stepKey)) {
+        seenKeys.add(step.stepKey)
+        orderedApprovals.push({ stepKey: step.stepKey, name: step.name || step.stepKey })
+      }
+    }
+  }
+
+  const isDraft = request.status === requestStatus.draft
+  const steps: ProgressStepItem[] = [
+    {
+      key: '__SUBMIT__',
+      label: 'Tạo & gửi phiếu',
+      state: isDraft ? 'current' : 'done',
+      ...(isDraft ? { sublabel: 'Bản nháp' } : {}),
+    },
+  ]
+
+  for (const approval of orderedApprovals) {
+    const isCurrent = request.currentStepKey === approval.stepKey
+    const lastDecision = lastDecisionByStep.get(approval.stepKey)
+    if (request.status === requestStatus.inProgress && isCurrent) {
+      steps.push({
+        key: approval.stepKey,
+        label: approval.name,
+        ...(currentApproverLabel ? { sublabel: currentApproverLabel } : {}),
+        state: 'current',
+      })
+    } else if (request.status === requestStatus.revisionRequested && isCurrent) {
+      steps.push({ key: approval.stepKey, label: approval.name, sublabel: 'Yêu cầu bổ sung', state: 'warning' })
+    } else if (request.status === requestStatus.rejected && lastDecision === 'REJECTED') {
+      steps.push({ key: approval.stepKey, label: approval.name, sublabel: 'Đã từ chối', state: 'danger' })
+    } else if (request.status === requestStatus.approved || lastDecision === 'APPROVED') {
+      steps.push({ key: approval.stepKey, label: approval.name, state: 'done' })
+    } else {
+      steps.push({ key: approval.stepKey, label: approval.name, state: 'pending' })
+    }
+  }
+
+  const completionState: ProgressStepItem = request.status === requestStatus.approved
+    ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã duyệt', state: 'done' }
+    : request.status === requestStatus.rejected
+      ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã từ chối', state: 'danger' }
+      : request.status === requestStatus.cancelled
+        ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã hủy', state: 'danger' }
+        : request.status === requestStatus.voided
+          ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã vô hiệu hóa', state: 'danger' }
+          : {
+              key: '__END__',
+              label: 'Hoàn tất',
+              ...(hasUndeterminedBranch ? { sublabel: 'Theo nhánh điều kiện' } : {}),
+              state: 'pending',
+            }
+  steps.push(completionState)
+  return steps
+}
+
 function actorName(item: ApprovalHistory): string {
   return item.actorSnapshot?.fullName || 'Hệ thống'
+}
+
+interface RequestStatusCallout {
+  tone: 'warning' | 'danger'
+  title: string
+  reasonLabel?: string
+  message: string
+  meta: string
+}
+
+function buildRequestStatusCallout(
+  request: RequestRecord,
+  history: readonly ApprovalHistory[],
+): RequestStatusCallout | null {
+  const stepOptions = {
+    workflowSnapshot: request.workflowSnapshot,
+    currentStepKey: request.currentStepKey,
+    currentStepName: request.currentStepName,
+  }
+  if (request.status === requestStatus.revisionRequested) {
+    const latestRevision = [...history].reverse().find((item) => item.action === 'REVISION_REQUESTED')
+    if (!latestRevision) return null
+    const stepName = resolveHistoryStepName(latestRevision, stepOptions)
+    return {
+      tone: 'warning',
+      title: 'Phiếu cần được bổ sung',
+      message: latestRevision.comment?.trim() || 'Người phê duyệt yêu cầu cập nhật lại thông tin trên phiếu.',
+      meta: [
+        actorName(latestRevision),
+        stepName ? `Bước ${stepName}` : undefined,
+        formatDateTime(latestRevision.occurredAt, 'date-first'),
+      ].filter(Boolean).join(' · '),
+    }
+  }
+  if (request.status === requestStatus.rejected) {
+    const latestRejection = [...history].reverse().find((item) => item.action === 'REJECTED')
+    if (!latestRejection && !request.completedAt) return null
+    const stepName = latestRejection ? resolveHistoryStepName(latestRejection, stepOptions) : undefined
+    const reason = latestRejection?.comment?.trim()
+    const occurredAt = latestRejection?.occurredAt ?? request.completedAt
+    return {
+      tone: 'danger',
+      title: 'Phiếu đã bị từ chối',
+      reasonLabel: reason ? 'Lý do' : undefined,
+      message: reason || 'Phiếu đã bị từ chối trong quá trình phê duyệt.',
+      meta: [
+        latestRejection ? actorName(latestRejection) : 'Hệ thống',
+        stepName ? `Bước ${stepName}` : undefined,
+        occurredAt ? formatDateTime(occurredAt, 'date-first') : undefined,
+      ].filter(Boolean).join(' · '),
+    }
+  }
+  if (request.status === requestStatus.voided) {
+    const latestVoid = [...history].reverse().find((item) => item.action === 'VOIDED')
+    const reason = request.voidReason?.trim() || latestVoid?.comment?.trim()
+    if (!reason) return null
+    const occurredAt = latestVoid?.occurredAt ?? request.voidedAt
+    return {
+      tone: 'danger',
+      title: 'Phiếu đã bị vô hiệu hóa',
+      reasonLabel: 'Lý do',
+      message: reason,
+      meta: [
+        latestVoid ? actorName(latestVoid) : 'Hệ thống',
+        occurredAt ? formatDateTime(occurredAt, 'date-first') : undefined,
+      ].filter(Boolean).join(' · '),
+    }
+  }
+  return null
 }
 
 function actorInitials(name: string): string {
@@ -642,28 +1361,16 @@ function actorInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase()
 }
 
-function historyRevisionRound(item: ApprovalHistory): number | undefined {
-  if (item.revisionRound !== undefined) return item.revisionRound
-  const value = item.metadata?.revisionRound
-  return typeof value === 'number' ? value : undefined
+function confirmTitle(_action: ConfirmAction): string {
+  return 'Xóa phiếu nháp?'
 }
 
-function confirmTitle(action: ConfirmAction): string {
-  if (action === 'delete') return 'Xóa phiếu nháp?'
-  if (action === 'void') return 'Vô hiệu hóa phiếu?'
-  return 'Hủy phiếu?'
+function confirmDescription(_action: ConfirmAction): string {
+  return 'Phiếu nháp sẽ bị xóa vĩnh viễn và không thể khôi phục.'
 }
 
-function confirmDescription(action: ConfirmAction): string {
-  if (action === 'delete') return 'Phiếu nháp sẽ bị xóa vĩnh viễn và không thể khôi phục.'
-  if (action === 'void') return 'Phiếu sẽ dừng xử lý và được ghi nhận là đã vô hiệu hóa.'
-  return 'Phiếu sẽ dừng quy trình xử lý hiện tại.'
-}
-
-function confirmLabel(action: ConfirmAction): string {
-  if (action === 'delete') return 'Xóa phiếu'
-  if (action === 'void') return 'Vô hiệu hóa'
-  return 'Hủy phiếu'
+function confirmLabel(_action: ConfirmAction): string {
+  return 'Xóa phiếu'
 }
 
 function decisionTitle(action: DecisionAction): string {
@@ -674,7 +1381,7 @@ function decisionTitle(action: DecisionAction): string {
 
 function decisionDescription(action: DecisionAction): string {
   if (action === 'approve') return 'Xác nhận hoàn tất phần xử lý của bạn tại bước hiện tại.'
-  if (action === 'reject') return 'Phiếu sẽ đi theo nhánh từ chối của quy trình.'
+  if (action === 'reject') return 'Phiếu sẽ bị từ chối và thông báo kèm lý do sẽ được gửi đến người tạo phiếu.'
   return 'Phiếu sẽ được trả về cho người gửi để cập nhật nội dung.'
 }
 
@@ -682,6 +1389,50 @@ function decisionLabel(action: DecisionAction): string {
   if (action === 'approve') return 'Xác nhận phê duyệt'
   if (action === 'reject') return 'Xác nhận từ chối'
   return 'Gửi yêu cầu bổ sung'
+}
+
+function stripPendingFiles(formData: Record<string, unknown>): {
+  cleanData: Record<string, unknown>
+  pendingKeys: Array<{ fieldKey: string; multiple: boolean; entries: string[] }>
+} {
+  const cleanData: Record<string, unknown> = { ...formData }
+  const pendingKeys: Array<{ fieldKey: string; multiple: boolean; entries: string[] }> = []
+
+  for (const [fieldKey, value] of Object.entries(formData)) {
+    if (typeof value === 'string' && value.startsWith(PENDING_FILE_PREFIX)) {
+      pendingKeys.push({ fieldKey, multiple: false, entries: [value] })
+      delete cleanData[fieldKey]
+      continue
+    }
+    if (Array.isArray(value)) {
+      const pendingEntries = value.filter((item): item is string => typeof item === 'string' && item.startsWith(PENDING_FILE_PREFIX))
+      if (pendingEntries.length > 0) {
+        pendingKeys.push({ fieldKey, multiple: true, entries: pendingEntries })
+        const remaining = value.filter((item) => !(typeof item === 'string' && item.startsWith(PENDING_FILE_PREFIX)))
+        if (remaining.length > 0) cleanData[fieldKey] = remaining
+        else delete cleanData[fieldKey]
+      }
+    }
+  }
+  return { cleanData, pendingKeys }
+}
+
+function normalizeFingerprintValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeFingerprintValue)
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entryValue]) => entryValue !== undefined && entryValue !== '')
+      .toSorted(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
+    return Object.fromEntries(entries.map(([key, entryValue]) => [key, normalizeFingerprintValue(entryValue)]))
+  }
+  return value
+}
+
+function canonicalRequestFingerprint(titleValue: string, data: Record<string, unknown>): string {
+  return JSON.stringify({
+    title: titleValue.trim(),
+    formData: normalizeFingerprintValue(data),
+  })
 }
 
 function migrationReviewKey(requestId: string): string {

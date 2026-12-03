@@ -38,8 +38,8 @@ async function bootstrap() {
     const document = SwaggerModule.createDocument(
       app,
       new DocumentBuilder()
-        .setTitle('Workflow ERP API')
-        .setDescription('API quản trị tài khoản, nhân sự, phòng ban, chức danh, vai trò và phân quyền của Workflow ERP.')
+        .setTitle('NexaSport Workflow API')
+        .setDescription('API quản trị tài khoản, nhân sự, phòng ban, chức danh, vai trò, phân quyền và quy trình phê duyệt của NexaSport Workflow.')
         .setVersion('1.0.0')
         .addServer('/api')
         .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'access-token')
@@ -48,7 +48,7 @@ async function bootstrap() {
     SwaggerModule.setup('docs', app, document, {
       useGlobalPrefix: true,
       jsonDocumentUrl: 'docs-json',
-      customSiteTitle: 'Workflow ERP API',
+      customSiteTitle: 'NexaSport Workflow API',
     });
   }
   await app.listen(process.env.PORT ?? 3000);

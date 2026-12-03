@@ -1,8 +1,16 @@
-import { ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Optional,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { findApproverEligibleRoleIds, findApproverEligibleUserIds } from '../common/authorization/approver-eligibility.helper.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -16,13 +24,16 @@ import {
   UpdateWorkflowDefinitionDto,
   ValidateWorkflowDefinitionDto,
 } from './dto/workflow-definition.dto.js';
-import { WorkflowDefinition, type WorkflowDefinitionDocument } from './schemas/workflow-definition.schema.js';
+import { WorkflowDefinition, type WorkflowDefinitionDocument, type WorkflowStep } from './schemas/workflow-definition.schema.js';
+import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
+import { UserRole } from '../users/enums/user-role.enum.js';
 import { BpmnWorkflowCompilerService } from './bpmn-workflow-compiler.service.js';
+import type { WorkflowGraphValidationError } from './workflow-graph-validator.service.js';
 
 type StoredWorkflow = WorkflowDefinition & { _id: Types.ObjectId; __v?: number };
 type StoredForm = Pick<FormDefinition, 'code' | 'name' | 'version' | 'status'> & { _id: Types.ObjectId };
@@ -41,6 +52,7 @@ export class WorkflowDefinitionsService {
     @InjectModel(Employee.name) private readonly employees: Model<Employee>,
     private readonly bpmnCompiler: BpmnWorkflowCompilerService,
     private readonly auditLogs: AuditLogService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async findAll(query: ListWorkflowDefinitionsDto) {
@@ -58,9 +70,12 @@ export class WorkflowDefinitionsService {
       this.workflows.find(filter).select({ bpmnXml: 0 }).sort({ [query.sortBy]: direction, _id: direction }).skip(skip).limit(query.limit).lean().exec(),
       this.workflows.countDocuments(filter).exec(),
     ]);
-    const forms = await this.formMap(items as StoredWorkflow[]);
+    const [forms, requestWorkflowIds] = await Promise.all([
+      this.formMap(items as StoredWorkflow[]),
+      this.resolveRequestWorkflowIds(items as StoredWorkflow[]),
+    ]);
     return {
-      data: items.map((item) => this.toResponse(item as StoredWorkflow, forms, false)),
+      data: items.map((item) => this.toResponse(item as StoredWorkflow, forms, false, requestWorkflowIds)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }
@@ -68,20 +83,35 @@ export class WorkflowDefinitionsService {
   async findOne(id: string) {
     const item = await this.workflows.findById(id).lean().exec();
     if (!item) throw new NotFoundException('Không tìm thấy Workflow Definition.');
-    return this.toResponse(item as StoredWorkflow, await this.formMap([item as StoredWorkflow]));
+    const [forms, requestWorkflowIds] = await Promise.all([
+      this.formMap([item as StoredWorkflow]),
+      this.resolveRequestWorkflowIds([item as StoredWorkflow]),
+    ]);
+    return this.toResponse(item as StoredWorkflow, forms, true, requestWorkflowIds);
   }
 
   async referenceData() {
-    const [roles, positions, users, departments, activeEmployees] = await Promise.all([
-      this.roles.find({ isActive: true, permissionKeys: 'APPROVALS.APPROVE_ASSIGNED' }).select({ key: 1, name: 1 }).sort({ name: 1 }).lean().exec(),
+    const [roles, positions, users, departments, activeEmployees, approverRoleIds, approverUserIds] = await Promise.all([
+      this.roles.find({ isActive: true, key: { $ne: UserRole.ADMIN } }).select({ key: 1, name: 1, permissionKeys: 1 }).sort({ name: 1 }).lean().exec(),
       this.positions.find({ isActive: true }).select({ code: 1, name: 1 }).sort({ name: 1 }).lean().exec(),
       this.users.find({ isActive: true }).select({ displayName: 1, email: 1, employeeId: 1 }).sort({ email: 1 }).lean().exec(),
       this.departments.find({ isActive: true }).select({ code: 1, name: 1, unitType: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec(),
       this.employees.find({ isActive: true }).select({ fullName: 1, employeeCode: 1 }).sort({ employeeCode: 1, fullName: 1 }).lean().exec(),
+      findApproverEligibleRoleIds(this.roles),
+      findApproverEligibleUserIds(this.roles, this.users),
     ]);
     const employeeMap = new Map(activeEmployees.map((employee) => [employee._id.toString(), employee]));
+    const approverRoleIdSet = new Set(approverRoleIds.map((id) => id.toString()));
+    const approverUserIdSet = new Set(approverUserIds.map((id) => id.toString()));
+    const mappedRoles = roles.map((role) => ({ id: role._id.toString(), key: role.key, name: role.name }));
+    const mappedUsers = users.flatMap((user) => {
+      const employee = user.employeeId ? employeeMap.get(user.employeeId.toString()) : undefined;
+      if (user.employeeId && !employee) return [];
+      return [{ id: user._id.toString(), name: employee?.fullName ?? user.displayName ?? user.email, email: user.email, ...(employee ? { employeeCode: employee.employeeCode } : {}) }];
+    });
     return {
-      roles: roles.map((role) => ({ id: role._id.toString(), key: role.key, name: role.name })),
+      roles: mappedRoles,
+      approverRoles: mappedRoles.filter((role) => approverRoleIdSet.has(role.id)),
       positions: positions.map((position) => ({ id: position._id.toString(), code: position.code, name: position.name })),
       departments: departments.map((department) => ({
         id: department._id.toString(),
@@ -94,26 +124,112 @@ export class WorkflowDefinitionsService {
         employeeCode: employee.employeeCode,
         fullName: employee.fullName,
       })),
-      users: users.flatMap((user) => {
-        const employee = user.employeeId ? employeeMap.get(user.employeeId.toString()) : undefined;
-        if (user.employeeId && !employee) return [];
-        return [{ id: user._id.toString(), name: employee?.fullName ?? user.displayName ?? user.email, email: user.email, ...(employee ? { employeeCode: employee.employeeCode } : {}) }];
-      }),
+      users: mappedUsers,
+      approverUsers: mappedUsers.filter((user) => approverUserIdSet.has(user.id)),
     };
   }
 
+  /** Verifies that roles/users explicitly selected in APPROVAL steps are active and hold APPROVALS.HANDLE. ACTION steps are left unrestricted for CC notifications. */
+  async assertApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[]): Promise<void> {
+    const errors = await this.validateApprovalStepAssigneesAuthorized(steps);
+    if (!errors.length) return;
+    throw new BadRequestException({
+      code: errors[0]!.code,
+      message: errors[0]!.message,
+      field: errors[0]!.path,
+      errors,
+    });
+  }
+
+  async validateApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[]): Promise<WorkflowGraphValidationError[]> {
+    const approvalSteps = steps.filter((step) => step.type === 'APPROVAL' && step.assigneeRule);
+    if (!approvalSteps.length) return [];
+
+    const roleIdsToCheck = new Set<string>();
+    const userIdsToCheck = new Set<string>();
+    for (const step of approvalSteps) {
+      const rule = step.assigneeRule!;
+      if (rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT') {
+        for (const id of rule.roleIds ?? []) roleIdsToCheck.add(id.toString());
+      } else if (rule.type === 'SPECIFIC_USER') {
+        for (const id of rule.userIds ?? []) userIdsToCheck.add(id.toString());
+      }
+    }
+
+    const errors: WorkflowGraphValidationError[] = [];
+    if (roleIdsToCheck.size > 0 && typeof this.roles?.find === 'function') {
+      const eligibleRoles = await this.roles
+        .find({
+          _id: { $in: [...roleIdsToCheck].map((id) => new Types.ObjectId(id)) },
+          isActive: true,
+          permissionKeys: APPROVAL_HANDLE_PERMISSION,
+        })
+        .select({ _id: 1 })
+        .lean()
+        .exec();
+      const eligibleRoleSet = new Set(eligibleRoles.map((role) => role._id.toString()));
+      for (const step of approvalSteps) {
+        const rule = step.assigneeRule!;
+        if (rule.type !== 'ROLE' && rule.type !== 'ROLE_IN_REQUESTER_DEPARTMENT') continue;
+        const missingPermission = (rule.roleIds ?? []).some((id) => !eligibleRoleSet.has(id.toString()));
+        if (missingPermission) {
+          errors.push({
+            code: 'APPROVER_ROLE_MISSING_PERMISSION',
+            path: `steps.${step.stepKey}.assigneeRule.roleIds`,
+            stepKey: step.stepKey,
+            message: `Vai trò được gán tại bước "${step.name}" phải đang hoạt động và có quyền Phê duyệt phiếu (${APPROVAL_HANDLE_PERMISSION}).`,
+          });
+        }
+      }
+    }
+
+    if (userIdsToCheck.size > 0 && typeof this.users?.find === 'function' && typeof this.roles?.find === 'function') {
+      const eligibleRoleIds = new Set((await findApproverEligibleRoleIds(this.roles)).map((id) => id.toString()));
+      const users = await this.users
+        .find({
+          _id: { $in: [...userIdsToCheck].map((id) => new Types.ObjectId(id)) },
+          isActive: true,
+        })
+        .select({ _id: 1, roleIds: 1 })
+        .lean()
+        .exec();
+      const eligibleUserSet = new Set(
+        users
+          .filter((user) => (user.roleIds ?? []).some((roleId) => eligibleRoleIds.has(roleId.toString())))
+          .map((user) => user._id.toString()),
+      );
+      for (const step of approvalSteps) {
+        const rule = step.assigneeRule!;
+        if (rule.type !== 'SPECIFIC_USER') continue;
+        const missingPermission = (rule.userIds ?? []).some((id) => !eligibleUserSet.has(id.toString()));
+        if (missingPermission) {
+          errors.push({
+            code: 'APPROVER_USER_MISSING_PERMISSION',
+            path: `steps.${step.stepKey}.assigneeRule.userIds`,
+            stepKey: step.stepKey,
+            message: `Người dùng được gán tại bước "${step.name}" phải đang hoạt động và có vai trò được cấp quyền Phê duyệt phiếu (${APPROVAL_HANDLE_PERMISSION}).`,
+          });
+        }
+      }
+    }
+
+    return errors;
+  }
+
   async create(request: RequestWithContext, input: CreateWorkflowDefinitionDto) {
-    const code = input.code.trim().toUpperCase();
-    if (await this.workflows.exists({ code })) throw new ConflictException({ field: 'code', message: 'Mã Workflow đã tồn tại.' });
     const form = await this.requireWorkflowForm(input.formDefinitionId);
+    const code = input.code.trim().toUpperCase();
+    const { version, previousVersionId } = await this.resolveCreateVersion(code, form);
     if (await this.workflows.exists({ formDefinitionId: form._id, status: 'DRAFT' })) {
       throw new ConflictException('Form này đã có một Workflow DRAFT đang được chỉnh sửa.');
     }
-    const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields);
+    const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
+    await this.assertApprovalStepAssigneesAuthorized(compiled.steps);
     try {
       const item = await this.workflows.create({
         code,
-        version: 1,
+        version,
+        ...(previousVersionId ? { previousVersionId } : {}),
         name: input.name.trim(),
         description: input.description?.trim(),
         formDefinitionId: form._id,
@@ -146,7 +262,8 @@ export class WorkflowDefinitionsService {
     if (input.bpmnXml !== undefined) {
       const form = await this.forms.findById(current.formDefinitionId).select({ fields: 1 }).lean().exec();
       if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
-      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields);
+      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
+      await this.assertApprovalStepAssigneesAuthorized(compiled.steps);
       update.bpmnXml = input.bpmnXml;
       update.startStepKey = compiled.startStepKey;
       update.steps = compiled.steps;
@@ -167,6 +284,96 @@ export class WorkflowDefinitionsService {
     return this.toResponse(updated, await this.formMap([updated as StoredWorkflow]));
   }
 
+  async revertToDraft(request: RequestWithContext, id: string) {
+    const actorId = this.actorId(request);
+    const updatedWorkflow = await this.inOptionalTransaction(async (session) => {
+      const querySession = session ?? null;
+      const workflow = await this.workflows.findById(id).session(querySession).exec();
+      if (!workflow) throw new NotFoundException('Không tìm thấy Workflow Definition.');
+      if (workflow.status !== 'PUBLISHED') {
+        throw new ConflictException({
+          code: 'WORKFLOW_NOT_PUBLISHED',
+          message: 'Chỉ Workflow đang ở trạng thái PUBLISHED mới có thể thu hồi về nháp để sửa.',
+        });
+      }
+
+      if (await this.requests.exists({
+        $or: [{ workflowDefinitionId: workflow._id }, { formDefinitionId: workflow.formDefinitionId }],
+      }).session(querySession).exec()) {
+        throw new ConflictException({
+          code: 'WORKFLOW_HAS_REQUESTS',
+          message: 'Quy trình hoặc biểu mẫu liên kết đã phát sinh phiếu (bao gồm bản nháp), không thể thu hồi về nháp. Hãy tạo phiên bản mới.',
+        });
+      }
+
+      if (await this.workflows.exists({
+        $or: [{ code: workflow.code }, { formDefinitionId: workflow.formDefinitionId }],
+        status: 'DRAFT',
+        _id: { $ne: workflow._id },
+      }).session(querySession).exec()) {
+        throw new ConflictException({
+          code: 'DRAFT_ALREADY_EXISTS',
+          message: 'Quy trình hoặc biểu mẫu liên kết đã có một phiên bản DRAFT đang chỉnh sửa.',
+        });
+      }
+
+      const form = await this.forms.findById(workflow.formDefinitionId).session(querySession).exec();
+      if (form && form.status === 'PUBLISHED') {
+        if (await this.forms.exists({ code: form.code, status: 'DRAFT', _id: { $ne: form._id } }).session(querySession).exec()) {
+          throw new ConflictException({
+            code: 'DRAFT_ALREADY_EXISTS',
+            message: 'Biểu mẫu liên kết đã có một phiên bản DRAFT đang chỉnh sửa.',
+          });
+        }
+        form.status = 'DRAFT';
+        form.publishedAt = undefined;
+        form.publishedBy = undefined;
+        form.updatedBy = actorId;
+        try {
+          await form.save(session ? { session } : {});
+        } catch (error) {
+          if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
+          throw error;
+        }
+      }
+
+      workflow.status = 'DRAFT';
+      workflow.publishedAt = undefined;
+      workflow.publishedBy = undefined;
+      workflow.updatedBy = actorId;
+      try {
+        await workflow.save(session ? { session } : {});
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
+        throw error;
+      }
+
+      await this.auditLogs.record(request, {
+        action: 'WORKFLOW.REVERTED_TO_DRAFT',
+        description: 'Đã thu hồi Workflow (và Form liên kết nếu đang PUBLISHED) về DRAFT để chỉnh sửa.',
+        outcome: AuditOutcome.SUCCESS,
+        resource: {
+          type: 'WORKFLOW_DEFINITION',
+          id: workflow._id.toString(),
+          code: workflow.code,
+          name: workflow.name,
+        },
+        changes: {
+          before: { status: 'PUBLISHED' },
+          after: { status: 'DRAFT' },
+        },
+        metadata: {
+          version: workflow.version,
+          formDefinitionId: workflow.formDefinitionId.toString(),
+        },
+      }, session);
+
+      return workflow;
+    });
+
+    return this.toResponse(updatedWorkflow, await this.formMap([updatedWorkflow as StoredWorkflow]));
+  }
+
   async clone(request: RequestWithContext, id: string, input: CloneWorkflowDefinitionDto) {
     const source = await this.workflows.findById(id).exec();
     if (!source) throw new NotFoundException('Không tìm thấy Workflow nguồn.');
@@ -178,7 +385,7 @@ export class WorkflowDefinitionsService {
       throw new ConflictException('Form đích đã có một Workflow DRAFT.');
     }
     const latest = await this.workflows.findOne({ code: source.code }).sort({ version: -1 }).select({ version: 1 }).lean().exec();
-    const compiled = this.bpmnCompiler.compileOrThrow(source.bpmnXml ?? '', targetForm.fields);
+    const compiled = this.bpmnCompiler.compileOrThrow(source.bpmnXml ?? '', targetForm.fields, { mode: 'draft' });
     try {
       const cloned = await this.workflows.create({
         code: source.code,
@@ -215,7 +422,21 @@ export class WorkflowDefinitionsService {
     const validatesPersistedXml = input.bpmnXml === undefined;
     const result = this.bpmnCompiler.compile(input.bpmnXml ?? item.bpmnXml ?? '', form.fields);
     if (!result.valid || !result.compiled) return result;
+    const assigneePermissionErrors = await this.validateApprovalStepAssigneesAuthorized(result.compiled.steps);
+    if (assigneePermissionErrors.length) {
+      return {
+        valid: false,
+        errors: assigneePermissionErrors,
+      };
+    }
     if (validatesPersistedXml && (item.startStepKey !== result.compiled.startStepKey || this.stableSerialize(item.steps) !== this.stableSerialize(result.compiled.steps))) {
+      if (item.status === 'DRAFT') {
+        await this.workflows.updateOne(
+          { _id: item._id, status: 'DRAFT' },
+          { $set: { startStepKey: result.compiled.startStepKey, steps: result.compiled.steps } },
+        ).exec();
+        return result;
+      }
       return {
         valid: false,
         errors: [{
@@ -243,6 +464,36 @@ export class WorkflowDefinitionsService {
     return { id: item._id.toString() };
   }
 
+  private async resolveCreateVersion(
+    code: string,
+    form: StoredWorkflowForm,
+  ): Promise<{ version: number; previousVersionId?: Types.ObjectId }> {
+    const existing = await this.workflows
+      .find({ code })
+      .select({ _id: 1, version: 1, status: 1, formDefinitionId: 1 })
+      .sort({ version: -1 })
+      .lean()
+      .exec();
+    if (!existing.length) return { version: 1 };
+    if (existing.some((item) => item.status === 'DRAFT')) {
+      throw new ConflictException({ field: 'code', message: 'Mã Workflow này đang có một phiên bản DRAFT.' });
+    }
+    const linkedFormIds = [...new Set(existing.map((item) => item.formDefinitionId.toString()))];
+    const linkedForms = await this.forms
+      .find({ _id: { $in: linkedFormIds } })
+      .select({ code: 1 })
+      .lean()
+      .exec();
+    if (linkedForms.length !== linkedFormIds.length || linkedForms.some((item) => item.code !== form.code)) {
+      throw new ConflictException({ field: 'code', message: 'Mã Workflow đã tồn tại.' });
+    }
+    const latest = existing[0]!;
+    return {
+      version: Math.max(latest.version + 1, form.version),
+      previousVersionId: latest._id,
+    };
+  }
+
   private async requireWorkflowForm(id: string): Promise<StoredWorkflowForm> {
     const form = await this.forms.findById(id).select({ code: 1, name: 1, version: 1, status: 1, fields: 1 }).lean().exec();
     if (!form) throw new NotFoundException('Không tìm thấy Form Definition.');
@@ -259,10 +510,14 @@ export class WorkflowDefinitionsService {
     if (item.status !== 'DRAFT') throw new ConflictException({ code: 'WORKFLOW_NOT_EDITABLE', message: 'Chỉ Workflow DRAFT mới được chỉnh sửa hoặc xóa.' });
   }
 
-  private async throwConcurrentOrState(id: Types.ObjectId): Promise<never> {
-    const latest = await this.workflows.findById(id).select({ status: 1 }).lean().exec();
+  private async throwConcurrentOrState(
+    id: Types.ObjectId,
+    expectedStatus: WorkflowDefinition['status'] = 'DRAFT',
+    session?: ClientSession,
+  ): Promise<never> {
+    const latest = await this.workflows.findById(id).select({ status: 1 }).session(session ?? null).lean().exec();
     if (!latest) throw new NotFoundException('Không tìm thấy Workflow Definition.');
-    if (latest.status !== 'DRAFT') throw new ConflictException({ code: 'WORKFLOW_NOT_EDITABLE', message: 'Workflow đã rời trạng thái DRAFT.' });
+    if (latest.status !== expectedStatus) throw new ConflictException({ code: 'WORKFLOW_NOT_EDITABLE', message: 'Trạng thái Workflow đã thay đổi.' });
     throw new ConflictException({ code: 'CONCURRENT_MODIFICATION', message: 'Workflow vừa được cập nhật ở nơi khác. Vui lòng tải lại.' });
   }
 
@@ -272,7 +527,12 @@ export class WorkflowDefinitionsService {
     return new Map(forms.map((form) => [form._id.toString(), form as StoredForm]));
   }
 
-  private toResponse(item: StoredWorkflow | WorkflowDefinitionDocument, forms: ReadonlyMap<string, StoredForm>, includeBpmnXml = true) {
+  private toResponse(
+    item: StoredWorkflow | WorkflowDefinitionDocument,
+    forms: ReadonlyMap<string, StoredForm>,
+    includeBpmnXml = true,
+    requestWorkflowIds: ReadonlySet<string> = new Set(),
+  ) {
     const formId = item.formDefinitionId.toString();
     const form = forms.get(formId);
     return {
@@ -281,13 +541,49 @@ export class WorkflowDefinitionsService {
       name: item.name, ...(item.description ? { description: item.description } : {}),
       formDefinitionId: formId,
       ...(form ? { formDefinition: { id: form._id.toString(), code: form.code, name: form.name, version: form.version, status: form.status } } : {}),
-      status: item.status, ...(includeBpmnXml ? { bpmnXml: item.bpmnXml ?? '' } : {}), startStepKey: item.startStepKey, steps: item.steps,
+      status: item.status,
+      hasRequests: item.status === 'PUBLISHED' ? requestWorkflowIds.has(item._id.toString()) : false,
+      ...(includeBpmnXml ? { bpmnXml: item.bpmnXml ?? '' } : {}), startStepKey: item.startStepKey, steps: item.steps,
       createdBy: item.createdBy.toString(),
       ...(item.updatedBy ? { updatedBy: item.updatedBy.toString() } : {}),
       ...(item.publishedBy ? { publishedBy: item.publishedBy.toString() } : {}),
       ...(item.publishedAt ? { publishedAt: item.publishedAt } : {}),
       createdAt: item.createdAt, updatedAt: item.updatedAt,
     };
+  }
+
+  private async resolveRequestWorkflowIds(
+    items: readonly Pick<StoredWorkflow, '_id' | 'formDefinitionId' | 'status'>[],
+  ): Promise<Set<string>> {
+    const published = items.filter((item) => item.status === 'PUBLISHED');
+    if (!published.length) return new Set();
+    const workflowIds = published.map((item) => item._id);
+    const formIds = [...new Set(published.map((item) => item.formDefinitionId))];
+    const [matchedWorkflows, matchedForms] = await Promise.all([
+      this.requests.distinct('workflowDefinitionId', { workflowDefinitionId: { $in: workflowIds } }).exec(),
+      this.requests.distinct('formDefinitionId', { formDefinitionId: { $in: formIds } }).exec(),
+    ]);
+    const wfSet = new Set(matchedWorkflows.map((id) => id.toString()));
+    const formSet = new Set(matchedForms.map((id) => id.toString()));
+    return new Set(
+      published
+        .filter((item) => wfSet.has(item._id.toString()) || formSet.has(item.formDefinitionId.toString()))
+        .map((item) => item._id.toString()),
+    );
+  }
+
+  private async inOptionalTransaction<T>(work: (session?: ClientSession) => Promise<T>): Promise<T> {
+    if (!this.connection?.startSession) return work(undefined);
+    const session = await this.connection.startSession();
+    try {
+      let result: T | undefined;
+      await session.withTransaction(async () => {
+        result = await work(session);
+      });
+      return result as T;
+    } finally {
+      await session.endSession();
+    }
   }
 
   private actorId(request: RequestWithContext): Types.ObjectId {
@@ -315,6 +611,6 @@ export class WorkflowDefinitionsService {
     const record = value as Record<string, unknown>;
     const toJson = record.toJSON;
     if (typeof toJson === 'function') return this.stableSerialize(toJson.call(value));
-    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${this.stableSerialize(record[key])}`).join(',')}}`;
+    return `{${Object.keys(record).filter((key) => record[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${this.stableSerialize(record[key])}`).join(',')}}`;
   }
 }

@@ -24,12 +24,16 @@ const statusOptions = [
 ]
 
 export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: WorkflowBuilderCatalogPageProps) {
+  const initialStatus = (() => {
+    const raw = new URLSearchParams(window.location.search).get('status')
+    return raw && definitionStatuses.includes(raw as DefinitionStatus) ? (raw as DefinitionStatus) : ''
+  })()
   const [items, setItems] = useState<WorkflowDefinition[]>([])
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
-  const [isFilterOpen, setIsFilterOpen] = useState(false)
+  const [isFilterOpen, setIsFilterOpen] = useState(Boolean(initialStatus))
   const [isStatusSelectOpen, setIsStatusSelectOpen] = useState(false)
-  const [status, setStatus] = useState<DefinitionStatus | ''>('')
+  const [status, setStatus] = useState<DefinitionStatus | ''>(initialStatus)
   const [sortBy, setSortBy] = useState<WorkflowDefinitionSortField>('updatedAt')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
   const [hasUserSorted, setHasUserSorted] = useState(false)
@@ -87,17 +91,9 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
   }
 
   function refresh() {
-    setSearchInput('')
-    setSearch('')
-    setStatus('')
-    setSortBy('updatedAt')
-    setSortOrder('desc')
-    setHasUserSorted(false)
-    setIsFilterOpen(false)
+    setSearch(searchInput.trim())
     setIsStatusSelectOpen(false)
-    setPage(1)
     setIsRefreshing(true)
-    setIsLoading(true)
     setReloadVersion((value) => value + 1)
   }
 
@@ -113,11 +109,11 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
   }
 
   return <>
-    <PageHeader className="catalog-page-header" title="Workflow Builder" actions={canCreate ? <button className="primary-button compact-button" type="button" onClick={onCreate}>Tạo Workflow</button> : undefined} />
+    <PageHeader className="catalog-page-header" title="Quản lý quy trình" actions={canCreate ? <button className="primary-button compact-button" type="button" onClick={onCreate}>Tạo quy trình</button> : undefined} />
     <SurfaceCard className="master-data-section workflow-builder-catalog">
       <ListToolbar><div className="catalog-toolbar-main">
         <div className="catalog-search-row">
-          <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} placeholder="Mã, tên Workflow hoặc Form" onChange={(event) => { setSearchInput(event.target.value); setIsLoading(true) }} />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa tìm kiếm" onClick={clearSearch}>×</button>}</span></label>
+          <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} placeholder="Mã, tên quy trình hoặc biểu mẫu" onChange={(event) => { setSearchInput(event.target.value); setIsLoading(true) }} />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa tìm kiếm" onClick={clearSearch}>×</button>}</span></label>
           <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setIsStatusSelectOpen(false) }}>
             <svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg>
             <span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>
@@ -125,10 +121,12 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
           </button>
           <button className="secondary-button catalog-refresh-button" type="button" disabled={isLoading || isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
         </div>
-        <AdvancedFilterPanel id="workflow-builder-filters" label="Bộ lọc danh sách Workflow" isOpen={isFilterOpen}>
-          <div className="advanced-filter-content master-filter-content form-builder-filter-content">
-            <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái Workflow" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatus | ''); setPage(1); setIsLoading(true) }} /></label>
-            {activeFilterCount > 0 && <button className="secondary-button compact-button form-builder-reset-filter-btn" type="button" onClick={resetFilters}>Xóa bộ lọc</button>}
+        <AdvancedFilterPanel id="workflow-builder-filters" label="Bộ lọc danh sách quy trình" isOpen={isFilterOpen}>
+          <div className="advanced-filter-content">
+            <div className="advanced-filter-fields">
+              <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái quy trình" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatus | ''); setPage(1); setIsLoading(true) }} /></label>
+            </div>
+            {activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}
           </div>
         </AdvancedFilterPanel>
       </div></ListToolbar>
@@ -139,14 +137,14 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
           <th>Biểu mẫu</th>
           <SortableTableHeader column="version" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Phiên bản</SortableTableHeader>
           <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
-        </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy Workflow phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
+        </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy quy trình phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
           <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.code}</button></td>
           <td><strong>{item.name}</strong></td>
           <td>{item.formDefinition ? <><strong>{item.formDefinition.name}</strong><small className="workflow-form-code">{`${item.formDefinition.code} · v${item.formDefinition.version}`}</small></> : '—'}</td>
           <td>v{item.version}</td>
           <td><DefinitionStatusBadge status={item.status} /></td>
         </tr>)}</tbody></DataTable>
-        <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setIsLoading(true); setPage((value) => Math.max(1, value - 1)) }} onNext={() => { setIsLoading(true); setPage((value) => Math.min(totalPages, value + 1)) }} onPageChange={(value) => { setIsLoading(true); setPage(value) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} Workflow`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
+        <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setIsLoading(true); setPage((value) => Math.max(1, value - 1)) }} onNext={() => { setIsLoading(true); setPage((value) => Math.min(totalPages, value + 1)) }} onPageChange={(value) => { setIsLoading(true); setPage(value) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} quy trình`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
       </>}
     </SurfaceCard>
   </>

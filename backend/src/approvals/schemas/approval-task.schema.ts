@@ -59,5 +59,6 @@ ApprovalTaskSchema.pre('validate', function validateTaskState() {
 });
 ApprovalTaskSchema.index({ requestId: 1, stepKey: 1, stepRunNo: 1, assigneeUserId: 1 }, { unique: true });
 ApprovalTaskSchema.index({ assigneeUserId: 1, status: 1, assignedAt: -1 });
+ApprovalTaskSchema.index({ assigneeUserId: 1, requestId: 1, status: 1 });
 ApprovalTaskSchema.index({ requestId: 1, stepRunNo: 1, status: 1 });
 ApprovalTaskSchema.index({ status: 1, dueAt: 1, slaReminderSentAt: 1 });

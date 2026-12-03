@@ -1,11 +1,12 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { randomUUID } from 'node:crypto';
-import { ClientSession, Model } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import type { QueryFilter } from 'mongoose';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
+import { Request } from '../requests/schemas/request.schema.js';
 import type { SafeUser } from '../users/users.service.js';
 import { ListAuditLogsDto } from './dto/list-audit-logs.dto.js';
 import { ListAuditActorsDto } from './dto/list-audit-actors.dto.js';
@@ -103,7 +104,10 @@ export interface AuditActorOption {
 export class AuditLogService {
   private readonly logger = new Logger(AuditLogService.name);
 
-  constructor(@InjectModel(AuditLog.name) private readonly auditLogModel: Model<AuditLog>) {}
+  constructor(
+    @InjectModel(AuditLog.name) private readonly auditLogModel: Model<AuditLog>,
+    @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
+  ) {}
 
   async record(
     request: RequestWithContext,
@@ -180,10 +184,51 @@ export class AuditLogService {
       this.auditLogModel.countDocuments(filter).exec(),
     ]);
 
+    const enriched = await this.enrichRequestMetadata(data);
+
     return {
-      data,
+      data: enriched,
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
+  }
+
+  private async enrichRequestMetadata<T extends { metadata?: Record<string, unknown> }>(
+    logs: T[],
+  ): Promise<T[]> {
+    if (!this.requestModel || logs.length === 0) return logs;
+    const requestIdsToFetch = [...new Set(
+      logs.flatMap((log) => {
+        const requestId = typeof log.metadata?.requestId === 'string' ? log.metadata.requestId : undefined;
+        const hasNo = typeof log.metadata?.requestNo === 'string' && log.metadata.requestNo.trim().length > 0;
+        const hasTitle = typeof log.metadata?.requestTitle === 'string' && log.metadata.requestTitle.trim().length > 0;
+        return requestId && (!hasNo || !hasTitle) && Types.ObjectId.isValid(requestId)
+          ? [requestId]
+          : [];
+      }),
+    )];
+    if (!requestIdsToFetch.length) return logs;
+
+    const requests = await this.requestModel
+      .find({ _id: { $in: requestIdsToFetch.map((id) => new Types.ObjectId(id)) } })
+      .select({ requestNo: 1, title: 1 })
+      .lean()
+      .exec();
+    const requestById = new Map(
+      requests.map((item) => [item._id.toString(), { requestNo: item.requestNo, requestTitle: item.title }]),
+    );
+    return logs.map((log) => {
+      const requestId = typeof log.metadata?.requestId === 'string' ? log.metadata.requestId : undefined;
+      const summary = requestId ? requestById.get(requestId) : undefined;
+      if (!summary) return log;
+      return {
+        ...log,
+        metadata: {
+          ...log.metadata,
+          requestNo: log.metadata?.requestNo ?? summary.requestNo,
+          requestTitle: log.metadata?.requestTitle ?? summary.requestTitle,
+        },
+      };
+    });
   }
 
   async findActorOptions(query: ListAuditActorsDto): Promise<AuditActorOption[]> {
@@ -231,7 +276,7 @@ export class AuditLogService {
       ORGANIZATION: ['DEPARTMENT'],
       JOB_TITLE: ['POSITION'],
       WORKSPACE: ['WORKSPACE_MODULE'],
-      WORKFLOW_FORM: ['FORM_DEFINITION', 'FORM_GROUP', 'WORKFLOW_DEFINITION', 'REQUEST', 'APPROVAL_TASK', 'FILE'],
+      WORKFLOW_FORM: ['FORM_DEFINITION', 'FORM_GROUP', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE', 'REQUEST', 'APPROVAL_TASK', 'FILE'],
     };
     const types = module ? resourceTypes[module] : undefined;
     return types ? { 'resource.type': { $in: types } } : undefined;
@@ -239,7 +284,7 @@ export class AuditLogService {
 
   private actionGroupFilter(actionGroup?: string): QueryFilter<AuditLog> | undefined {
     const patterns: Record<string, RegExp> = {
-      LOGIN_LOGOUT: /^USER\.(?:LOGIN|LOGOUT)/,
+      LOGIN_LOGOUT: /^(?:USER|AUTH)\.(?:LOGIN|LOGOUT)/,
       CREATE: /\.(?:CREATED|CLONED|DUPLICATED)$/,
       UPDATE: /\.(?:UPDATED|STATUS_CHANGED|ACTIVATED|DEACTIVATED|GROUP_CHANGED|AVATAR_UPDATED|AVATAR_REMOVED|PASSWORD_CHANGED|PASSWORD_RESET_SUCCEEDED|EMPLOYEE_LINKED|EMPLOYEE_UNLINKED|ROLES_ADDED|ROLES_REMOVED|POSITIONS_ADDED|POSITION_ASSIGNED|POSITIONS_ASSIGNED|POSITIONS_APPLIED)$/,
       DELETE: /\.(?:DELETED|REMOVED|VOIDED)$/,
@@ -287,8 +332,12 @@ export class AuditLogService {
   }
 
   private shouldSkipRequest(request: RequestWithContext): boolean {
+    const method = request.method?.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+      return true;
+    }
     const path = request.originalUrl?.split('?')[0]?.replace(/\/+$/, '');
-    return request.method?.toUpperCase() === 'POST'
+    return method === 'POST'
       && (path === '/api/auth/refresh' || path === '/auth/refresh');
   }
 

@@ -196,9 +196,47 @@ describe('WorkflowGraphValidatorService', () => {
         actionConfig: {
           actionType: 'BALANCE_DEDUCT',
           fieldKey: 'so_ngay_nghi',
-          allowNegative: false,
         },
         onNextStepKey: 'ACTION_NOTIFY',
+      }),
+    );
+  });
+
+  it('allows BALANCE_DEDUCT without fieldKey in draft mode, but blocks it in publish mode pointing to the ACTION element', () => {
+    const compiler = new BpmnWorkflowCompilerService(validator);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="${WORKFLOW_BPMN_EXTENSION_NAMESPACE}" id="Defs_DraftDeduct">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:serviceTask id="ServiceTask_Deduct" name="Trừ quỹ ngày phép năm">
+      <bpmn:extensionElements>
+        <wf:action stepKey="ACTION_DEDUCT" actionType="BALANCE_DEDUCT" nextFlow="Flow_2" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="End_1" name="Hoàn tất">
+      <bpmn:extensionElements>
+        <wf:end stepKey="END_APPROVED" endResult="APPROVED" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="ServiceTask_Deduct" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="ServiceTask_Deduct" targetRef="End_1" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const draftResult = compiler.compile(xml, [], { mode: 'draft' });
+    expect(draftResult.valid).toBe(true);
+
+    const publishResult = compiler.compile(xml, [], { mode: 'publish' });
+    expect(publishResult.valid).toBe(false);
+    expect(publishResult.errors[0]).toEqual(
+      expect.objectContaining({
+        code: 'ACTION_FIELD_REQUIRED',
+        elementId: 'ServiceTask_Deduct',
       }),
     );
   });
@@ -261,5 +299,247 @@ describe('WorkflowGraphValidatorService', () => {
         onFalseStepKey: 'END_REJECTED',
       }),
     );
+  });
+
+  it('given a BPMN Approval node with allowRevision=false, when compiled without revisionFlow, then allowRevision=false is preserved and legacy statusLabel is omitted', () => {
+    const compiler = new BpmnWorkflowCompilerService(new WorkflowGraphValidatorService());
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="https://workflow-erp.local/schema/bpmn/1.0" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:userTask id="Task_1" name="Giám đốc duyệt">
+      <bpmn:extensionElements>
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="false" statusLabel="Chờ Giám đốc chốt" assigneeRuleType="COMPANY_MANAGER" includeInactive="false" nextFlow="Flow_2" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_1" name="Kết quả duyệt?">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="CONDITION_1" source="APPROVAL_OUTCOME" fieldKey="decision" operator="EQUALS" valueJson="&quot;APPROVED&quot;" trueFlow="Flow_3" falseFlow="Flow_4" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Approved" name="Đã phê duyệt"><bpmn:extensionElements><wf:end stepKey="END_APPROVED" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_3</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="End_Rejected" name="Đã từ chối"><bpmn:extensionElements><wf:end stepKey="END_REJECTED" endResult="REJECTED" /></bpmn:extensionElements><bpmn:incoming>Flow_4</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="Gateway_1" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_1" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Gateway_1" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const result = compiler.compile(xml, []);
+
+    expect(result.valid).toBe(true);
+    expect(result.compiled?.steps[0]).toEqual(
+      expect.objectContaining({
+        stepKey: 'APPROVAL_1',
+        allowRevision: false,
+      }),
+    );
+    expect(result.compiled?.steps[0]?.statusLabel).toBeUndefined();
+  });
+
+  it('given allowRevision=false together with revisionFlow, when compiled, then validation rejects the conflicting revisionFlow', () => {
+    const compiler = new BpmnWorkflowCompilerService(new WorkflowGraphValidatorService());
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="https://workflow-erp.local/schema/bpmn/1.0" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:userTask id="Task_1" name="Giám đốc duyệt">
+      <bpmn:extensionElements>
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="false" assigneeRuleType="COMPANY_MANAGER" includeInactive="false" nextFlow="Flow_2" revisionFlow="Flow_Rev" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:incoming>Flow_Rev</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Rev</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_1" name="Kết quả duyệt?">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="CONDITION_1" source="APPROVAL_OUTCOME" fieldKey="decision" operator="EQUALS" valueJson="&quot;APPROVED&quot;" trueFlow="Flow_3" falseFlow="Flow_4" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Approved" name="Đã phê duyệt"><bpmn:extensionElements><wf:end stepKey="END_APPROVED" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_3</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="End_Rejected" name="Đã từ chối"><bpmn:extensionElements><wf:end stepKey="END_REJECTED" endResult="REJECTED" /></bpmn:extensionElements><bpmn:incoming>Flow_4</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="Gateway_1" />
+    <bpmn:sequenceFlow id="Flow_Rev" sourceRef="Task_1" targetRef="Task_1" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_1" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Gateway_1" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const result = compiler.compile(xml, []);
+
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((error) => error.code === 'BPMN_REVISION_FLOW_NOT_ALLOWED')).toBe(true);
+  });
+
+  it('given dueInHours on a BPMN Approval node, when compiled with decimal or > 720 hours then rejected, and <= 720 integer succeeds', () => {
+    const compiler = new BpmnWorkflowCompilerService(new WorkflowGraphValidatorService());
+    const buildXml = (dueInHours: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="https://workflow-erp.local/schema/bpmn/1.0" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:userTask id="Task_1" name="Duyệt">
+      <bpmn:extensionElements>
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="false" dueInHours="${dueInHours}" assigneeRuleType="COMPANY_MANAGER" includeInactive="false" nextFlow="Flow_2" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Approved" name="Đã phê duyệt"><bpmn:extensionElements><wf:end stepKey="END_APPROVED" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="End_Approved" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const decimalResult = compiler.compile(buildXml('7.8'), []);
+    expect(decimalResult.valid).toBe(false);
+    expect(decimalResult.errors.some((error) => error.code === 'BPMN_METADATA_INTEGER_INVALID')).toBe(true);
+
+    const overMaxResult = compiler.compile(buildXml('721'), []);
+    expect(overMaxResult.valid).toBe(false);
+    expect(overMaxResult.errors.some((error) => error.code === 'BPMN_METADATA_INTEGER_INVALID')).toBe(true);
+
+    const validResult = compiler.compile(buildXml('720'), []);
+    expect(validResult.valid).toBe(true);
+    expect(validResult.compiled?.steps[0]).toEqual(expect.objectContaining({ dueInHours: 720 }));
+  });
+
+  it('given GREATER_THAN_OR_EQUALS and LESS_THAN_OR_EQUALS on a BPMN Condition gateway, when validated with NUMBER vs TEXT field, then ordered numeric field passes and text field fails', () => {
+    const compiler = new BpmnWorkflowCompilerService(new WorkflowGraphValidatorService());
+    const buildXml = (operator: string, fieldKey: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="https://workflow-erp.local/schema/bpmn/1.0" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Gateway_1" name="Kiểm tra ngưỡng">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="CONDITION_1" source="FORM_FIELD" fieldKey="${fieldKey}" operator="${operator}" valueJson="10000000" trueFlow="Flow_2" falseFlow="Flow_3" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Approved" name="Đã phê duyệt"><bpmn:extensionElements><wf:end stepKey="END_APPROVED" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="End_Rejected" name="Đã từ chối"><bpmn:extensionElements><wf:end stepKey="END_REJECTED" endResult="REJECTED" /></bpmn:extensionElements><bpmn:incoming>Flow_3</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Gateway_1" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Gateway_1" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_1" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>`;
+    const fields = [
+      { key: 'amount', label: 'Số tiền', type: 'CURRENCY' },
+      { key: 'reason', label: 'Lý do', type: 'TEXT' },
+    ];
+
+    const gteValid = compiler.compile(buildXml('GREATER_THAN_OR_EQUALS', 'amount'), fields);
+    expect(gteValid.valid).toBe(true);
+
+    const lteValid = compiler.compile(buildXml('LESS_THAN_OR_EQUALS', 'amount'), fields);
+    expect(lteValid.valid).toBe(true);
+
+    const gteInvalidText = compiler.compile(buildXml('GREATER_THAN_OR_EQUALS', 'reason'), fields);
+    expect(gteInvalidText.valid).toBe(false);
+    expect(gteInvalidText.errors.some((error) => error.code === 'CONDITION_OPERATOR_TYPE_MISMATCH')).toBe(true);
+  });
+
+  it('rejects onRevisionStepKey pointing to an END step in both graph validator and BPMN compiler', () => {
+    const graphResult = validator.validate(
+      'APPROVAL_1',
+      [
+        {
+          stepKey: 'APPROVAL_1',
+          name: 'Quản lý duyệt',
+          type: 'APPROVAL',
+          approvalMode: 'ANY',
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          onNextStepKey: 'CONDITION_1',
+          onRevisionStepKey: 'END_APPROVED',
+        },
+        {
+          stepKey: 'CONDITION_1',
+          name: 'Kết quả duyệt?',
+          type: 'CONDITION',
+          condition: {
+            source: 'APPROVAL_OUTCOME',
+            fieldKey: 'decision',
+            operator: 'EQUALS',
+            value: 'APPROVED',
+          },
+          onTrueStepKey: 'END_APPROVED',
+          onFalseStepKey: 'END_REJECTED',
+        },
+        { stepKey: 'END_APPROVED', name: 'Đã duyệt', type: 'END', endResult: 'APPROVED' },
+        { stepKey: 'END_REJECTED', name: 'Từ chối', type: 'END', endResult: 'REJECTED' },
+      ],
+      [],
+    );
+
+    expect(graphResult.valid).toBe(false);
+    expect(graphResult.errors.some((error) => error.code === 'REVISION_TARGET_END_NOT_ALLOWED')).toBe(true);
+
+    const compiler = new BpmnWorkflowCompilerService(validator);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="${WORKFLOW_BPMN_EXTENSION_NAMESPACE}" id="Defs_RevEnd">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:userTask id="Task_1" name="Phê duyệt">
+      <bpmn:extensionElements>
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="COMPANY_MANAGER" includeInactive="false" nextFlow="Flow_2" revisionFlow="Flow_RevEnd" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+      <bpmn:outgoing>Flow_RevEnd</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_1" name="Kết quả duyệt?">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="CONDITION_1" source="APPROVAL_OUTCOME" fieldKey="decision" operator="EQUALS" valueJson="&quot;APPROVED&quot;" trueFlow="Flow_3" falseFlow="Flow_4" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Approved" name="Đã phê duyệt"><bpmn:extensionElements><wf:end stepKey="END_APPROVED" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_3</bpmn:incoming><bpmn:incoming>Flow_RevEnd</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="End_Rejected" name="Đã từ chối"><bpmn:extensionElements><wf:end stepKey="END_REJECTED" endResult="REJECTED" /></bpmn:extensionElements><bpmn:incoming>Flow_4</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Task_1" />
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_1" targetRef="Gateway_1" />
+    <bpmn:sequenceFlow id="Flow_RevEnd" name="Gửi lại" sourceRef="Task_1" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Gateway_1" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Gateway_1" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const compiledResult = compiler.compile(xml, []);
+    expect(compiledResult.valid).toBe(false);
+    expect(compiledResult.errors.some((error) => error.code === 'REVISION_TARGET_END_NOT_ALLOWED')).toBe(true);
+  });
+
+  it('rejects publishing workflows that lack an END node or have dead-end branches not reaching END', () => {
+    const missingEnd = validator.validate(
+      'APPROVAL_1',
+      [
+        {
+          stepKey: 'APPROVAL_1',
+          name: 'Phê duyệt',
+          type: 'APPROVAL',
+          approvalMode: 'ANY',
+          assigneeRule: { type: 'COMPANY_MANAGER', includeInactive: false },
+        },
+      ],
+      [],
+      { mode: 'publish' },
+    );
+
+    expect(missingEnd.valid).toBe(false);
+    expect(missingEnd.errors.some((error) => error.code === 'END_STEP_REQUIRED')).toBe(true);
+    expect(missingEnd.errors.some((error) => error.code === 'PATH_DOES_NOT_REACH_END')).toBe(true);
   });
 });

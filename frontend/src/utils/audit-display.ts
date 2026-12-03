@@ -2,6 +2,7 @@ export interface AuditActorDisplay {
   userId?: string
   fullName?: string
   employeeCode?: string
+  email?: string
   rolesAtTime?: string[]
 }
 
@@ -20,6 +21,8 @@ export interface AuditSentenceInput {
   action: string
   resourceType: string
   resourceName: string
+  resourceCode?: string
+  metadata?: Record<string, unknown>
   actor?: AuditActorDisplay
   actorLabel?: string
   currentUserId?: string
@@ -27,6 +30,7 @@ export interface AuditSentenceInput {
 
 const auditActionPhrases: Record<string, string> = {
   'AUTH.PASSWORD_RESET_SUCCEEDED': 'đã đặt lại mật khẩu của',
+  'AUTH.REGISTER': 'đã đăng ký tài khoản',
   'DEPARTMENT.POSITIONS_ADDED': 'đã gán chức danh cho',
   'DEPARTMENT.POSITION_ASSIGNED': 'đã gán chức danh cho',
   'DEPARTMENT.POSITIONS_ASSIGNED': 'đã gán chức danh cho',
@@ -36,6 +40,8 @@ const auditActionPhrases: Record<string, string> = {
   'DEPARTMENT.POSITION_REMOVED': 'đã gỡ chức danh khỏi',
   'EMPLOYEE.AVATAR_UPDATED': 'đã cập nhật ảnh đại diện của',
   'EMPLOYEE.AVATAR_REMOVED': 'đã xóa ảnh đại diện của',
+  'EMPLOYEE.USER_LINKED': 'đã liên kết tài khoản cho',
+  'EMPLOYEE.USER_UNLINKED': 'đã gỡ liên kết tài khoản khỏi',
   'ROLE.PERMISSIONS_UPDATED': 'đã cập nhật phân quyền của',
   'ROLE.STATUS_CHANGED': 'đã thay đổi trạng thái',
   'USER.PASSWORD_CHANGED': 'đã thay đổi mật khẩu của',
@@ -45,10 +51,16 @@ const auditActionPhrases: Record<string, string> = {
   'USER.ROLES_ADDED': 'đã thêm vai trò cho',
   'USER.ROLES_REMOVED': 'đã gỡ vai trò khỏi',
   CREATED: 'đã tạo',
+  DRAFT_CREATED: 'đã tạo nháp',
   UPDATED: 'đã cập nhật',
   DELETED: 'đã xóa',
   ACTIVATED: 'đã kích hoạt',
+  REACTIVATED: 'đã kích hoạt lại',
   DEACTIVATED: 'đã ngưng hoạt động',
+  PUBLISHED: 'đã công bố',
+  ARCHIVED: 'đã lưu trữ',
+  REVERTED_TO_DRAFT: 'đã thu hồi về nháp',
+  UPLOADED: 'đã tải lên',
   SUBMITTED: 'đã gửi',
   ASSIGNED: 'đã giao phê duyệt cho',
   CONDITION_EVALUATED: 'đã đánh giá điều kiện của',
@@ -56,7 +68,7 @@ const auditActionPhrases: Record<string, string> = {
   APPROVED: 'đã phê duyệt',
   REJECTED: 'đã từ chối',
   REVISION_REQUESTED: 'đã yêu cầu bổ sung',
-  REASSIGNED: 'đã chuyển người phê duyệt của',
+  REASSIGNED: 'đã chuyển giao',
   RESUBMITTED: 'đã gửi lại',
   CANCELLED: 'đã hủy',
   VOIDED: 'đã vô hiệu hóa',
@@ -72,6 +84,8 @@ const auditActionPhrases: Record<string, string> = {
   PASSWORD_RESET_SUCCEEDED: 'đã đặt lại mật khẩu của',
   EMPLOYEE_LINKED: 'đã liên kết hồ sơ nhân viên với',
   EMPLOYEE_UNLINKED: 'đã gỡ liên kết hồ sơ nhân viên khỏi',
+  USER_LINKED: 'đã liên kết tài khoản cho',
+  USER_UNLINKED: 'đã gỡ liên kết tài khoản khỏi',
   ROLES_ADDED: 'đã thêm vai trò cho',
   ROLES_REMOVED: 'đã gỡ vai trò khỏi',
   AVATAR_UPDATED: 'đã cập nhật ảnh đại diện của',
@@ -81,6 +95,7 @@ const auditActionPhrases: Record<string, string> = {
 const auditResourceLabels: Record<string, string> = {
   APPROVAL_TASK: 'nhiệm vụ phê duyệt',
   AUTH_SESSION: 'phiên đăng nhập',
+  DEFINITION_PACKAGE: 'gói biểu mẫu và quy trình',
   DEPARTMENT: 'phòng ban',
   EMPLOYEE: 'nhân viên',
   FILE: 'tệp',
@@ -92,13 +107,14 @@ const auditResourceLabels: Record<string, string> = {
   ROLE: 'vai trò',
   USER: 'tài khoản',
   USER_SESSION: 'phiên đăng nhập',
-  WORKFLOW_DEFINITION: 'workflow',
+  WORKFLOW_DEFINITION: 'quy trình',
   WORKSPACE_MODULE: 'phân hệ',
 }
 
 const auditModuleLabels: Record<string, string> = {
   APPROVAL_TASK: 'Quy trình & Biểu mẫu',
   AUTH_SESSION: 'Xác thực & Tài khoản',
+  DEFINITION_PACKAGE: 'Quy trình & Biểu mẫu',
   DEPARTMENT: 'Cơ cấu tổ chức',
   EMPLOYEE: 'Nhân viên',
   FILE: 'Quy trình & Biểu mẫu',
@@ -128,6 +144,7 @@ const workspaceModuleLabels: Record<string, string> = {
   USERS: 'Tài khoản người dùng',
   WORKFLOW_BUILDER: 'Thiết lập quy trình',
   WORKSPACE_MODULES: 'Không gian làm việc',
+  SYSTEM_SETTINGS: 'Cài đặt hệ thống',
 }
 
 export function auditObjectName(resourceType: string, value: string): string {
@@ -135,7 +152,7 @@ export function auditObjectName(resourceType: string, value: string): string {
   return value.replace(/[A-Z][A-Z0-9_]*/g, (code) => workspaceModuleLabels[code] ?? code)
 }
 
-export function auditResourceLabel(resourceType: string): string {
+function auditResourceLabel(resourceType: string): string {
   const normalized = resourceType.trim().toUpperCase()
   return auditResourceLabels[normalized]
     ?? (normalized.toLocaleLowerCase('vi-VN') || 'đối tượng')
@@ -147,7 +164,7 @@ export function auditModuleLabel(action: string, resourceType: string): string {
   return auditModuleLabels[resourceType.trim().toUpperCase()] ?? 'Hệ thống'
 }
 
-export function auditActorLabel(actor: AuditActorDisplay, currentUserId: string): string {
+function auditActorLabel(actor: AuditActorDisplay, currentUserId: string): string {
   if (actor.userId && actor.userId === currentUserId) return 'Bạn'
   if (actor.fullName) return actor.employeeCode ? `${actor.fullName} (${actor.employeeCode})` : actor.fullName
   return actor.rolesAtTime?.includes('ADMIN')
@@ -157,10 +174,28 @@ export function auditActorLabel(actor: AuditActorDisplay, currentUserId: string)
       : 'Hệ thống'
 }
 
+function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | undefined {
+  const value = metadata?.[key]
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function isTechnicalValue(value: string): boolean {
+  const normalized = value.trim().toLowerCase()
+  return !normalized
+    || normalized === 'unknown'
+    || normalized === 'null'
+    || normalized === 'undefined'
+    || /^[a-f\d]{24}$/i.test(value.trim())
+    || /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.trim())
+    || (/^[A-Za-z0-9_-]+$/.test(value.trim()) && value.trim().length > 32)
+}
+
 export function formatAuditSentence({
   action,
   resourceType,
   resourceName,
+  resourceCode,
+  metadata,
   actor,
   actorLabel,
   currentUserId = '',
@@ -172,35 +207,131 @@ export function formatAuditSentence({
     ?? 'đã thực hiện thao tác với'
   const performer = actorLabel?.trim()
     || (actor ? auditActorLabel(actor, currentUserId) : 'Hệ thống')
-  if (normalizedAction === 'USER.LOGIN_SUCCEEDED') return `${performer} đã đăng nhập vào hệ thống.`
-  if (normalizedAction === 'USER.LOGOUT') return `${performer} đã đăng xuất khỏi hệ thống.`
-  if (normalizedAction === 'USER.LOGIN_FAILED') {
-    return actor?.fullName
-      ? `${performer} đã đăng nhập thất bại.`
-      : 'Phát hiện nỗ lực đăng nhập thất bại.'
+  if (normalizedAction === 'USER.LOGIN_SUCCEEDED' || normalizedAction === 'AUTH.LOGIN_SUCCESS') {
+    return `${performer} đã đăng nhập hệ thống.`
+  }
+  if (normalizedAction === 'USER.LOGOUT' || normalizedAction === 'AUTH.LOGOUT') {
+    return `${performer} đã đăng xuất hệ thống.`
+  }
+  if (normalizedAction === 'USER.LOGIN_FAILED' || normalizedAction === 'AUTH.LOGIN_FAILED') {
+    const attemptedEmail = metadataString(metadata, 'attemptedEmail')
+      || actor?.email?.trim()
+      || (resourceCode?.includes('@') ? resourceCode.trim() : undefined)
+    return attemptedEmail
+      ? `Đăng nhập thất bại với email ${attemptedEmail}.`
+      : 'Đăng nhập thất bại.'
   }
   if (normalizedAction === 'USER.LOGIN_LOCKED') return `Tài khoản của ${performer} đã bị khóa tạm thời do đăng nhập thất bại nhiều lần.`
   if (normalizedAction === 'USER.SESSION_REVOKED') return `Hệ thống đã thu hồi phiên đăng nhập của ${performer}.`
   if (normalizedAction === 'USER.SESSION_EXPIRED') return `Phiên đăng nhập của ${performer} đã hết hạn.`
+  if (normalizedAction === 'USER.PREFERENCES_UPDATED') return `${performer} đã cập nhật tùy chọn cài đặt cá nhân.`
+  if (normalizedAction === 'SYSTEM_SETTING.UPDATED') {
+    const section = !isTechnicalValue(resourceName) ? resourceName.trim() : undefined
+    return section
+      ? `${performer} đã cập nhật cài đặt hệ thống (${section}).`
+      : `${performer} đã cập nhật cài đặt hệ thống.`
+  }
+  if (normalizedAction === 'SYSTEM_SETTING.TEST_EMAIL') {
+    const recipient = metadataString(metadata, 'recipientEmail') || resourceCode
+    return recipient
+      ? `${performer} đã gửi email kiểm tra SMTP tới ${recipient}.`
+      : `${performer} đã gửi email kiểm tra kết nối SMTP.`
+  }
+
+  if (normalizedAction.startsWith('APPROVAL.')) {
+    const approvalVerbMap: Record<string, string> = {
+      APPROVED: 'đã phê duyệt',
+      REJECTED: 'đã từ chối',
+      REVISION_REQUESTED: 'đã yêu cầu bổ sung',
+      RETURNED: 'đã yêu cầu bổ sung',
+      REASSIGNED: 'đã chuyển giao',
+      DELEGATED: 'đã chuyển giao',
+    }
+    const approvalVerb = approvalVerbMap[operation]
+    if (approvalVerb) {
+      const requestTitle = metadataString(metadata, 'requestTitle') || metadataString(metadata, 'requestNo')
+      const stepName = metadataString(metadata, 'stepName')
+        || (!isTechnicalValue(resourceName) ? resourceName.trim() : undefined)
+      if (requestTitle && stepName) {
+        return `${performer} ${approvalVerb} phiếu "${requestTitle.replaceAll('"', "'")}" (bước: ${stepName}).`
+      }
+      if (requestTitle) {
+        return `${performer} ${approvalVerb} phiếu "${requestTitle.replaceAll('"', "'")}".`
+      }
+      if (stepName) {
+        return `${performer} ${approvalVerb} phiếu tại bước "${stepName.replaceAll('"', "'")}".`
+      }
+      return `${performer} ${approvalVerb} phiếu.`
+    }
+  }
 
   const objectName = resourceName.trim()
-  const isTechnicalIdentifier = !objectName
-    || objectName.toLowerCase() === 'unknown'
-    || /^[a-f\d]{24}$/i.test(objectName)
-    || /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(objectName)
-    || (/^[A-Za-z0-9_-]+$/.test(objectName) && objectName.length > 32)
   const objectLabel = auditResourceLabel(resourceType)
-  return isTechnicalIdentifier
+  return isTechnicalValue(objectName)
     ? `${performer} ${phrase} ${objectLabel}.`
     : `${performer} ${phrase} ${objectLabel} "${objectName.replaceAll('"', "'")}".`
 }
 
+export interface AuditSentenceParts {
+  prefix: string
+  actor: string
+  suffix: string
+}
+
+export function formatAuditSentenceParts(input: AuditSentenceInput): AuditSentenceParts {
+  const sentence = formatAuditSentence(input)
+  const performer = input.actorLabel?.trim()
+    || (input.actor ? auditActorLabel(input.actor, input.currentUserId ?? '') : 'Hệ thống')
+  if (!performer) {
+    return { prefix: '', actor: '', suffix: sentence }
+  }
+  const index = sentence.indexOf(performer)
+  if (index === -1) {
+    return { prefix: '', actor: '', suffix: sentence }
+  }
+  return {
+    prefix: sentence.slice(0, index),
+    actor: performer,
+    suffix: sentence.slice(index + performer.length),
+  }
+}
+
 export function auditValue(value: unknown): string {
-  if (value === undefined || value === null || value === '') return 'Chưa cập nhật'
+  if (value === undefined || value === null || value === '' || value === 'null' || value === 'undefined') {
+    return 'Chưa cập nhật'
+  }
+  if (value === 'unknown') return 'Không xác định'
   if (typeof value === 'string') return `“${value}”`
   if (typeof value === 'number') return String(value)
   if (typeof value === 'boolean') return value ? 'Có' : 'Không'
   return 'Đã cập nhật'
+}
+
+function areAuditValuesEqual(before: unknown, after: unknown): boolean {
+  if (Object.is(before, after)) return true
+  if (Array.isArray(before) && Array.isArray(after)) {
+    return before.length === after.length && before.every((item, index) => areAuditValuesEqual(item, after[index]))
+  }
+  if (
+    before &&
+    after &&
+    typeof before === 'object' &&
+    typeof after === 'object' &&
+    !Array.isArray(before) &&
+    !Array.isArray(after)
+  ) {
+    const beforeRecord = before as Record<string, unknown>
+    const afterRecord = after as Record<string, unknown>
+    const beforeKeys = Object.keys(beforeRecord)
+    const afterKeys = Object.keys(afterRecord)
+    return (
+      beforeKeys.length === afterKeys.length &&
+      beforeKeys.every(
+        (key) => Object.prototype.hasOwnProperty.call(afterRecord, key) && areAuditValuesEqual(beforeRecord[key], afterRecord[key]),
+      )
+    )
+  }
+  return false
 }
 
 export function auditChangeDetails(changes: AuditChangesDisplay | undefined, fields: AuditFieldDisplay[]): string[] {
@@ -208,7 +339,7 @@ export function auditChangeDetails(changes: AuditChangesDisplay | undefined, fie
   return fields.flatMap((field) => {
     const before = changes.before?.[field.key]
     const after = changes.after?.[field.key]
-    if (Object.is(before, after)) return []
+    if (areAuditValuesEqual(before, after)) return []
     const format = field.format ?? auditValue
     return [`${field.label}: ${format(before)} → ${format(after)}`]
   })

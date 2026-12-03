@@ -7,6 +7,7 @@ import { Role, RoleSchema } from '../roles/schemas/role.schema.js';
 import { UserSession, UserSessionSchema } from '../auth/schemas/user-session.schema.js';
 import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Position, PositionSchema } from '../positions/schemas/position.schema.js';
+import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { UsersController } from './users.controller.js';
 import { User, UserSchema } from './schemas/user.schema.js';
 import { UsersService } from './users.service.js';
@@ -22,6 +23,7 @@ import { UsersService } from './users.service.js';
       { name: UserSession.name, schema: UserSessionSchema },
       { name: Department.name, schema: DepartmentSchema },
       { name: Position.name, schema: PositionSchema },
+      { name: Request.name, schema: RequestSchema },
     ]),
   ],
   controllers: [UsersController],

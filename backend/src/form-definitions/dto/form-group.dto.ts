@@ -39,6 +39,12 @@ export class CreateFormGroupDto {
 }
 
 export class UpdateFormGroupDto {
+  @ApiPropertyOptional({ example: 'HUMAN_RESOURCES', pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 80 })
+  @IsOptional()
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
+  @IsString() @IsNotEmpty() @MaxLength(80) @Matches(/^[A-Z][A-Z0-9_]*$/)
+  code?: string;
+
   @ApiPropertyOptional({ example: 'Nhân sự', maxLength: 160 })
   @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(160)
   name?: string;

@@ -1,4 +1,4 @@
-export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'SYSTEM'] as const
+export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM'] as const
 
 export type NotificationType = (typeof notificationTypes)[number]
 export const notificationTargetTypes = ['PERSONAL', 'BROADCAST'] as const
@@ -35,11 +35,19 @@ export interface NotificationRecord {
 
 export interface CreateNotificationInput {
   userId?: string
+  userIds?: string[]
   type: NotificationType
   title: string
   description: string
   link?: string
   dedupeKey?: string
+}
+
+export interface NotificationRecipientOption {
+  id: string
+  fullName: string
+  email: string
+  employeeCode?: string
 }
 
 export interface SystemNotification {

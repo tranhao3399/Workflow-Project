@@ -24,7 +24,13 @@ export class PermissionGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!requirements?.length && !bodyRequirements) return true;
+    if (!requirements?.length && !bodyRequirements) {
+      const request = context.switchToHttp().getRequest<RequestWithContext>();
+      if (!request.effectivePermissionKeys && request.user?.permissionKeys) {
+        request.effectivePermissionKeys = [...request.user.permissionKeys];
+      }
+      return true;
+    }
 
     const request = context.switchToHttp().getRequest<RequestWithContext>();
     const userId = request.user?.id;

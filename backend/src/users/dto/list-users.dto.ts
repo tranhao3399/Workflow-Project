@@ -1,6 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import { UserRole } from '../enums/user-role.enum.js';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export const userSortFields = ['createdAt', 'email', 'employeeCode', 'fullName', 'status'] as const;
 export type UserSortField = (typeof userSortFields)[number];
@@ -12,13 +11,20 @@ export class ListUsersDto {
   search?: string;
 
   @IsOptional()
-  @IsEnum(UserRole)
-  role?: UserRole;
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
+  @IsString()
+  @MaxLength(80)
+  role?: string;
 
   @IsOptional()
   @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  hasEmployee?: boolean;
 
   @IsOptional()
   @IsIn(userSortFields)

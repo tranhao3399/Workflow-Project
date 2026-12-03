@@ -7,47 +7,68 @@ import type { RequestWithContext } from '../common/http/request-context.interfac
 import { UserRole } from '../users/enums/user-role.enum.js';
 import { User } from '../users/schemas/user.schema.js';
 import { CreateRoleDto, ListRolesDto, UpdateRoleDto } from './dto/role.dto.js';
-import { ALL_PERMISSION_KEYS, PERMISSION_KEYS, PERMISSION_REGISTRY } from './permission-registry.js';
+import { ALL_PERMISSION_KEYS, APPROVAL_HANDLE_PERMISSION, PERMISSION_KEYS, PERMISSION_REGISTRY } from './permission-registry.js';
 import { Role, RoleDocument } from './schemas/role.schema.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
 
-const BASE_REQUEST_PERMISSION_KEYS = [
-  'REQUESTS.VIEW_OWN',
-  'REQUESTS.CREATE',
-  'REQUESTS.UPDATE_OWN_DRAFT',
-  'REQUESTS.DELETE_OWN_DRAFT',
-  'REQUESTS.SUBMIT',
-  'REQUESTS.CANCEL_OWN',
-] as const;
-
-const STANDARD_SYSTEM_ROLE_KEYS = [
-  UserRole.EMPLOYEE,
+const APPROVER_SYSTEM_ROLE_KEYS = [
   UserRole.MANAGER,
   UserRole.ACCOUNTANT,
   UserRole.DIRECTOR,
 ] as const;
 
 const ROLE_SEEDS: Array<Pick<Role, 'key' | 'name' | 'permissionKeys' | 'isSystem' | 'isActive'>> = [
-  { key: UserRole.EMPLOYEE, name: 'Nhân viên', permissionKeys: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW', ...BASE_REQUEST_PERMISSION_KEYS], isSystem: true, isActive: true },
-  { key: UserRole.MANAGER, name: 'Quản lý', permissionKeys: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW', ...BASE_REQUEST_PERMISSION_KEYS, 'REQUESTS.VIEW_SCOPE', 'EMPLOYEE.VIEW', 'APPROVALS.VIEW_ASSIGNED', 'APPROVALS.APPROVE_ASSIGNED'], isSystem: true, isActive: true },
-  { key: UserRole.ACCOUNTANT, name: 'Kế toán', permissionKeys: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW', ...BASE_REQUEST_PERMISSION_KEYS, 'APPROVALS.VIEW_ASSIGNED', 'APPROVALS.APPROVE_ASSIGNED'], isSystem: true, isActive: true },
-  { key: UserRole.DIRECTOR, name: 'Giám đốc', permissionKeys: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW', ...BASE_REQUEST_PERMISSION_KEYS, 'REQUESTS.VIEW_SCOPE', 'EMPLOYEE.VIEW', 'APPROVALS.VIEW_ASSIGNED', 'APPROVALS.APPROVE_ASSIGNED'], isSystem: true, isActive: true },
+  { key: UserRole.EMPLOYEE, name: 'Nhân viên', permissionKeys: [], isSystem: true, isActive: true },
+  { key: UserRole.MANAGER, name: 'Quản lý', permissionKeys: ['EMPLOYEE.VIEW', APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
+  { key: UserRole.ACCOUNTANT, name: 'Kế toán', permissionKeys: [APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
+  { key: UserRole.DIRECTOR, name: 'Giám đốc', permissionKeys: ['EMPLOYEE.VIEW', APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
   { key: UserRole.ADMIN, name: 'Quản trị viên', permissionKeys: ALL_PERMISSION_KEYS, isSystem: true, isActive: true },
 ];
 
-/** Permission module keys used before Request and Approval became separate plural modules. */
+/** Legacy granular or renamed permission keys automatically consolidated on startup and save. */
 const LEGACY_PERMISSION_KEY_MAP: Readonly<Record<string, string>> = {
-  'REQUEST.VIEW': 'REQUESTS.VIEW_OWN',
-  'REQUEST.CREATE': 'REQUESTS.CREATE',
-  'REQUEST.UPDATE': 'REQUESTS.UPDATE_OWN_DRAFT',
-  'REQUEST.DELETE': 'REQUESTS.DELETE_OWN_DRAFT',
-  'REQUEST.SUBMIT': 'REQUESTS.SUBMIT',
-  'REQUEST.CANCEL': 'REQUESTS.CANCEL_OWN',
-  'REQUEST.VOID': 'REQUESTS.VOID',
-  'APPROVAL.VIEW': 'APPROVALS.VIEW_ASSIGNED',
-  'APPROVAL.APPROVE_ASSIGNED': 'APPROVALS.APPROVE_ASSIGNED',
-  'APPROVAL.REASSIGN': 'APPROVALS.REASSIGN',
+  'APPROVALS.APPROVE_ASSIGNED': APPROVAL_HANDLE_PERMISSION,
+  'APPROVAL.APPROVE_ASSIGNED': APPROVAL_HANDLE_PERMISSION,
+  'USER.CHANGE_STATUS': 'USER.UPDATE',
+  'USER.LINK_EMPLOYEE': 'USER.UPDATE',
+  'USER.MANAGE_ROLES': 'USER.UPDATE',
+  'ROLE.MANAGE_PERMISSIONS': 'ROLE.UPDATE',
+  'ROLE.CHANGE_STATUS': 'ROLE.UPDATE',
+  'FORM_BUILDER.CHANGE_STATUS': 'FORM_BUILDER.PUBLISH',
+  'WORKFLOW_BUILDER.CHANGE_STATUS': 'WORKFLOW_BUILDER.PUBLISH',
+  'EMPLOYEE.CHANGE_STATUS': 'EMPLOYEE.UPDATE',
+  'EMPLOYEE.UPLOAD_AVATAR': 'EMPLOYEE.UPDATE',
+  'DEPARTMENT.MANAGE_POSITIONS': 'DEPARTMENT.UPDATE',
+  'JOB_TITLE.CHANGE_STATUS': 'JOB_TITLE.UPDATE',
+  'POSITION.VIEW': 'JOB_TITLE.VIEW',
+  'POSITION.CREATE': 'JOB_TITLE.CREATE',
+  'POSITION.UPDATE': 'JOB_TITLE.UPDATE',
 };
+
+const DEPRECATED_PERMISSION_KEYS = [
+  'DASHBOARD.VIEW',
+  'NOTIFICATION.VIEW',
+  'REQUESTS.MANAGE_OWN',
+  'REQUESTS.VIEW_SCOPE',
+  'REQUESTS.VOID',
+  'APPROVALS.VIEW_ASSIGNED',
+  'APPROVALS.REASSIGN',
+  'APPROVAL.REASSIGN',
+  'REQUEST.VIEW',
+  'REQUEST.CREATE',
+  'REQUEST.UPDATE',
+  'REQUEST.DELETE',
+  'REQUEST.SUBMIT',
+  'REQUEST.CANCEL',
+  'REQUEST.VOID',
+  'REQUESTS.VIEW_OWN',
+  'REQUESTS.CREATE',
+  'REQUESTS.UPDATE_OWN_DRAFT',
+  'REQUESTS.DELETE_OWN_DRAFT',
+  'REQUESTS.SUBMIT',
+  'REQUESTS.CANCEL_OWN',
+  'APPROVAL.VIEW',
+] as const;
 
 type StoredRole = Role & { _id: Types.ObjectId; createdAt?: Date; updatedAt?: Date };
 
@@ -74,45 +95,65 @@ export class RolesService implements OnModuleInit {
         update,
         { upsert: true },
       ).exec();
-      if (role.key !== UserRole.ADMIN) {
-        await this.model.updateOne(
-          { key: role.key },
-          { $addToSet: { permissionKeys: { $each: ['DASHBOARD.VIEW', 'NOTIFICATION.VIEW'] } } },
-        ).exec();
-      }
     }));
-    await this.model.updateMany(
-      { permissionKeys: 'APPROVALS.APPROVE_ASSIGNED' },
-      { $addToSet: { permissionKeys: 'APPROVALS.VIEW_ASSIGNED' } },
-    ).exec();
     await Promise.all([
-      this.model.updateMany(
-        { key: { $in: STANDARD_SYSTEM_ROLE_KEYS }, isSystem: true },
-        {
-          $addToSet: {
-            permissionKeys: {
-              $each: [
-                'DASHBOARD.VIEW',
-                'NOTIFICATION.VIEW',
-                ...BASE_REQUEST_PERMISSION_KEYS,
-              ],
-            },
-          },
-        },
-      ).exec(),
       this.model.updateOne(
         { key: UserRole.MANAGER, isSystem: true },
-        { $addToSet: { permissionKeys: { $each: ['REQUESTS.VIEW_SCOPE', 'EMPLOYEE.VIEW'] } } },
+        { $addToSet: { permissionKeys: 'EMPLOYEE.VIEW' } },
       ).exec(),
       this.model.updateOne(
         { key: UserRole.DIRECTOR, isSystem: true },
-        { $addToSet: { permissionKeys: { $each: ['REQUESTS.VIEW_SCOPE', 'EMPLOYEE.VIEW'] } } },
+        { $addToSet: { permissionKeys: 'EMPLOYEE.VIEW' } },
       ).exec(),
       this.model.updateOne(
         { key: UserRole.ADMIN, isSystem: true },
         { $set: { permissionKeys: ALL_PERMISSION_KEYS, isActive: true } },
       ).exec(),
     ]);
+    await this.migrateApproverHandlePermission();
+    await this.migrateConsolidatedPermissionKeys();
+  }
+
+  /** Grants APPROVALS.HANDLE on initial rollout to approver roles (Director, Manager, Accountant, or roles with APPROVALS.REASSIGN), leaving employee roles off. */
+  private async migrateApproverHandlePermission(): Promise<void> {
+    const hasMigratedApproverRole = await this.model.exists({
+      key: { $ne: UserRole.ADMIN },
+      permissionKeys: APPROVAL_HANDLE_PERMISSION,
+    });
+    if (hasMigratedApproverRole) return;
+    await this.model.updateMany(
+      {
+        key: { $ne: UserRole.EMPLOYEE },
+        $or: [
+          { key: { $in: APPROVER_SYSTEM_ROLE_KEYS } },
+          { permissionKeys: 'APPROVALS.REASSIGN' },
+        ],
+      },
+      { $addToSet: { permissionKeys: APPROVAL_HANDLE_PERMISSION } },
+    ).exec();
+  }
+
+  private async migrateConsolidatedPermissionKeys(): Promise<void> {
+    if (typeof this.model.find !== 'function') return;
+    const legacyKeys = [...Object.keys(LEGACY_PERMISSION_KEY_MAP), ...DEPRECATED_PERMISSION_KEYS];
+    const roles = await this.model.find({
+      key: { $ne: UserRole.ADMIN },
+      permissionKeys: { $in: legacyKeys },
+    }).exec();
+    await Promise.all(
+      roles.map(async (role) => {
+        const nextKeys = this.normalizePermissionKeys(
+          (role.permissionKeys ?? [])
+            .map((key) => this.mapLegacyPermissionKey(key))
+            .filter((key) => PERMISSION_KEYS.has(key)),
+        );
+        if (this.samePermissionKeys(role.permissionKeys ?? [], nextKeys)) return;
+        await this.model.updateOne(
+          { _id: role._id },
+          { $set: { permissionKeys: nextKeys } },
+        ).exec();
+      }),
+    );
   }
 
   permissionRegistry() {

@@ -32,7 +32,13 @@ import {
   formatDateTime as dateTime,
   normalizeSearchText,
 } from '../utils/formatters';
-import { isOrganizationParentRequired } from '../utils/organization-tree';
+import {
+  isOrganizationParentAllowed,
+  isOrganizationParentRequired,
+  MODERN_ORGANIZATION_UNIT_TYPES,
+  ORGANIZATION_UNIT_TYPE_LABELS,
+  ORGANIZATION_UNIT_TYPE_TONES,
+} from '../utils/organization-tree';
 import { ErrorState, LoadingState } from './DataStates';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { DataTable, EmptyTableRow } from './ui/DataTable';
@@ -47,6 +53,10 @@ interface DepartmentDetailPageProps {
   departmentId: string;
   currentUserId: string;
   canViewEmployees: boolean;
+  canUpdateDepartment: boolean;
+  canDeleteDepartment: boolean;
+  canViewJobTitles: boolean;
+  canViewAuditLogs: boolean;
   onBack: () => void;
   onDeleted: () => void;
   onOpenEmployee: (employeeId: string) => void;
@@ -111,6 +121,14 @@ function departmentChangeDetails(
     { key: 'code', label: 'Mã phòng ban' },
     { key: 'name', label: 'Tên phòng ban' },
     {
+      key: 'unitType',
+      label: 'Loại đơn vị',
+      format: (value) =>
+        typeof value === 'string' && value in ORGANIZATION_UNIT_TYPE_LABELS
+          ? ORGANIZATION_UNIT_TYPE_LABELS[value as OrganizationUnitType]
+          : auditValue(value),
+    },
+    {
       key: 'parentId',
       label: 'Phòng ban cấp trên',
       format: departmentName,
@@ -137,6 +155,10 @@ export function DepartmentDetailPage({
   departmentId,
   currentUserId,
   canViewEmployees,
+  canUpdateDepartment,
+  canDeleteDepartment,
+  canViewJobTitles,
+  canViewAuditLogs,
   onBack,
   onDeleted,
   onOpenEmployee,
@@ -205,8 +227,12 @@ export function DepartmentDetailPage({
   async function refreshAppliedPositions(): Promise<void> {
     const [assigned, activeCatalog, auditLogs] = await Promise.all([
       getDepartmentPositionsFromApi(departmentId),
-      getActivePositionCatalogFromApi(),
-      getDepartmentAuditLogs(departmentId).catch(() => []),
+      canViewJobTitles && canUpdateDepartment
+        ? getActivePositionCatalogFromApi().catch(() => [])
+        : Promise.resolve([]),
+      canViewAuditLogs
+        ? getDepartmentAuditLogs(departmentId).catch(() => [])
+        : Promise.resolve([]),
     ]);
     setPositions(assigned);
     setDraftPositions(assigned);
@@ -220,8 +246,10 @@ export function DepartmentDetailPage({
     try {
       const [departmentResult, units, managers] = await Promise.all([
         getDepartmentBasicByIdFromApi(departmentId),
-        getDepartmentsFromApi(),
-        getOrganizationManagerOptionsFromApi().catch(() => []),
+        canUpdateDepartment ? getDepartmentsFromApi().catch(() => []) : Promise.resolve([]),
+        canUpdateDepartment
+          ? getOrganizationManagerOptionsFromApi().catch(() => [])
+          : Promise.resolve([]),
       ]);
       setDepartment(departmentResult);
       setAllDepartments(units);
@@ -304,6 +332,14 @@ export function DepartmentDetailPage({
   const normalizedDraftCode = draftCode.trim().toUpperCase();
   const isCodeValid = /^[A-Z0-9_]+$/.test(normalizedDraftCode);
   const isParentRequired = isOrganizationParentRequired(draftUnitType);
+  const unitTypeOptions = (
+    MODERN_ORGANIZATION_UNIT_TYPES.includes(draftUnitType)
+      ? MODERN_ORGANIZATION_UNIT_TYPES
+      : [draftUnitType, ...MODERN_ORGANIZATION_UNIT_TYPES]
+  ).map((type) => ({
+    value: type,
+    label: ORGANIZATION_UNIT_TYPE_LABELS[type],
+  }));
   const hasUnsavedChanges = Boolean(
     department &&
       isEditing &&
@@ -416,6 +452,21 @@ export function DepartmentDetailPage({
     onBack();
   }
 
+  function handleDraftUnitTypeChange(nextUnitType: OrganizationUnitType) {
+    setDraftUnitType(nextUnitType);
+    const currentParent = allDepartments.find((item) => item.id === draftParentId);
+    const keepParent =
+      nextUnitType !== 'COMPANY' &&
+      Boolean(draftParentId) &&
+      (!currentParent || isOrganizationParentAllowed(nextUnitType, currentParent.unitType));
+    if (!keepParent) {
+      setDraftParentId('');
+    }
+    setParentError('');
+    setHasInvalidParentSelection(false);
+    setShowInvalidParentWarning(false);
+  }
+
   function handleDraftParentChange(nextParentId: string) {
     setDraftParentId(nextParentId);
     setParentError('');
@@ -434,25 +485,34 @@ export function DepartmentDetailPage({
       setShowInvalidParentWarning(true);
       return;
     }
-    if (!isCodeValid) {
-      setCodeError(
-        normalizedDraftCode
-          ? 'Mã phòng ban chỉ dùng A-Z, 0-9 và dấu gạch dưới.'
-          : 'Mã phòng ban không được để trống.',
+    const nextCodeError = !isCodeValid
+      ? normalizedDraftCode
+        ? 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.'
+        : 'Mã phòng ban là bắt buộc.'
+      : '';
+    const nextNameError = !draftName.trim() ? 'Tên phòng ban là bắt buộc.' : '';
+    const nextParentError =
+      isParentRequired && !draftParentId
+        ? 'Vui lòng chọn phòng ban cấp trên.'
+        : '';
+
+    if (nextCodeError || nextNameError || nextParentError) {
+      setCodeError(nextCodeError);
+      setNameError(nextNameError);
+      setParentError(nextParentError);
+      setIsInfoCollapsed(false);
+      showToast(
+        nextCodeError || nextNameError
+          ? 'Vui lòng nhập đầy đủ các thông tin bắt buộc.'
+          : 'Vui lòng chọn phòng ban cấp trên phù hợp.',
+        true,
       );
-      if (!normalizedDraftCode) {
-        showToast('Vui lòng nhập đầy đủ các thông tin bắt buộc.', true);
-      }
-      return;
-    }
-    if (!draftName.trim()) {
-      setNameError('Tên phòng ban là bắt buộc.');
-      showToast('Vui lòng nhập đầy đủ các thông tin bắt buộc.', true);
-      return;
-    }
-    if (isParentRequired && !draftParentId) {
-      setParentError('Vui lòng chọn phòng ban cấp trên.');
-      showToast('Vui lòng chọn phòng ban cấp trên phù hợp.', true);
+      window.requestAnimationFrame(() => {
+        const container = document.getElementById('department-general-information');
+        const firstInvalid = container?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        firstInvalid?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        firstInvalid?.focus();
+      });
       return;
     }
     if (!hasUnsavedChanges) return;
@@ -534,6 +594,7 @@ export function DepartmentDetailPage({
   }
 
   async function startEditing() {
+    if (!canUpdateDepartment) return;
     try {
       const [managers, units] = await Promise.all([
         getOrganizationManagerOptionsFromApi(),
@@ -609,11 +670,7 @@ export function DepartmentDetailPage({
     setDraftPositions((current) => [...current, ...toAdd]);
     setSelectedJobTitleIds([]);
     setIsJobTitleDialogOpen(false);
-    window.requestAnimationFrame(() =>
-      showToast(
-        'Đã thêm chức danh vào danh sách chỉnh sửa. Bấm "Lưu thay đổi" để lưu.',
-      ),
-    );
+    window.requestAnimationFrame(() => showToast('Đã thêm chức danh.'));
   }
 
   function removePositions() {
@@ -625,9 +682,7 @@ export function DepartmentDetailPage({
     );
     setPendingRemoval(null);
     setSelectedPositionIds([]);
-    showToast(
-      `Đã gỡ ${removalCount} chức danh khỏi danh sách chỉnh sửa. Bấm "Lưu thay đổi" để lưu.`,
-    );
+    showToast(`Đã gỡ ${removalCount} chức danh.`);
   }
 
   async function deleteDepartment() {
@@ -703,22 +758,26 @@ export function DepartmentDetailPage({
               >
                 ← Quay lại
               </button>
-              <button
-                className="secondary-button compact-button"
-                type="button"
-                onClick={() => void startEditing()}
-                disabled={isSaving}
-              >
-                Chỉnh sửa
-              </button>
-              <button
-                className="danger-outline-button compact-button department-delete-button"
-                type="button"
-                onClick={() => setShowDeleteConfirm(true)}
-                disabled={isSaving}
-              >
-                Xóa
-              </button>
+              {canUpdateDepartment && (
+                <button
+                  className="secondary-button compact-button"
+                  type="button"
+                  onClick={() => void startEditing()}
+                  disabled={isSaving}
+                >
+                  Chỉnh sửa
+                </button>
+              )}
+              {canDeleteDepartment && (
+                <button
+                  className="danger-outline-button compact-button department-delete-button"
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(true)}
+                  disabled={isSaving}
+                >
+                  Xóa
+                </button>
+              )}
             </>
           )}
         </div>
@@ -749,34 +808,48 @@ export function DepartmentDetailPage({
           <div className="department-info-field">
             <span
               className={
-                isEditing
+                isEditing && canUpdateDepartment
                   ? 'profile-field-label required-field-label'
                   : 'profile-field-label'
               }
             >
               Mã phòng ban
             </span>
-            {isEditing ? (
+            {isEditing && canUpdateDepartment ? (
               <>
                 <input
                   className="department-info-input"
                   value={draftCode}
                   onChange={(event) => {
-                    setDraftCode(event.target.value.toUpperCase());
-                    setCodeError('');
+                    const nextValue = event.target.value.toUpperCase();
+                    setDraftCode(nextValue);
+                    if (codeError) {
+                      const trimmed = nextValue.trim();
+                      setCodeError(
+                        !trimmed
+                          ? 'Mã phòng ban là bắt buộc.'
+                          : /^[A-Z0-9_]+$/.test(trimmed)
+                            ? ''
+                            : 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.',
+                      );
+                    }
+                  }}
+                  onBlur={() => {
+                    setCodeError(
+                      !normalizedDraftCode
+                        ? 'Mã phòng ban là bắt buộc.'
+                        : isCodeValid
+                          ? ''
+                          : 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.',
+                    );
                   }}
                   aria-label="Mã phòng ban"
-                  aria-invalid={Boolean(codeError) || !isCodeValid}
+                  aria-invalid={Boolean(codeError)}
                   disabled={isSaving}
                   required
                 />
-                {(codeError || !isCodeValid) && (
-                  <small className="department-info-error">
-                    {codeError ||
-                      (normalizedDraftCode
-                        ? 'Mã phòng ban chỉ dùng A-Z, 0-9 và dấu gạch dưới.'
-                        : 'Mã phòng ban không được để trống.')}
-                  </small>
+                {codeError && (
+                  <small className="department-info-error">{codeError}</small>
                 )}
               </>
             ) : (
@@ -789,31 +862,37 @@ export function DepartmentDetailPage({
           <div className="department-info-field">
             <span
               className={
-                isEditing
+                isEditing && canUpdateDepartment
                   ? 'profile-field-label required-field-label'
                   : 'profile-field-label'
               }
             >
               Tên phòng ban
             </span>
-            {isEditing ? (
+            {isEditing && canUpdateDepartment ? (
               <>
                 <input
                   className="department-info-input"
                   value={draftName}
                   onChange={(event) => {
-                    setDraftName(event.target.value);
-                    setNameError('');
+                    const nextValue = event.target.value;
+                    setDraftName(nextValue);
+                    if (nameError && nextValue.trim()) {
+                      setNameError('');
+                    }
+                  }}
+                  onBlur={() => {
+                    setNameError(
+                      draftName.trim() ? '' : 'Tên phòng ban là bắt buộc.',
+                    );
                   }}
                   aria-label="Tên phòng ban"
-                  aria-invalid={Boolean(nameError) || !draftName.trim()}
+                  aria-invalid={Boolean(nameError)}
                   disabled={isSaving}
                   required
                 />
-                {(nameError || !draftName.trim()) && (
-                  <small className="department-info-error">
-                    {nameError || 'Tên phòng ban là bắt buộc.'}
-                  </small>
+                {nameError && (
+                  <small className="department-info-error">{nameError}</small>
                 )}
               </>
             ) : (
@@ -823,7 +902,7 @@ export function DepartmentDetailPage({
 
           <div className="department-info-field">
             <span className="profile-field-label">Trạng thái</span>
-            {isEditing ? (
+            {isEditing && canUpdateDepartment ? (
               <FilterSelect
                 ariaLabel="Trạng thái phòng ban"
                 value={String(draftIsActive)}
@@ -844,14 +923,45 @@ export function DepartmentDetailPage({
           <div className="department-info-field">
             <span
               className={
-                isEditing && isParentRequired
+                isEditing && canUpdateDepartment
+                  ? 'profile-field-label required-field-label'
+                  : 'profile-field-label'
+              }
+            >
+              Loại đơn vị
+            </span>
+            {isEditing && canUpdateDepartment ? (
+              <FilterSelect
+                ariaLabel="Loại đơn vị"
+                value={draftUnitType}
+                options={unitTypeOptions}
+                onChange={(value) =>
+                  handleDraftUnitTypeChange(value as OrganizationUnitType)
+                }
+                disabled={isSaving}
+              />
+            ) : (
+              <span className="department-info-value">
+                <span
+                  className={`organization-unit-type-badge is-${ORGANIZATION_UNIT_TYPE_TONES[department.unitType]}`}
+                >
+                  {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
+                </span>
+              </span>
+            )}
+          </div>
+
+          <div className="department-info-field">
+            <span
+              className={
+                isEditing && canUpdateDepartment && isParentRequired
                   ? 'profile-field-label required-field-label'
                   : 'profile-field-label'
               }
             >
               Phòng ban cấp trên
             </span>
-            {isEditing ? (
+            {isEditing && canUpdateDepartment ? (
               <>
                 <OrganizationParentSelect
                   ariaLabel="Phòng ban cấp trên"
@@ -863,6 +973,11 @@ export function DepartmentDetailPage({
                   invalid={Boolean(parentError)}
                   onChange={handleDraftParentChange}
                   onInvalidSelection={handleInvalidParentSelection}
+                  onBlur={() => {
+                    if (isParentRequired && !draftParentId) {
+                      setParentError('Vui lòng chọn phòng ban cấp trên.');
+                    }
+                  }}
                 />
                 {parentError && (
                   <small className="department-info-error">{parentError}</small>
@@ -885,7 +1000,7 @@ export function DepartmentDetailPage({
 
           <div className="department-info-field">
             <span className="profile-field-label">Người quản lý</span>
-            {isEditing ? (
+            {isEditing && canUpdateDepartment ? (
               <OrganizationManagerSelect
                 ariaLabel="Người quản lý"
                   options={managerOptions}
@@ -918,7 +1033,7 @@ export function DepartmentDetailPage({
             <h2>Chức danh</h2>
           </div>
           <div className="department-card-heading-actions">
-            {isEditing && !isPositionsCollapsed && (
+            {isEditing && canUpdateDepartment && !isPositionsCollapsed && (
               <>
               <button
                 className="secondary-button compact-button department-assign-job-title-button"
@@ -968,7 +1083,7 @@ export function DepartmentDetailPage({
           <DataTable className="admin-table department-position-table">
             <thead>
               <tr>
-                {isEditing && (
+                {isEditing && canUpdateDepartment && (
                   <th className="department-position-select">
                     <input
                       type="checkbox"
@@ -989,12 +1104,12 @@ export function DepartmentDetailPage({
                 <tr
                   key={position.id}
                   className={
-                    isEditing && selectedPositionIds.includes(position.id)
+                    isEditing && canUpdateDepartment && selectedPositionIds.includes(position.id)
                       ? 'is-selected'
                       : ''
                   }
                 >
-                  {isEditing && (
+                  {isEditing && canUpdateDepartment && (
                     <td className="department-position-select">
                       <input
                         type="checkbox"
@@ -1369,7 +1484,7 @@ export function DepartmentDetailPage({
       {pendingRemoval && (
         <ConfirmDialog
           title="Gỡ chức danh"
-          description={`Bạn có chắc chắn muốn gỡ ${pendingRemoval.length} chức danh đã chọn khỏi danh sách chỉnh sửa?`}
+          description={`Bạn có chắc chắn muốn gỡ ${pendingRemoval.length} chức danh đã chọn?`}
           confirmLabel="Gỡ"
           tone="danger"
           onCancel={() => setPendingRemoval(null)}

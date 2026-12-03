@@ -13,10 +13,14 @@ import type {
   DepartmentPreview,
   JobTitlePreview,
   OrganizationManagerOption,
+  OrganizationUnitType,
 } from '../types/master-data';
 import { normalizeSearchText } from '../utils/formatters';
 import {
+  isOrganizationParentAllowed,
   isOrganizationParentRequired,
+  MODERN_ORGANIZATION_UNIT_TYPES,
+  ORGANIZATION_UNIT_TYPE_LABELS,
 } from '../utils/organization-tree';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { DataTable } from './ui/DataTable';
@@ -41,6 +45,11 @@ const initialForm: CreateDepartmentInput = {
   positionIds: [],
 };
 
+const unitTypeOptions = MODERN_ORGANIZATION_UNIT_TYPES.map((type) => ({
+  value: type,
+  label: ORGANIZATION_UNIT_TYPE_LABELS[type],
+}));
+
 function validate(form: CreateDepartmentInput): DepartmentFieldErrors {
   const errors: DepartmentFieldErrors = {};
   const name = form.name.trim();
@@ -54,7 +63,7 @@ function validate(form: CreateDepartmentInput): DepartmentFieldErrors {
   else if (code.length > 40)
     errors.code = 'Mã phòng ban không được vượt quá 40 ký tự.';
   else if (!/^[A-Z0-9_]+$/.test(code))
-    errors.code = 'Mã chỉ gồm A-Z, 0-9 và dấu gạch dưới.';
+    errors.code = 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.';
 
   if (isOrganizationParentRequired(form.unitType) && !form.parentId) {
     errors.parentId = 'Vui lòng chọn phòng ban cấp trên.';
@@ -166,6 +175,26 @@ export function DepartmentCreatePage({
   function validateOnBlur(field: DepartmentField) {
     setTouched((current) => ({ ...current, [field]: true }));
     setErrors((current) => ({ ...current, [field]: validation[field] }));
+  }
+
+  function handleUnitTypeChange(nextUnitType: OrganizationUnitType) {
+    const selectedParent = departments.find((item) => item.id === form.parentId);
+    const keepParent =
+      nextUnitType !== 'COMPANY' &&
+      Boolean(form.parentId) &&
+      (!selectedParent || isOrganizationParentAllowed(nextUnitType, selectedParent.unitType));
+    const nextParentId = keepParent ? form.parentId : undefined;
+    const nextForm: CreateDepartmentInput = {
+      ...form,
+      unitType: nextUnitType,
+      parentId: nextParentId,
+    };
+    setForm(nextForm);
+    setFormError('');
+    setErrors((current) => ({
+      ...current,
+      parentId: touched.parentId ? validate(nextForm).parentId : undefined,
+    }));
   }
 
   function handleParentChange(nextParentValue: string) {
@@ -289,6 +318,12 @@ export function DepartmentCreatePage({
     setFormError('');
     if (Object.keys(nextErrors).length > 0) {
       setFormError('Vui lòng nhập đầy đủ các thông tin bắt buộc.');
+      const formElement = event.currentTarget;
+      window.requestAnimationFrame(() => {
+        const firstInvalid = formElement.querySelector<HTMLElement>('[aria-invalid="true"]');
+        firstInvalid?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        firstInvalid?.focus();
+      });
       return;
     }
 
@@ -428,21 +463,14 @@ export function DepartmentCreatePage({
           </div>
 
           <div className="department-create-field">
-            <span>Trạng thái</span>
+            <span className="required-field-label">Loại đơn vị</span>
             <FilterSelect
-              ariaLabel="Trạng thái phòng ban"
-              value={String(form.isActive)}
-              options={[
-                { value: 'true', label: 'Hoạt động' },
-                { value: 'false', label: 'Ngưng hoạt động' },
-              ]}
-              onChange={(value) => {
-                setForm((current) => ({
-                  ...current,
-                  isActive: value === 'true',
-                }));
-                setFormError('');
-              }}
+              ariaLabel="Loại đơn vị"
+              value={form.unitType}
+              options={unitTypeOptions}
+              onChange={(value) =>
+                handleUnitTypeChange(value as OrganizationUnitType)
+              }
               disabled={isSaving}
             />
           </div>
@@ -483,6 +511,26 @@ export function DepartmentCreatePage({
                 }));
                 setFormError('');
               }}
+            />
+          </div>
+
+          <div className="department-create-field">
+            <span>Trạng thái</span>
+            <FilterSelect
+              ariaLabel="Trạng thái phòng ban"
+              value={String(form.isActive)}
+              options={[
+                { value: 'true', label: 'Hoạt động' },
+                { value: 'false', label: 'Ngưng hoạt động' },
+              ]}
+              onChange={(value) => {
+                setForm((current) => ({
+                  ...current,
+                  isActive: value === 'true',
+                }));
+                setFormError('');
+              }}
+              disabled={isSaving}
             />
           </div>
 

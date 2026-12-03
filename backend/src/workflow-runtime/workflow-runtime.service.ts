@@ -1,16 +1,17 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
+import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   extractLeaveDaysFromFormData,
   extractLeaveDeductionConfig,
   roundLeaveDays,
 } from '../requests/leave-deduction.helper.js';
-import type { RequestDocument } from '../requests/schemas/request.schema.js';
+import { Request, type RequestDocument } from '../requests/schemas/request.schema.js';
 import {
   approvalModes,
   assigneeRuleTypes,
@@ -20,11 +21,13 @@ import {
   workflowEndResults,
   workflowStepTypes,
   type ApprovalMode,
+  type WorkflowEndResult,
 } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { AssigneeResolverService } from './assignee-resolver.service.js';
 import { ConditionEvaluatorService } from './condition-evaluator.service.js';
 import { WorkflowHistoryService } from './workflow-history.service.js';
 import type {
+  ApprovalDecisionContext,
   ApprovalTransitionOutcome,
   RuntimeActionConfig,
   RuntimeAssigneeRule,
@@ -43,6 +46,7 @@ export class WorkflowRuntimeService {
     private readonly conditionEvaluator: ConditionEvaluatorService,
     private readonly history: WorkflowHistoryService,
     private readonly notifications: NotificationsService,
+    @Optional() @InjectModel(Request.name) private readonly requests?: Model<Request>,
   ) {}
 
   async start(request: RequestDocument, session: ClientSession): Promise<WorkflowRuntimeResult> {
@@ -78,8 +82,8 @@ export class WorkflowRuntimeService {
     const assignees = await this.assigneeResolver.resolve(
       request,
       step.assigneeRule,
-      step.allowSelfApproval,
       session,
+      { allowSelfApproval: step.allowSelfApproval },
     );
     const requiredApprovals = this.requiredApprovals(step.approvalMode, assignees.length);
     const stepRunNo = (request.currentStepRunNo ?? 0) + 1;
@@ -122,6 +126,8 @@ export class WorkflowRuntimeService {
     }
 
     for (const task of tasks) {
+      const requesterName = request.requesterSnapshot?.fullName || 'Nhân viên';
+      const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       await this.history.record(request, {
         taskId: task._id,
         stepKey: step.stepKey,
@@ -133,7 +139,7 @@ export class WorkflowRuntimeService {
         recipientUserId: task.assigneeUserId,
         type: 'APPROVAL',
         title: 'Bạn có phiếu cần phê duyệt',
-        message: `Phiếu ${request.requestNo} đang chờ bạn xử lý tại bước ${step.name}.`,
+        message: `${requesterName} vừa gửi ${requestSummary} — Bước: ${step.name}.`,
         link: `/requests/${request._id.toString()}?from=approval-inbox`,
         resource: { type: 'APPROVAL_TASK', id: task._id },
         data: {
@@ -141,6 +147,8 @@ export class WorkflowRuntimeService {
           requestNo: request.requestNo,
           stepKey: step.stepKey,
           stepRunNo,
+          assignedAt: assignedAt.toISOString(),
+          ...(dueAt ? { dueAt: dueAt.toISOString() } : {}),
         },
         dedupeKey: this.notificationDedupeKey(
           request._id,
@@ -165,6 +173,7 @@ export class WorkflowRuntimeService {
     request: RequestDocument,
     outcome: ApprovalTransitionOutcome,
     session: ClientSession,
+    decisionContext?: ApprovalDecisionContext,
   ): Promise<WorkflowRuntimeResult> {
     if (request.status !== 'IN_PROGRESS' || !request.currentStepKey) {
       throw this.runtimeConflict('WORKFLOW_NOT_AT_APPROVAL', 'Phiếu không dừng tại một bước phê duyệt đang hoạt động.');
@@ -177,14 +186,19 @@ export class WorkflowRuntimeService {
 
     const targetStepKey = outcome === 'REVISION_REQUESTED'
       ? (currentStep.onRevisionStepKey ?? currentStep.stepKey)
-      : currentStep.onNextStepKey
-        ?? (outcome === 'APPROVED' ? currentStep.onApproveStepKey : currentStep.onRejectStepKey);
+      : outcome === 'APPROVED'
+        ? (currentStep.onNextStepKey ?? currentStep.onApproveStepKey)
+        : (currentStep.onRejectStepKey ?? currentStep.onNextStepKey);
     if (!targetStepKey) {
       throw this.invalidSnapshot(`Bước ${currentStep.stepKey} thiếu transition cho kết quả ${outcome}.`);
     }
 
+    const comment = decisionContext?.comment?.trim();
+    const actorName = decisionContext?.actorName?.trim();
+
     if (outcome === 'REVISION_REQUESTED') {
       const stepRunNo = request.currentStepRunNo ?? 0;
+      const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       request.status = 'REVISION_REQUESTED';
       request.currentStepKey = targetStepKey;
       await request.save({ session });
@@ -192,7 +206,7 @@ export class WorkflowRuntimeService {
         recipientUserId: request.requesterUserId,
         type: 'REVISION',
         title: 'Phiếu cần bổ sung thông tin',
-        message: `Phiếu ${request.requestNo} đã được yêu cầu bổ sung thông tin.`,
+        message: `${requestSummary} cần bổ sung thông tin tại bước ${currentStep.name}.`,
         link: `/requests/${request._id.toString()}`,
         resource: { type: 'REQUEST', id: request._id },
         data: {
@@ -200,6 +214,9 @@ export class WorkflowRuntimeService {
           requestNo: request.requestNo,
           stepKey: currentStep.stepKey,
           stepRunNo,
+          result: 'REVISION_REQUESTED',
+          ...(comment ? { comment } : {}),
+          ...(actorName ? { actorName } : {}),
         },
         dedupeKey: this.notificationDedupeKey(
           request._id,
@@ -215,12 +232,30 @@ export class WorkflowRuntimeService {
         stepRunNo: request.currentStepRunNo,
       };
     }
+    if (outcome === 'REJECTED' && !currentStep.onRejectStepKey) {
+      const nextStep = snapshot.steps.find((step) => step.stepKey === targetStepKey);
+      if (!nextStep) {
+        throw this.invalidSnapshot(`Không tìm thấy Workflow step: ${targetStepKey}`);
+      }
+      const routesApprovalOutcome = nextStep.type === 'CONDITION'
+        && nextStep.condition?.source === 'APPROVAL_OUTCOME';
+      if (!routesApprovalOutcome) {
+        return this.complete(
+          request,
+          nextStep.type === 'END' ? nextStep : currentStep,
+          session,
+          decisionContext,
+          'REJECTED',
+        );
+      }
+    }
     return this.advanceWithSnapshot(
       request,
       snapshot,
       targetStepKey,
       session,
       outcome === 'APPROVED' || outcome === 'REJECTED' ? outcome : undefined,
+      decisionContext,
     );
   }
 
@@ -228,14 +263,17 @@ export class WorkflowRuntimeService {
     request: RequestDocument,
     step: RuntimeWorkflowStep,
     session: ClientSession,
+    decisionContext?: ApprovalDecisionContext,
+    endResultOverride?: WorkflowEndResult,
   ): Promise<WorkflowRuntimeResult> {
-    if (step.type !== 'END' || !step.endResult) {
+    const resolvedEndResult = endResultOverride ?? (step.type === 'END' ? step.endResult : undefined);
+    if (!resolvedEndResult) {
       throw this.invalidSnapshot(`Bước ${step.stepKey} không có endResult hợp lệ.`);
     }
     const fromStatus = request.status;
     const stepRunNo = request.currentStepRunNo ?? 0;
     let leaveDeductionMetadata: Record<string, unknown> = {};
-    if (step.endResult === 'APPROVED' && !request.leaveDeductionApplied) {
+    if (resolvedEndResult === 'APPROVED' && !request.leaveDeductionApplied) {
       const leaveConfig = extractLeaveDeductionConfig(
         (request.formSnapshot as { settings?: unknown } | undefined)?.settings,
       );
@@ -253,7 +291,7 @@ export class WorkflowRuntimeService {
               {
                 _id: request.requesterEmployeeId,
                 annualLeaveDays: {
-                  $gte: leaveConfig.allowNegative ? -36500 : days,
+                  $gte: days,
                 },
               },
               { $inc: { annualLeaveDays: -days } },
@@ -262,10 +300,7 @@ export class WorkflowRuntimeService {
             .select({ annualLeaveDays: 1 })
             .exec();
           if (!updatedEmployee) {
-            throw this.runtimeConflict(
-              'INSUFFICIENT_ANNUAL_LEAVE',
-              'Không đủ số ngày phép năm còn lại hoặc nhân viên chưa được cấu hình quỹ phép năm để hoàn tất phê duyệt.',
-            );
+            throw await this.insufficientLeaveConflict(request.requesterEmployeeId, session);
           }
           request.leaveDeductionApplied = {
             fieldKey: leaveConfig.fieldKey!,
@@ -283,7 +318,7 @@ export class WorkflowRuntimeService {
         }
       }
     } else if (
-      step.endResult === 'REJECTED' &&
+      resolvedEndResult === 'REJECTED' &&
       request.leaveDeductionApplied &&
       !request.leaveDeductionApplied.refundedAt
     ) {
@@ -311,7 +346,7 @@ export class WorkflowRuntimeService {
         };
       }
     }
-    request.status = step.endResult;
+    request.status = resolvedEndResult;
     request.completedAt = new Date();
     request.currentStepKey = undefined;
     request.currentStepRunNo = undefined;
@@ -322,15 +357,21 @@ export class WorkflowRuntimeService {
       fromStatus,
       toStatus: request.status,
       metadata: {
-        endResult: step.endResult,
+        endResult: resolvedEndResult,
         ...leaveDeductionMetadata,
       },
     }, session);
+    const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
+    const comment = decisionContext?.comment?.trim();
+    const actorName = decisionContext?.actorName?.trim();
+    const decisionStepKey = decisionContext?.decisionStepKey?.trim();
     await this.notifications.createPersonal({
       recipientUserId: request.requesterUserId,
       type: 'DECISION',
-      title: step.endResult === 'APPROVED' ? 'Phiếu đã được phê duyệt' : 'Phiếu đã bị từ chối',
-      message: `Phiếu ${request.requestNo} đã ${step.endResult === 'APPROVED' ? 'được phê duyệt' : 'bị từ chối'}.`,
+      title: resolvedEndResult === 'APPROVED' ? 'Phiếu đã được phê duyệt' : 'Phiếu đã bị từ chối',
+      message: resolvedEndResult === 'REJECTED' && comment
+        ? `${requestSummary} đã bị từ chối. Lý do: ${comment}`
+        : `${requestSummary} đã ${resolvedEndResult === 'APPROVED' ? 'được phê duyệt' : 'bị từ chối'}.`,
       link: `/requests/${request._id.toString()}`,
       resource: { type: 'REQUEST', id: request._id },
       data: {
@@ -338,13 +379,16 @@ export class WorkflowRuntimeService {
         requestNo: request.requestNo,
         stepKey: step.stepKey,
         stepRunNo,
-        result: step.endResult,
+        result: resolvedEndResult,
+        ...(comment ? { comment } : {}),
+        ...(actorName ? { actorName } : {}),
+        ...(decisionStepKey ? { decisionStepKey } : {}),
       },
       dedupeKey: this.notificationDedupeKey(
         request._id,
         step.stepKey,
         stepRunNo,
-        step.endResult,
+        resolvedEndResult,
       ),
     }, session);
     return { state: 'COMPLETED', requestStatus: request.status };
@@ -356,6 +400,7 @@ export class WorkflowRuntimeService {
     initialStepKey: string,
     session: ClientSession,
     lastApprovalOutcome?: ApprovalTransitionOutcome,
+    decisionContext?: ApprovalDecisionContext,
   ): Promise<WorkflowRuntimeResult> {
     const steps = new Map(snapshot.steps.map((step) => [step.stepKey, step]));
     let stepKey = initialStepKey;
@@ -363,7 +408,7 @@ export class WorkflowRuntimeService {
       const step = steps.get(stepKey);
       if (!step) throw this.invalidSnapshot(`Không tìm thấy Workflow step: ${stepKey}`);
       if (step.type === 'APPROVAL') return this.enterApprovalStep(request, step, session);
-      if (step.type === 'END') return this.complete(request, step, session);
+      if (step.type === 'END') return this.complete(request, step, session, decisionContext);
       if (step.type === 'ACTION') {
         if (!step.actionConfig) {
           throw this.invalidSnapshot(`Bước hành động ${step.stepKey} thiếu cấu hình actionConfig.`);
@@ -426,7 +471,6 @@ export class WorkflowRuntimeService {
       stepKey,
       name,
       type,
-      allowSelfApproval: value.allowSelfApproval === true,
       ...this.optionalPositiveNumber(value.dueInHours, `steps.${index}.dueInHours`),
       ...this.optionalTransition(value, 'onApproveStepKey'),
       ...this.optionalTransition(value, 'onRejectStepKey'),
@@ -489,7 +533,7 @@ export class WorkflowRuntimeService {
             {
               _id: request.requesterEmployeeId,
               annualLeaveDays: {
-                $gte: config.allowNegative ? -36500 : days,
+                $gte: days,
               },
             },
             { $inc: { annualLeaveDays: -days } },
@@ -498,10 +542,7 @@ export class WorkflowRuntimeService {
           .select({ annualLeaveDays: 1 })
           .exec();
         if (!updatedEmployee) {
-          throw this.runtimeConflict(
-            'INSUFFICIENT_ANNUAL_LEAVE',
-            'Không đủ số ngày phép năm còn lại hoặc nhân viên chưa được cấu hình quỹ phép năm.',
-          );
+          throw await this.insufficientLeaveConflict(request.requesterEmployeeId, session);
         }
         request.leaveDeductionApplied = {
           fieldKey: config.fieldKey!,
@@ -529,49 +570,6 @@ export class WorkflowRuntimeService {
       return;
     }
 
-    if (config.actionType === 'BALANCE_ADD') {
-      const days = extractLeaveDaysFromFormData(request.formData, config.fieldKey);
-      if (days === undefined || days < 0) {
-        throw this.runtimeConflict(
-          'INVALID_LEAVE_ADDITION_DAYS',
-          'Số ngày cộng thêm trên phiếu không hợp lệ.',
-        );
-      }
-      let remainingAnnualLeaveDays: number | undefined;
-      if (days > 0) {
-        const updatedEmployee = await this.employees
-          .findOneAndUpdate(
-            { _id: request.requesterEmployeeId },
-            { $inc: { annualLeaveDays: days } },
-            { session, returnDocument: 'after' },
-          )
-          .select({ annualLeaveDays: 1 })
-          .exec();
-        if (!updatedEmployee) {
-          throw this.runtimeConflict(
-            'EMPLOYEE_NOT_FOUND',
-            'Không tìm thấy hồ sơ nhân viên để cộng quỹ phép năm.',
-          );
-        }
-        const rawRemaining = (updatedEmployee as unknown as { annualLeaveDays?: unknown }).annualLeaveDays;
-        if (typeof rawRemaining === 'number') {
-          remainingAnnualLeaveDays = roundLeaveDays(rawRemaining);
-        }
-      }
-      await this.history.record(request, {
-        stepKey: step.stepKey,
-        stepRunNo,
-        action: 'ACTION_EXECUTED',
-        comment: `Đã thực thi "${step.name}": cộng thêm ${days} ngày vào quỹ phép năm.`,
-        metadata: {
-          actionType: config.actionType,
-          leaveAddedDays: days,
-          ...(remainingAnnualLeaveDays !== undefined ? { remainingAnnualLeaveDays } : {}),
-        },
-      }, session);
-      return;
-    }
-
     if (!config.assigneeRule) {
       throw this.invalidSnapshot(`Bước gửi thông báo ${step.stepKey} thiếu assigneeRule.`);
     }
@@ -580,14 +578,49 @@ export class WorkflowRuntimeService {
       config.assigneeRule,
       session,
     );
-    const title = config.notificationTitle || `Thông báo quy trình: ${step.name}`;
-    const message =
-      config.notificationMessage ||
-      `Phiếu ${request.requestNo} của ${request.requesterSnapshot.fullName} đã đi qua bước "${step.name}".`;
+    const recipientUserIds = Array.from(
+      new Map(recipients.map((recipient) => [recipient.userId.toString(), recipient.userId])).values(),
+    );
+    if (recipientUserIds.length > 0) {
+      if (this.requests) {
+        await this.requests
+          .updateOne(
+            { _id: request._id },
+            { $addToSet: { notifiedUserIds: { $each: recipientUserIds } } },
+            { session },
+          )
+          .exec();
+      }
+      const existingIds = new Set((request.notifiedUserIds ?? []).map((id) => id.toString()));
+      const addedIds = recipientUserIds.filter((id) => !existingIds.has(id.toString()));
+      if (addedIds.length > 0) {
+        request.notifiedUserIds = [...(request.notifiedUserIds ?? []), ...addedIds];
+      }
+    }
+    const title = config.notificationTitle?.trim() || 'Thông báo theo dõi phiếu';
+    const requestNo = request.requestNo?.trim();
+    const requestTitle = request.title?.trim();
+    const creatorName = request.requesterSnapshot?.fullName?.trim() || 'Nhân viên';
+    const stepName = step.name?.trim();
+    const requestLabel = requestTitle && requestNo
+      ? `Phiếu ${requestTitle} (${requestNo})`
+      : requestTitle
+        ? `Phiếu ${requestTitle}`
+        : requestNo
+          ? `Phiếu ${requestNo}`
+          : 'Phiếu yêu cầu';
+    const customMessage = config.notificationMessage?.trim();
+    const message = customMessage
+      ? requestNo && !customMessage.toUpperCase().includes(requestNo.toUpperCase())
+        ? `[${requestNo}] ${customMessage}`
+        : customMessage
+      : stepName && stepName !== 'Gửi thông báo tự động'
+        ? `${requestLabel} của ${creatorName} đã qua bước "${stepName}".`
+        : `${requestLabel} của ${creatorName} vừa được gửi thông tin đến bạn.`;
     for (const recipient of recipients) {
       await this.notifications.createPersonal({
         recipientUserId: recipient.userId,
-        type: 'SYSTEM',
+        type: 'WORKFLOW',
         title,
         message,
         link: `/requests/${request._id.toString()}`,
@@ -622,11 +655,10 @@ export class WorkflowRuntimeService {
   private parseActionConfig(value: unknown, stepIndex: number): RuntimeActionConfig {
     if (!this.isRecord(value)) throw this.invalidSnapshot(`steps.${stepIndex}.actionConfig không hợp lệ.`);
     const actionType = this.enumValue(value.actionType, workflowActionTypes, `steps.${stepIndex}.actionConfig.actionType`);
-    if (actionType === 'BALANCE_DEDUCT' || actionType === 'BALANCE_ADD') {
+    if (actionType === 'BALANCE_DEDUCT') {
       return {
         actionType,
         fieldKey: this.requiredString(value.fieldKey, `steps.${stepIndex}.actionConfig.fieldKey`),
-        allowNegative: value.allowNegative === true,
       };
     }
     return {
@@ -655,7 +687,7 @@ export class WorkflowRuntimeService {
 
   private parseCondition(value: unknown, stepIndex: number): RuntimeCondition {
     if (!this.isRecord(value)) throw this.invalidSnapshot(`steps.${stepIndex}.condition không hợp lệ.`);
-    if (!Object.prototype.hasOwnProperty.call(value, 'value')) {
+    if (value.value === undefined) {
       throw this.invalidSnapshot(`steps.${stepIndex}.condition.value là bắt buộc.`);
     }
     return {
@@ -730,6 +762,31 @@ export class WorkflowRuntimeService {
 
   private invalidSnapshot(message: string): BadRequestException {
     return new BadRequestException({ code: 'WORKFLOW_SNAPSHOT_INVALID', message });
+  }
+
+  private async insufficientLeaveConflict(
+    employeeId: Types.ObjectId | undefined,
+    session: ClientSession,
+  ): Promise<ConflictException> {
+    if (employeeId && typeof this.employees.findById === 'function') {
+      const employee = await this.employees
+        .findById(employeeId)
+        .select({ annualLeaveDays: 1 })
+        .session(session)
+        .lean()
+        .exec();
+      const remaining = (employee as { annualLeaveDays?: unknown } | null)?.annualLeaveDays;
+      if (typeof remaining === 'number' && Number.isFinite(remaining)) {
+        return this.runtimeConflict(
+          'INSUFFICIENT_ANNUAL_LEAVE',
+          `Quỹ phép năm còn lại không đủ để trừ (còn ${roundLeaveDays(Math.max(0, remaining))} ngày).`,
+        );
+      }
+    }
+    return this.runtimeConflict(
+      'INSUFFICIENT_ANNUAL_LEAVE',
+      'Không đủ số ngày phép năm còn lại hoặc nhân viên chưa được cấu hình quỹ phép năm.',
+    );
   }
 
   private runtimeConflict(code: string, message: string): ConflictException {

@@ -94,9 +94,81 @@ export class NotificationsService {
     return this.toResponse(item, await this.readState(user, item));
   }
 
+  async listRecipients() {
+    if (!this.users) return [];
+    const users = await this.users
+      .find({ isActive: true })
+      .select({ _id: 1, displayName: 1, email: 1, employeeId: 1 })
+      .sort({ email: 1 })
+      .lean()
+      .exec();
+    const employeeIds = users
+      .map((item) => item.employeeId)
+      .filter((item): item is Types.ObjectId => Boolean(item));
+    const employeeMap = new Map<string, { fullName?: string; employeeCode?: string }>();
+    if (this.employees && employeeIds.length > 0) {
+      const employees = await this.employees
+        .find({ _id: { $in: employeeIds } })
+        .select({ _id: 1, fullName: 1, employeeCode: 1 })
+        .lean()
+        .exec();
+      for (const emp of employees) {
+        employeeMap.set(emp._id.toString(), {
+          fullName: emp.fullName,
+          employeeCode: emp.employeeCode,
+        });
+      }
+    }
+    return users.map((user) => {
+      const emp = user.employeeId ? employeeMap.get(user.employeeId.toString()) : undefined;
+      return {
+        id: user._id.toString(),
+        fullName: emp?.fullName?.trim() || user.displayName?.trim() || user.email,
+        email: user.email,
+        ...(emp?.employeeCode ? { employeeCode: emp.employeeCode } : {}),
+      };
+    });
+  }
+
   async create(request: RequestWithContext, input: CreateNotificationDto) {
-    const targetType: NotificationTargetType = input.userId ? 'PERSONAL' : 'BROADCAST';
-    const recipientUserId = input.userId ? new Types.ObjectId(input.userId) : undefined;
+    const uniqueUserIds = Array.from(new Set((input.userIds ?? []).filter(Boolean)));
+    if (uniqueUserIds.length > 1) {
+      const createdItems = await Promise.all(
+        uniqueUserIds.map((uid) =>
+          this.notifications.create({
+            targetType: 'PERSONAL',
+            recipientUserId: new Types.ObjectId(uid),
+            type: input.type,
+            title: input.title,
+            message: input.description,
+            link: input.link,
+            isRead: false,
+            createdByUserId: request.user?.id,
+          }),
+        ),
+      );
+      const firstItem = createdItems[0]!;
+      await this.auditLogs.record(request, {
+        action: 'NOTIFICATION.CREATED',
+        outcome: AuditOutcome.SUCCESS,
+        resource: { type: 'NOTIFICATION', id: firstItem.id, code: firstItem.title },
+        changes: {
+          after: {
+            userIds: uniqueUserIds,
+            recipientCount: uniqueUserIds.length,
+            type: firstItem.type,
+            title: firstItem.title,
+            description: firstItem.message,
+            link: firstItem.link,
+          },
+        },
+      });
+      return this.toResponse(firstItem.toObject(), false);
+    }
+
+    const resolvedUserId = input.userId ?? uniqueUserIds[0];
+    const targetType: NotificationTargetType = resolvedUserId ? 'PERSONAL' : 'BROADCAST';
+    const recipientUserId = resolvedUserId ? new Types.ObjectId(resolvedUserId) : undefined;
     const dedupeKey = input.dedupeKey?.trim();
     let item;
     try {
@@ -164,7 +236,9 @@ export class NotificationsService {
     try {
       const created = await this.notifications.create([document], { session });
       const createdObject = created[0].toObject() as NotificationResult;
-      this.scheduleRequestNotificationEmail(createdObject._id, input, session);
+      if (!this.isCommentNotification(input)) {
+        this.scheduleRequestNotificationEmail(createdObject._id, input, session);
+      }
       return createdObject;
     } catch (error) {
       if (!this.isDedupeConflict(error) || session) throw error;
@@ -235,6 +309,42 @@ export class NotificationsService {
     };
   }
 
+  /**
+   * Marks unread personal notifications targeting a specific request (or its active approval task) as read
+   * when the recipient opens the request detail view.
+   */
+  async markRequestNotificationsRead(
+    userId: string,
+    requestId: string,
+    approvalTaskId?: string,
+  ): Promise<number> {
+    if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(requestId)) {
+      return 0;
+    }
+    const recipientUserId = new Types.ObjectId(userId);
+    const requestObjectId = new Types.ObjectId(requestId);
+    const targets: Array<Record<string, unknown>> = [
+      { 'resource.type': 'REQUEST', 'resource.id': requestObjectId },
+      { 'data.requestId': requestId },
+    ];
+    if (approvalTaskId && Types.ObjectId.isValid(approvalTaskId)) {
+      targets.push({
+        'resource.type': 'APPROVAL_TASK',
+        'resource.id': new Types.ObjectId(approvalTaskId),
+      });
+    }
+    const result = await this.notifications.updateMany(
+      {
+        targetType: 'PERSONAL',
+        recipientUserId,
+        isRead: false,
+        $or: targets,
+      },
+      { $set: { isRead: true, readAt: new Date() } },
+    ).exec();
+    return result.modifiedCount ?? 0;
+  }
+
   private async findVisible(user: SafeUser, id: string): Promise<NotificationResult> {
     const item = await this.notifications.findOne({ _id: id, $or: [{ targetType: 'BROADCAST' }, { targetType: 'PERSONAL', recipientUserId: user.id }] }).lean().exec();
     if (!item) throw new NotFoundException('Không tìm thấy thông báo.');
@@ -275,6 +385,36 @@ export class NotificationsService {
       && duplicate.keyPattern?.dedupeKey === 1
       && duplicate.keyPattern?.recipientUserId === 1;
     return hasExactKeyPattern || (typeof duplicate.message === 'string' && duplicate.message.includes(NOTIFICATION_DEDUPE_INDEX));
+  }
+
+  private isCommentNotification(input: CreatePersonalNotificationInput): boolean {
+    return this.dataString(input.data, 'action')?.toUpperCase() === 'COMMENTED';
+  }
+
+  private isUserEmailPreferenceEnabled(
+    prefs: {
+      approvalAssigned?: boolean;
+      revisionRequested?: boolean;
+      decisionCompleted?: boolean;
+      slaOverdue?: boolean;
+    } | undefined,
+    type: NotificationType,
+  ): boolean {
+    if (!prefs) return true;
+    switch (type) {
+      case 'APPROVAL':
+        return prefs.approvalAssigned !== false;
+      case 'REVISION':
+        return prefs.revisionRequested !== false;
+      case 'DECISION':
+        return prefs.decisionCompleted !== false;
+      case 'SLA':
+        return prefs.slaOverdue !== false;
+      case 'WORKFLOW':
+      case 'SYSTEM':
+      default:
+        return true;
+    }
   }
 
   private toResponse(item: NotificationResult, isRead: boolean) {
@@ -321,10 +461,13 @@ export class NotificationsService {
 
     const user = await this.users
       .findOne({ _id: this.toObjectId(input.recipientUserId), isActive: true })
-      .select({ email: 1, displayName: 1, employeeId: 1 })
+      .select({ email: 1, displayName: 1, employeeId: 1, preferences: 1 })
       .lean()
       .exec();
     if (!user?.email) return;
+    if (!this.isUserEmailPreferenceEnabled(user.preferences?.emailNotifications, input.type)) {
+      return;
+    }
 
     const requestId = this.resolveRequestId(input);
     const [employee, request] = await Promise.all([
@@ -338,6 +481,7 @@ export class NotificationsService {
               requestNo: 1,
               title: 1,
               status: 1,
+              submittedAt: 1,
               currentStepKey: 1,
               requesterSnapshot: 1,
               formSnapshot: 1,
@@ -348,10 +492,22 @@ export class NotificationsService {
         : Promise.resolve(null),
     ]);
 
-    const stepKey = this.dataString(input.data, 'stepKey') ?? request?.currentStepKey;
+    const stepKey =
+      this.dataString(input.data, 'decisionStepKey')
+      ?? this.dataString(input.data, 'stepKey')
+      ?? request?.currentStepKey;
     const stepName = this.resolveStepName(request?.workflowSnapshot, stepKey);
     const formName = this.resolveFormName(request?.formSnapshot);
     const requestNo = request?.requestNo ?? this.dataString(input.data, 'requestNo');
+    const assignedAt = this.dataDate(input.data, 'assignedAt');
+    const dueAt = this.dataDate(input.data, 'dueAt');
+    const decisionComment = this.dataString(input.data, 'comment');
+    const actorName = this.dataString(input.data, 'actorName');
+    const rawResult = this.dataString(input.data, 'result');
+    const decisionResult =
+      rawResult === 'APPROVED' || rawResult === 'REJECTED' || rawResult === 'REVISION_REQUESTED'
+        ? rawResult
+        : undefined;
 
     await this.mailService.sendRequestNotification({
       toEmail: user.email,
@@ -366,8 +522,24 @@ export class NotificationsService {
       requesterDepartment: request?.requesterSnapshot?.departmentName,
       stepName,
       statusLabel: request?.status ? requestStatusLabels[request.status] : undefined,
+      ...(decisionResult ? { decisionResult } : {}),
+      ...(decisionComment ? { decisionComment } : {}),
+      ...(actorName ? { actorName } : {}),
+      submittedAt: request?.submittedAt,
+      assignedAt,
+      dueAt,
       actionUrl: this.buildActionUrl(input, requestId),
     });
+  }
+
+  private dataDate(data: Record<string, unknown> | undefined, key: string): Date | undefined {
+    const raw = data?.[key];
+    if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = new Date(raw);
+      return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+    }
+    return undefined;
   }
 
   private resolveRequestId(input: CreatePersonalNotificationInput): string | undefined {

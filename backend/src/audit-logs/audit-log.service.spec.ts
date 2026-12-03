@@ -133,4 +133,21 @@ describe('AuditLogService refresh-token noise', () => {
 
     expect(create).not.toHaveBeenCalled();
   });
+
+  it('không ghi nhật ký cho các request chỉ đọc (GET/HEAD/OPTIONS)', async () => {
+    const create = vi.fn();
+    const service = new AuditLogService({ create } as never);
+
+    await service.record({
+      method: 'GET',
+      originalUrl: '/api/employees',
+      headers: {},
+    } as never, {
+      action: 'EMPLOYEE.VIEWED',
+      outcome: AuditOutcome.SUCCESS,
+      resource: { type: 'EMPLOYEE', id: '64b64b64b64b64b64b64b640' },
+    });
+
+    expect(create).not.toHaveBeenCalled();
+  });
 });

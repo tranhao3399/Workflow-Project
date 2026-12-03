@@ -41,8 +41,12 @@ export class ConditionEvaluatorService {
         return this.inValues(actual, condition.value);
       case 'GREATER_THAN':
         return this.compare(actual, condition.value, (left, right) => left > right);
+      case 'GREATER_THAN_OR_EQUALS':
+        return this.compare(actual, condition.value, (left, right) => left >= right);
       case 'LESS_THAN':
         return this.compare(actual, condition.value, (left, right) => left < right);
+      case 'LESS_THAN_OR_EQUALS':
+        return this.compare(actual, condition.value, (left, right) => left <= right);
       default:
         throw this.invalidCondition('Toán tử điều kiện Workflow không được hỗ trợ.');
     }

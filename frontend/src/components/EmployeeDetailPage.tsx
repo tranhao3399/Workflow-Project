@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { UserRoundPlus } from "lucide-react";
 import { getUserById } from "../services/administration.service";
 import {
@@ -8,9 +8,11 @@ import {
 import {
   getActiveEmployeeOptions,
   getEmployeeById,
+  getEmployeeManagerOptions,
   removeEmployeeAvatar,
   updateEmployee,
   uploadEmployeeAvatar,
+  type EmployeeManagerOption,
 } from "../services/employees.service";
 import { getReferenceData } from "../services/reference-data.service";
 import { getDepartmentPositionsFromApi } from "../services/master-data.service";
@@ -56,8 +58,10 @@ interface Props {
   onOpenUser: (userId: string) => void;
   onCurrentUserUpdated: () => void;
   canUpdateEmployee: boolean;
-  canUploadEmployeeAvatar: boolean;
-  canChangeEmployeeStatus: boolean;
+  canViewUsers: boolean;
+  canCreateUser: boolean;
+  canViewDepartments: boolean;
+  canViewReferenceData: boolean;
 }
 type Tab = "OVERVIEW" | "ORGANIZATION" | "ACCOUNT";
 type Toast = { message: string; tone: "success" | "error" };
@@ -77,19 +81,19 @@ function validateEmployee(form: EmployeeFormValues): EmployeeFieldErrors {
   return {
     fullName: form.fullName.trim()
       ? undefined
-      : "Họ và tên không được để trống.",
+      : "Họ và tên là bắt buộc.",
     workEmail: !email
-      ? "Email không được để trống."
+      ? "Email là bắt buộc."
       : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
         ? undefined
         : "Email không hợp lệ.",
     workUnitId: form.workUnitId
       ? undefined
-      : "Đơn vị làm việc không được để trống.",
+      : "Vui lòng chọn đơn vị làm việc.",
     departmentId: form.departmentId
       ? undefined
-      : "Phòng ban không được để trống.",
-    positionId: form.positionId ? undefined : "Chức danh không được để trống.",
+      : "Vui lòng chọn phòng ban.",
+    positionId: form.positionId ? undefined : "Vui lòng chọn chức danh.",
     annualLeaveDays:
       form.annualLeaveDays === undefined ||
       (Number.isFinite(form.annualLeaveDays) &&
@@ -269,12 +273,15 @@ export function EmployeeDetailPage({
   onOpenUser,
   onCurrentUserUpdated,
   canUpdateEmployee,
-  canUploadEmployeeAvatar,
-  canChangeEmployeeStatus,
+  canViewUsers,
+  canCreateUser,
+  canViewDepartments,
+  canViewReferenceData,
 }: Props) {
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [form, setForm] = useState<EmployeeFormValues | null>(null);
   const [people, setPeople] = useState<Employee[]>([]);
+  const [managerOptions, setManagerOptions] = useState<EmployeeManagerOption[]>([]);
   const [references, setReferences] = useState<ReferenceData | null>(null);
   const [account, setAccount] =
     useState<Awaited<ReturnType<typeof getUserById>>>(null);
@@ -284,7 +291,6 @@ export function EmployeeDetailPage({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState(false);
   const [visibleLogs, setVisibleLogs] = useState(5);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -303,15 +309,20 @@ export function EmployeeDetailPage({
   >([]);
   const [isLoadingPositions, setIsLoadingPositions] = useState(false);
   const [positionLoadError, setPositionLoadError] = useState("");
-  const menuRef = useRef<HTMLDivElement>(null);
-  const auditRef = useRef<HTMLElement>(null);
   const load = useCallback(async () => {
     try {
       const current = await getEmployeeById(employeeId);
-      const [activePeople, referenceResult, linked] = await Promise.all([
+      const [activePeople, eligibleManagers, referenceResult, linked] = await Promise.all([
         getActiveEmployeeOptions(),
-        getReferenceData(),
-        current?.userId ? getUserById(current.userId) : Promise.resolve(null),
+        canUpdateEmployee
+          ? getEmployeeManagerOptions().catch(() => [])
+          : Promise.resolve([]),
+        canViewReferenceData
+          ? getReferenceData().catch(() => ({ data: null }))
+          : Promise.resolve({ data: null }),
+        canViewUsers && current?.userId
+          ? getUserById(current.userId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setEmployee(current);
       setForm(current ? toForm(current) : null);
@@ -320,6 +331,7 @@ export function EmployeeDetailPage({
       setCitizenIdConflict("");
       setManagerOverridden(false);
       setPeople(activePeople);
+      setManagerOptions(eligibleManagers);
       setReferences(referenceResult.data);
       setAccount(linked);
       setLogs(
@@ -331,7 +343,7 @@ export function EmployeeDetailPage({
     } finally {
       setLoading(false);
     }
-  }, [employeeId]);
+  }, [canUpdateEmployee, canViewReferenceData, canViewUsers, employeeId]);
   // Initial/detail route synchronization with the server.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => {
@@ -349,25 +361,10 @@ export function EmployeeDetailPage({
     },
     [avatarPreview],
   );
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    const esc = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [menuOpen]);
   // Permission changes can invalidate an already open edit session.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => {
-    if (editing && !canUpdateEmployee && !canUploadEmployeeAvatar) {
+    if (editing && !canUpdateEmployee) {
       // oxlint-disable-next-line react/set-state-in-effect
       setEditing(false);
       setToast({
@@ -375,13 +372,13 @@ export function EmployeeDetailPage({
         tone: "error",
       });
     }
-  }, [editing, canUpdateEmployee, canUploadEmployeeAvatar]);
+  }, [editing, canUpdateEmployee]);
   useEffect(() => {
     if (employee?.updatedAt) onCurrentUserUpdated();
   }, [employee?.updatedAt, onCurrentUserUpdated]);
   useEffect(() => {
     const departmentId = form?.departmentId;
-    if (!departmentId) {
+    if (!departmentId || (!editing && !canUpdateEmployee) || !canViewDepartments) {
       // oxlint-disable-next-line react/set-state-in-effect
       setDepartmentPositions([]);
       setPositionLoadError("");
@@ -410,7 +407,7 @@ export function EmployeeDetailPage({
     return () => {
       isCurrent = false;
     };
-  }, [form?.departmentId]);
+  }, [canUpdateEmployee, canViewDepartments, editing, form?.departmentId]);
   const manager = useMemo(
     () =>
       people.find(
@@ -480,13 +477,6 @@ export function EmployeeDetailPage({
     key: K,
     value: EmployeeFormValues[K],
   ) => {
-    if (key === "isActive" && !canChangeEmployeeStatus) {
-      setToast({
-        message: "Bạn không có quyền thay đổi trạng thái nhân viên.",
-        tone: "error",
-      });
-      return;
-    }
     if (key === "workEmail") setEmailConflict("");
     if (key === "citizenId") setCitizenIdConflict("");
     if (form) setForm({ ...form, [key]: value });
@@ -557,6 +547,15 @@ export function EmployeeDetailPage({
       setToast({
         message: "Vui lòng kiểm tra lại các trường thông tin chưa hợp lệ.",
         tone: "error",
+      });
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const firstInvalid = document.querySelector<HTMLElement>(
+            '.employee-detail-card [aria-invalid="true"]',
+          );
+          firstInvalid?.scrollIntoView({ behavior: "smooth", block: "center" });
+          firstInvalid?.focus();
+        });
       });
       return;
     }
@@ -674,7 +673,7 @@ export function EmployeeDetailPage({
     </span>
   );
   const editable = editing && !saving && canUpdateEmployee;
-  const avatarEditable = editing && !saving && canUploadEmployeeAvatar;
+  const avatarEditable = editable;
   return (
     <>
       <nav className="detail-breadcrumb" aria-label="Điều hướng nhân viên">
@@ -752,54 +751,25 @@ export function EmployeeDetailPage({
               >
                 ← Quay lại
               </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => {
-                  setTouched({});
-                  setEmailConflict("");
-                  setCitizenIdConflict("");
-                  setManagerOverridden(false);
-                  setAvatarFile(null);
-                  setAvatarPreview(null);
-                  setAvatarRemovalRequested(false);
-                  setAvatarFailed(false);
-                  setEditing(true);
-                }}
-              >
-                Chỉnh sửa
-              </button>
-              <div className="employee-action-menu" ref={menuRef}>
+              {canUpdateEmployee && (
                 <button
                   className="secondary-button"
                   type="button"
-                  onClick={() => setMenuOpen((open) => !open)}
+                  onClick={() => {
+                    setTouched({});
+                    setEmailConflict("");
+                    setCitizenIdConflict("");
+                    setManagerOverridden(false);
+                    setAvatarFile(null);
+                    setAvatarPreview(null);
+                    setAvatarRemovalRequested(false);
+                    setAvatarFailed(false);
+                    setEditing(true);
+                  }}
                 >
-                  ⋯ Thao tác
+                  Chỉnh sửa
                 </button>
-                {menuOpen && (
-                  <div className="employee-action-menu-popover" role="menu">
-                    {!account && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => onCreateAccount(employee.id)}
-                      >
-                        Tạo/Liên kết tài khoản
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() =>
-                        auditRef.current?.scrollIntoView({ behavior: "smooth" })
-                      }
-                    >
-                      Đi tới lịch sử
-                    </button>
-                  </div>
-                )}
-              </div>
+              )}
             </>
           )}
         </div>
@@ -1087,6 +1057,8 @@ export function EmployeeDetailPage({
                       label: workUnitLabel(item),
                     })),
                   ]}
+                  invalid={Boolean(touched.workUnitId && validation.workUnitId)}
+                  onBlur={() => touchField("workUnitId")}
                   onOpenChange={(isOpen) => {
                     if (!isOpen) touchField("workUnitId");
                   }}
@@ -1097,7 +1069,7 @@ export function EmployeeDetailPage({
                     const nextSuggestedManagerId = suggestedManagerId(
                       references?.departments ?? [],
                       value || undefined,
-                      people,
+                      managerOptions,
                       employee.id,
                     );
                     setForm({
@@ -1130,6 +1102,8 @@ export function EmployeeDetailPage({
                       label: item.name,
                     })),
                   ]}
+                  invalid={Boolean(touched.departmentId && validation.departmentId)}
+                  onBlur={() => touchField("departmentId")}
                   onOpenChange={(isOpen) => {
                     if (!isOpen) touchField("departmentId");
                   }}
@@ -1183,6 +1157,11 @@ export function EmployeeDetailPage({
                     })),
                   ]}
                   disabled={!form.departmentId || isLoadingPositions}
+                  invalid={Boolean(
+                    positionLoadError ||
+                      (touched.positionId && validation.positionId),
+                  )}
+                  onBlur={() => touchField("positionId")}
                   onOpenChange={(isOpen) => {
                     if (!isOpen) touchField("positionId");
                   }}
@@ -1213,7 +1192,7 @@ export function EmployeeDetailPage({
                   value={form.managerId ?? ""}
                   options={[
                     { value: "", label: "Chưa thiết lập" },
-                    ...people
+                    ...managerOptions
                       .filter(
                         (item) => item.id !== employee.id && item.isActive,
                       )
@@ -1262,6 +1241,14 @@ export function EmployeeDetailPage({
                   </div>
                 </div>
               </div>
+            ) : employee.userId ? (
+              <div className="employee-account-empty-state">
+                <span className="employee-account-empty-icon" aria-hidden="true">
+                  <UserRoundPlus size={28} strokeWidth={1.7} />
+                </span>
+                <h3>Đã liên kết tài khoản người dùng</h3>
+                <p>Bạn cần quyền xem tài khoản người dùng để xem email đăng nhập và phân quyền chi tiết.</p>
+              </div>
             ) : (
               <div className="employee-account-empty-state">
                 <span className="employee-account-empty-icon" aria-hidden="true">
@@ -1269,19 +1256,21 @@ export function EmployeeDetailPage({
                 </span>
                 <h3>Chưa có tài khoản người dùng</h3>
                 <p>Nhân viên này chưa có tài khoản để đăng nhập và sử dụng hệ thống.</p>
-                <button
-                  className="primary-button compact-button"
-                  type="button"
-                  onClick={() => onCreateAccount(employee.id)}
-                >
-                  Tạo tài khoản
-                </button>
+                {canCreateUser && (
+                  <button
+                    className="primary-button compact-button"
+                    type="button"
+                    onClick={() => onCreateAccount(employee.id)}
+                  >
+                    Tạo tài khoản
+                  </button>
+                )}
               </div>
             )}
           </div>
         )}
       </SurfaceCard>
-      <section className="employee-activity-section" ref={auditRef}>
+      <section className="employee-activity-section">
         <div className="employee-activity-heading">
           <div>
             <h2>Lịch sử</h2>

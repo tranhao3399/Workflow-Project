@@ -261,9 +261,9 @@ export function AuthScreen({ onAuthenticated, onPasswordReset }: AuthScreenProps
   async function submitNewPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const nextErrors: ResetPasswordErrors = {
-      newPassword: newPassword ? passwordPolicyError(newPassword) : 'Mật khẩu mới không được để trống.',
+      newPassword: newPassword ? passwordPolicyError(newPassword) : 'Mật khẩu mới là bắt buộc.',
       confirmPassword: !confirmPassword
-        ? 'Xác nhận mật khẩu mới không được để trống.'
+        ? 'Xác nhận mật khẩu mới là bắt buộc.'
         : confirmPassword !== newPassword
           ? 'Xác nhận mật khẩu mới không khớp.'
           : undefined,
@@ -370,13 +370,13 @@ export function AuthScreen({ onAuthenticated, onPasswordReset }: AuthScreenProps
     {view === 'reset-password' && <form className="auth-form" onSubmit={submitNewPassword} noValidate>
       <label htmlFor="new-password">Mật khẩu mới</label>
       <div className="auth-password-field">
-        <input ref={newPasswordRef} id="new-password" type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={(event) => { setNewPassword(event.target.value); setResetPasswordErrors((current) => ({ ...current, newPassword: undefined, ...(confirmPassword ? { confirmPassword: undefined } : {}) })); setError('') }} onBlur={() => setResetPasswordErrors((current) => ({ ...current, newPassword: newPassword ? passwordPolicyError(newPassword) : 'Mật khẩu mới không được để trống.' }))} placeholder="Tối thiểu 8 ký tự" minLength={8} maxLength={128} aria-invalid={Boolean(resetPasswordErrors.newPassword)} aria-describedby={resetPasswordErrors.newPassword ? 'forgot-new-password-error' : undefined} required />
+        <input ref={newPasswordRef} id="new-password" type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={(event) => { setNewPassword(event.target.value); setResetPasswordErrors((current) => ({ ...current, newPassword: undefined, ...(confirmPassword ? { confirmPassword: undefined } : {}) })); setError('') }} onBlur={() => setResetPasswordErrors((current) => ({ ...current, newPassword: newPassword ? passwordPolicyError(newPassword) : 'Mật khẩu mới là bắt buộc.' }))} placeholder="Tối thiểu 8 ký tự" minLength={8} maxLength={128} aria-invalid={Boolean(resetPasswordErrors.newPassword)} aria-describedby={resetPasswordErrors.newPassword ? 'forgot-new-password-error' : undefined} required />
         <button type="button" className="auth-password-toggle" aria-label={showNewPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'} title={showNewPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'} aria-pressed={showNewPassword} onClick={() => setShowNewPassword((shown) => !shown)}>{showNewPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
       </div>
       {resetPasswordErrors.newPassword && <small className="field-error auth-password-error" id="forgot-new-password-error" role="alert">{resetPasswordErrors.newPassword}</small>}
       <label htmlFor="confirm-password">Xác nhận mật khẩu mới</label>
       <div className="auth-password-field">
-        <input ref={confirmPasswordRef} id="confirm-password" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setResetPasswordErrors((current) => ({ ...current, confirmPassword: undefined })); setError('') }} onBlur={() => setResetPasswordErrors((current) => ({ ...current, confirmPassword: !confirmPassword ? 'Xác nhận mật khẩu mới không được để trống.' : confirmPassword !== newPassword ? 'Xác nhận mật khẩu mới không khớp.' : undefined }))} placeholder="Nhập lại mật khẩu mới" minLength={8} maxLength={128} aria-invalid={Boolean(resetPasswordErrors.confirmPassword)} aria-describedby={resetPasswordErrors.confirmPassword ? 'forgot-confirm-password-error' : undefined} required />
+        <input ref={confirmPasswordRef} id="confirm-password" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setResetPasswordErrors((current) => ({ ...current, confirmPassword: undefined })); setError('') }} onBlur={() => setResetPasswordErrors((current) => ({ ...current, confirmPassword: !confirmPassword ? 'Xác nhận mật khẩu mới là bắt buộc.' : confirmPassword !== newPassword ? 'Xác nhận mật khẩu mới không khớp.' : undefined }))} placeholder="Nhập lại mật khẩu mới" minLength={8} maxLength={128} aria-invalid={Boolean(resetPasswordErrors.confirmPassword)} aria-describedby={resetPasswordErrors.confirmPassword ? 'forgot-confirm-password-error' : undefined} required />
         <button type="button" className="auth-password-toggle" aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'} title={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((shown) => !shown)}>{showConfirmPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}</button>
       </div>
       {resetPasswordErrors.confirmPassword && <small className="field-error auth-password-error" id="forgot-confirm-password-error" role="alert">{resetPasswordErrors.confirmPassword}</small>}

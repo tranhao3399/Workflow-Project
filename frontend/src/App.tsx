@@ -5,6 +5,8 @@ import { Workspace } from './components/Workspace'
 import { ApiError } from './services/api-client'
 import { clearSession, logout, restoreSession } from './services/auth.service'
 import { broadcastAuthEvent, clearAuthSession, getSessionExpiresAt, notifyAuthEvent } from './services/auth-session.store'
+import { applyGeneralBrandSettings } from './config/brand-config'
+import { getPublicSettings } from './services/settings.service'
 import type { AuthUser } from './types/auth'
 import './App.css'
 
@@ -59,6 +61,12 @@ function App() {
   const [sessionNotice, setSessionNotice] = useState('')
 
   useDocumentScrollbarCompensation()
+
+  useEffect(() => {
+    void getPublicSettings()
+      .then((settings) => applyGeneralBrandSettings(settings.general))
+      .catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     function onAuthEvent(event: Event) {

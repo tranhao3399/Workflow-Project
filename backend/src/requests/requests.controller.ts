@@ -35,11 +35,11 @@ import {
   ApiValidationError,
 } from '../common/http/swagger-response.dto.js';
 import {
+  ComposeRequestParamDto,
   CreateRequestDto,
   ListRequestsDto,
   RequestCommentDto,
   RequestIdParamDto,
-  RequestReasonDto,
   RequestResponseDto,
   UpdateRequestDto,
   requestStatusGroups,
@@ -55,11 +55,10 @@ export class RequestsController {
   constructor(private readonly service: RequestsService) {}
 
   @Get('available-forms')
-  @RequirePermissions('REQUESTS.CREATE')
   @ApiOperation({ summary: 'Danh sách biểu mẫu có thể tạo phiếu' })
   @ApiOkResponse({ type: ApiDataResponseDto })
-  async availableForms() {
-    return dataResponse(await this.service.availableForms());
+  async availableForms(@Req() request: RequestWithContext) {
+    return dataResponse(await this.service.availableForms(this.userId(request)));
   }
 
   @Get('all')
@@ -73,7 +72,6 @@ export class RequestsController {
   }
 
   @Get()
-  @RequirePermissions('REQUESTS.VIEW_OWN')
   @ApiOperation({ summary: 'Danh sách phiếu của người gọi' })
   @ApiOkResponse({ description: 'Danh sách có phân trang.', type: Object })
   @ApiQuery({ name: 'statusGroup', required: false, enum: requestStatusGroups })
@@ -83,17 +81,32 @@ export class RequestsController {
   }
 
   @Get('managed')
-  @RequirePermissions('REQUESTS.VIEW_SCOPE')
   @ApiOperation({ summary: 'Danh sách phiếu thuộc phạm vi đơn vị người gọi quản lý' })
   @ApiOkResponse({ description: 'Danh sách có phân trang và giới hạn theo cây tổ chức.', type: Object })
   @ApiQuery({ name: 'statusGroup', required: false, enum: requestStatusGroups })
   @ApiValidationError()
   findManaged(@Req() request: RequestWithContext, @Query() query: ListRequestsDto) {
-    return this.service.findManaged(this.userId(request), query);
+    return this.service.findManaged(this.userId(request), query, this.permissions(request));
+  }
+
+  @Get('compose/:formDefinitionId')
+  @ApiOperation({ summary: 'Khởi tạo dữ liệu biểu mẫu trước khi lưu phiếu nháp' })
+  @ApiParam({ name: 'formDefinitionId', description: 'MongoDB ObjectId của Form Definition đang PUBLISHED.' })
+  @ApiOkResponse({ type: ApiDataResponseDto })
+  @ApiResourceNotFound()
+  @ApiResourceConflict()
+  @ApiValidationError()
+  async composeDraftContext(
+    @Req() request: RequestWithContext,
+    @Param() params: ComposeRequestParamDto,
+  ) {
+    return dataResponse(await this.service.composeDraftContext(
+      this.userId(request),
+      params.formDefinitionId,
+    ));
   }
 
   @Get(':id/history')
-  @RequirePermissions({ any: ['REQUESTS.VIEW_OWN', 'APPROVALS.VIEW_ASSIGNED', 'REQUESTS.VIEW_SCOPE', 'REQUESTS.VIEW_ALL'] })
   @ApiOperation({ summary: 'Lịch sử xử lý phiếu' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -103,13 +116,12 @@ export class RequestsController {
     return dataResponse(await this.service.history(
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post(':id/comments')
   @HttpCode(201)
-  @RequirePermissions({ any: ['REQUESTS.VIEW_OWN', 'APPROVALS.VIEW_ASSIGNED', 'REQUESTS.VIEW_SCOPE', 'REQUESTS.VIEW_ALL'] })
   @ApiOperation({ summary: 'Thêm bình luận vào phiếu yêu cầu' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiBody({ type: RequestCommentDto })
@@ -126,12 +138,11 @@ export class RequestsController {
       this.userId(request),
       params.id,
       input.comment,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Get(':id')
-  @RequirePermissions({ any: ['REQUESTS.VIEW_OWN', 'APPROVALS.VIEW_ASSIGNED', 'REQUESTS.VIEW_SCOPE', 'REQUESTS.VIEW_ALL'] })
   @ApiOperation({ summary: 'Chi tiết phiếu yêu cầu' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -141,12 +152,11 @@ export class RequestsController {
     return dataResponse(await this.service.findOne(
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post()
-  @RequirePermissions('REQUESTS.CREATE')
   @ApiOperation({ summary: 'Tạo phiếu DRAFT' })
   @ApiBody({ type: CreateRequestDto })
   @ApiCreatedResponse({ type: RequestResponseDto })
@@ -157,13 +167,12 @@ export class RequestsController {
       request,
       this.userId(request),
       input,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post(':id/recreate')
   @HttpCode(200)
-  @RequirePermissions('REQUESTS.CREATE')
   @ApiOperation({ summary: 'Tạo phiếu DRAFT mới từ một bản nháp dùng Definition cũ' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu nháp nguồn.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -175,12 +184,11 @@ export class RequestsController {
       request,
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Patch(':id')
-  @RequirePermissions('REQUESTS.UPDATE_OWN_DRAFT')
   @ApiOperation({ summary: 'Cập nhật dữ liệu phiếu chưa hoàn tất' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiBody({ type: UpdateRequestDto })
@@ -198,13 +206,12 @@ export class RequestsController {
       this.userId(request),
       params.id,
       input,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post(':id/submit')
   @HttpCode(200)
-  @RequirePermissions('REQUESTS.SUBMIT')
   @ApiOperation({ summary: 'Gửi phiếu DRAFT vào Workflow' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -216,13 +223,12 @@ export class RequestsController {
       request,
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Post(':id/resubmit')
   @HttpCode(200)
-  @RequirePermissions('REQUESTS.SUBMIT')
   @ApiOperation({ summary: 'Gửi lại phiếu đã được yêu cầu chỉnh sửa' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -234,60 +240,11 @@ export class RequestsController {
       request,
       this.userId(request),
       params.id,
-      request.effectivePermissionKeys ?? [],
-    ));
-  }
-
-  @Post(':id/cancel')
-  @HttpCode(200)
-  @RequirePermissions('REQUESTS.CANCEL_OWN')
-  @ApiOperation({ summary: 'Hủy phiếu của người gọi' })
-  @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
-  @ApiBody({ type: RequestReasonDto })
-  @ApiOkResponse({ type: ApiDataResponseDto })
-  @ApiResourceConflict()
-  @ApiResourceNotFound()
-  @ApiValidationError()
-  async cancel(
-    @Req() request: RequestWithContext,
-    @Param() params: RequestIdParamDto,
-    @Body() input: RequestReasonDto,
-  ) {
-    return dataResponse(await this.service.cancel(
-      request,
-      this.userId(request),
-      params.id,
-      input.reason,
-      request.effectivePermissionKeys ?? [],
-    ));
-  }
-
-  @Post(':id/void')
-  @HttpCode(200)
-  @RequirePermissions('REQUESTS.VOID')
-  @ApiOperation({ summary: 'Vô hiệu hóa phiếu' })
-  @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
-  @ApiBody({ type: RequestReasonDto })
-  @ApiOkResponse({ type: ApiDataResponseDto })
-  @ApiResourceConflict()
-  @ApiResourceNotFound()
-  @ApiValidationError()
-  async voidRequest(
-    @Req() request: RequestWithContext,
-    @Param() params: RequestIdParamDto,
-    @Body() input: RequestReasonDto,
-  ) {
-    return dataResponse(await this.service.voidRequest(
-      request,
-      this.userId(request),
-      params.id,
-      input.reason,
-      request.effectivePermissionKeys ?? [],
+      this.permissions(request),
     ));
   }
 
   @Delete(':id')
-  @RequirePermissions('REQUESTS.DELETE_OWN_DRAFT')
   @ApiOperation({ summary: 'Xóa phiếu DRAFT chưa từng gửi' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
   @ApiOkResponse({ type: ApiDataResponseDto })
@@ -302,5 +259,9 @@ export class RequestsController {
     const userId = request.user?.id;
     if (!userId) throw new UnauthorizedException('Không thể xác định người dùng hiện tại.');
     return userId;
+  }
+
+  private permissions(request: RequestWithContext): readonly string[] {
+    return request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [];
   }
 }

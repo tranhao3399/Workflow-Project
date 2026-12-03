@@ -37,7 +37,7 @@ export class UsersController {
   findAll(@Query() query: ListUsersDto) { return this.usersService.findAllSafe(query); }
 
   @Get('employee-options')
-  @RequirePermissions({ any: ['USER.VIEW', 'USER.CREATE', 'USER.LINK_EMPLOYEE'] })
+  @RequirePermissions({ any: ['USER.VIEW', 'USER.CREATE', 'USER.UPDATE'] })
   @ApiOperation({ summary: 'Danh sách nhân viên để liên kết tài khoản', description: 'Có thể chỉ lấy nhân viên hoạt động chưa có tài khoản; includeEmployeeId giữ lại một nhân viên đang được chọn khi cập nhật.' })
   @ApiQuery({ name: 'availableOnly', required: false, type: Boolean, description: 'Chỉ trả nhân viên hoạt động chưa liên kết tài khoản.' })
   @ApiQuery({ name: 'includeEmployeeId', required: false, description: 'Mã ObjectId nhân viên cần giữ trong danh sách dù đã liên kết.' })
@@ -65,11 +65,9 @@ export class UsersController {
   @Patch(':id')
   @RequirePermissions('USER.UPDATE')
   @RequireBodyPermissions({
-    isActive: 'USER.CHANGE_STATUS',
     newPassword: 'USER.RESET_PASSWORD',
-    roleIds: 'USER.MANAGE_ROLES',
   })
-  @ApiOperation({ summary: 'Cập nhật tài khoản', description: 'Yêu cầu quyền: USER.UPDATE. Sửa isActive cần USER.CHANGE_STATUS, newPassword cần USER.RESET_PASSWORD và roleIds cần USER.MANAGE_ROLES.' })
+  @ApiOperation({ summary: 'Cập nhật tài khoản', description: 'Yêu cầu quyền: USER.UPDATE. Sửa newPassword cần thêm USER.RESET_PASSWORD.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateManagedUserDto })
   @ApiOkResponse({ description: 'Tài khoản sau cập nhật.', type: ApiDataResponseDto })
@@ -79,8 +77,8 @@ export class UsersController {
   async update(@Req() request: RequestWithContext, @Param() params: UserIdParamDto, @Body() input: UpdateManagedUserDto) { return dataResponse(await this.usersService.updateManagedAccount(request, params.id, input)); }
 
   @Patch(':id/status')
-  @RequirePermissions('USER.CHANGE_STATUS')
-  @ApiOperation({ summary: 'Đổi trạng thái tài khoản', description: 'Yêu cầu quyền: USER.CHANGE_STATUS.' })
+  @RequirePermissions('USER.UPDATE')
+  @ApiOperation({ summary: 'Đổi trạng thái tài khoản', description: 'Yêu cầu quyền: USER.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateManagedUserStatusDto })
   @ApiOkResponse({ description: 'Tài khoản sau đổi trạng thái.', type: ApiDataResponseDto })
@@ -89,8 +87,8 @@ export class UsersController {
   async updateStatus(@Req() request: RequestWithContext, @Param() params: UserIdParamDto, @Body() input: UpdateManagedUserStatusDto) { return dataResponse(await this.usersService.updateManagedAccount(request, params.id, { isActive: input.isActive })); }
 
   @Patch(':id/employee')
-  @RequirePermissions('USER.LINK_EMPLOYEE')
-  @ApiOperation({ summary: 'Liên kết nhân viên', description: 'Yêu cầu quyền: USER.LINK_EMPLOYEE.' })
+  @RequirePermissions('USER.UPDATE')
+  @ApiOperation({ summary: 'Liên kết nhân viên', description: 'Yêu cầu quyền: USER.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: LinkUserEmployeeDto })
   @ApiOkResponse({ description: 'Tài khoản sau khi liên kết nhân viên.', type: ApiDataResponseDto })
@@ -100,8 +98,8 @@ export class UsersController {
   async linkEmployee(@Req() request: RequestWithContext, @Param() params: UserIdParamDto, @Body() input: LinkUserEmployeeDto) { return dataResponse(await this.usersService.linkManagedEmployee(request, params.id, input.employeeId)); }
 
   @Delete(':id/employee')
-  @RequirePermissions('USER.LINK_EMPLOYEE')
-  @ApiOperation({ summary: 'Gỡ liên kết nhân viên', description: 'Yêu cầu quyền: USER.LINK_EMPLOYEE.' })
+  @RequirePermissions('USER.UPDATE')
+  @ApiOperation({ summary: 'Gỡ liên kết nhân viên', description: 'Yêu cầu quyền: USER.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiOkResponse({ description: 'Tài khoản sau khi gỡ liên kết.', type: ApiDataResponseDto })
   @ApiResourceNotFound()
@@ -109,8 +107,8 @@ export class UsersController {
   async unlinkEmployee(@Req() request: RequestWithContext, @Param() params: UserIdParamDto) { return dataResponse(await this.usersService.unlinkManagedEmployee(request, params.id)); }
 
   @Post(':id/roles')
-  @RequirePermissions('USER.MANAGE_ROLES')
-  @ApiOperation({ summary: 'Gán vai trò', description: 'Yêu cầu quyền: USER.MANAGE_ROLES.' })
+  @RequirePermissions('USER.UPDATE')
+  @ApiOperation({ summary: 'Gán vai trò', description: 'Yêu cầu quyền: USER.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateUserRolesDto })
   @ApiOkResponse({ description: 'Tài khoản sau khi gán role.', type: ApiDataResponseDto })
@@ -120,8 +118,8 @@ export class UsersController {
   async addRoles(@Req() request: RequestWithContext, @Param() params: UserIdParamDto, @Body() input: UpdateUserRolesDto) { return dataResponse(await this.usersService.addManagedRoles(request, params.id, input.roleIds)); }
 
   @Delete(':id/roles')
-  @RequirePermissions('USER.MANAGE_ROLES')
-  @ApiOperation({ summary: 'Gỡ vai trò', description: 'Yêu cầu quyền: USER.MANAGE_ROLES.' })
+  @RequirePermissions('USER.UPDATE')
+  @ApiOperation({ summary: 'Gỡ vai trò', description: 'Yêu cầu quyền: USER.UPDATE.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.', example: '66d0f0b74d5b5d4e65e75123' })
   @ApiBody({ type: UpdateUserRolesDto })
   @ApiOkResponse({ description: 'Tài khoản sau khi gỡ role.', type: ApiDataResponseDto })

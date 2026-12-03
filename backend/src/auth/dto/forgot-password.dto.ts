@@ -33,14 +33,14 @@ export class ForgotPasswordResetDto {
   @MaxLength(512)
   resetToken: string;
 
-  @ApiProperty({ example: 'NewPassword123!', minLength: 8, maxLength: 128, writeOnly: true })
+  @ApiProperty({ example: 'NewPassword123', minLength: 8, maxLength: 128, writeOnly: true })
   @IsString()
   @MinLength(8)
   @MaxLength(128)
   @Matches(PASSWORD_COMPLEXITY_PATTERN, { message: PASSWORD_POLICY_MESSAGE })
   newPassword: string;
 
-  @ApiProperty({ example: 'NewPassword123!', minLength: 8, maxLength: 128, writeOnly: true })
+  @ApiProperty({ example: 'NewPassword123', minLength: 8, maxLength: 128, writeOnly: true })
   @IsString()
   @MinLength(8)
   @MaxLength(128)

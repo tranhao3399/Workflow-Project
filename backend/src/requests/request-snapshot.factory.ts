@@ -10,13 +10,15 @@ export class RequestSnapshotFactory {
   constructor(private readonly dynamicFormValidator: DynamicFormValidatorService) {}
 
   createFormSnapshot(form: FormDefinition & { _id: Types.ObjectId }): Record<string, unknown> {
+    const plain = toPlainDocument(form);
     return {
       id: form._id.toString(),
-      code: form.code,
-      version: form.version,
-      name: form.name,
-      fields: this.normalizedFormFields(form.fields),
-      settings: form.settings,
+      code: plain.code,
+      version: plain.version,
+      name: plain.name,
+      ...(plain.description ? { description: plain.description } : {}),
+      fields: this.normalizedFormFields(plain.fields),
+      settings: plain.settings,
     };
   }
 
@@ -33,13 +35,14 @@ export class RequestSnapshotFactory {
   }
 
   createWorkflowSnapshot(workflow: WorkflowDefinition & { _id: Types.ObjectId }): Record<string, unknown> {
+    const plain = toPlainDocument(workflow);
     return {
       id: workflow._id.toString(),
-      code: workflow.code,
-      version: workflow.version,
-      name: workflow.name,
-      startStepKey: workflow.startStepKey,
-      steps: workflow.steps,
+      code: plain.code,
+      version: plain.version,
+      name: plain.name,
+      startStepKey: plain.startStepKey,
+      steps: plain.steps,
     };
   }
 
@@ -49,4 +52,9 @@ export class RequestSnapshotFactory {
     }
     return value;
   }
+}
+
+function toPlainDocument<T extends object>(value: T): T {
+  const candidate = value as { toObject?: (options?: { depopulate?: boolean }) => T };
+  return typeof candidate.toObject === 'function' ? candidate.toObject({ depopulate: true }) : value;
 }

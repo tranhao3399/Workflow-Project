@@ -49,16 +49,19 @@ export class FileAccessService {
   ): Promise<RequestAccessRecord> {
     const requestId = await this.resolveRequestId(file);
     const request = await this.requests.findById(requestId)
-      .select({ requesterUserId: 1, requesterSnapshot: 1, status: 1 })
+      .select({ requesterUserId: 1, requesterSnapshot: 1, notifiedUserIds: 1, status: 1 })
       .lean().exec();
     if (!request) throw new NotFoundException('Không tìm thấy phiếu yêu cầu của tệp.');
 
     const userObjectId = this.toObjectId(userId, 'userId');
-    if (permissionKeys.includes('REQUESTS.VIEW_ALL') || request.requesterUserId.equals(userObjectId)) {
+    if (
+      permissionKeys.includes('REQUESTS.VIEW_ALL') ||
+      request.requesterUserId.equals(userObjectId) ||
+      request.notifiedUserIds?.some((id) => id.equals(userObjectId))
+    ) {
       return request as unknown as RequestAccessRecord;
     }
-    if (permissionKeys.includes('REQUESTS.VIEW_SCOPE')
-      && await this.organizationScope.canAccessDepartment(userId, request.requesterSnapshot.departmentId)) {
+    if (await this.organizationScope.canAccessDepartment(userId, request.requesterSnapshot.departmentId)) {
       return request as unknown as RequestAccessRecord;
     }
 

@@ -1,5 +1,7 @@
-export const apiErrorCodes = [
+const apiErrorCodes = [
   'FORM_NOT_EDITABLE',
+  'FORM_HAS_REQUESTS',
+  'WORKFLOW_HAS_REQUESTS',
   'WORKFLOW_INVALID',
   'NO_APPROVER_FOUND',
   'REQUEST_NOT_EDITABLE',
@@ -41,10 +43,12 @@ const errorCodeAliases: Readonly<Record<string, ApiErrorCode>> = {
 
 const errorMessages: Record<ApiErrorCode, string> = {
   FORM_NOT_EDITABLE: 'Biểu mẫu không còn ở trạng thái cho phép chỉnh sửa.',
+  FORM_HAS_REQUESTS: 'Biểu mẫu đã phát sinh phiếu (bao gồm bản nháp), không thể sửa trực tiếp. Hãy tạo phiên bản chỉnh sửa mới.',
+  WORKFLOW_HAS_REQUESTS: 'Quy trình hoặc biểu mẫu liên kết đã phát sinh phiếu (bao gồm bản nháp), không thể sửa trực tiếp. Hãy tạo phiên bản mới.',
   WORKFLOW_INVALID: 'Cấu hình quy trình chưa hợp lệ.',
   NO_APPROVER_FOUND: 'Không tìm thấy người phê duyệt phù hợp.',
   REQUEST_NOT_EDITABLE: 'Phiếu không còn ở trạng thái cho phép chỉnh sửa.',
-  TASK_ALREADY_PROCESSED: 'Tác vụ đã được xử lý hoặc vừa thay đổi. Vui lòng tải lại dữ liệu.',
+  TASK_ALREADY_PROCESSED: 'Bước này đã được xử lý hoặc vừa thay đổi. Vui lòng tải lại dữ liệu.',
   FILE_NOT_ALLOWED: 'Tệp không đáp ứng điều kiện tải lên của biểu mẫu.',
   FILE_ACCESS_DENIED: 'Bạn không có quyền truy cập tệp này.',
   CONCURRENT_MODIFICATION: 'Dữ liệu vừa được thay đổi ở nơi khác. Vui lòng tải lại.',

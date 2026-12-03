@@ -6,7 +6,6 @@ import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import {
   Request,
   type RequestDocument,
-  type RequestStatus,
 } from './schemas/request.schema.js';
 import type {
   AvailableActions,
@@ -14,13 +13,8 @@ import type {
   StoredRequest,
 } from './request.types.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
-
-const VOIDABLE_STATUSES = new Set<RequestStatus>([
-  'IN_PROGRESS',
-  'REVISION_REQUESTED',
-  'APPROVED',
-  'REJECTED',
-]);
+import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
+import { isApprovalStepFlagEnabled } from './workflow-snapshot-step.helper.js';
 
 @Injectable()
 export class RequestAccessPolicy {
@@ -46,23 +40,23 @@ export class RequestAccessPolicy {
   async requireReadAccess(
     request: Pick<
       StoredRequest,
-      '_id' | 'requesterUserId' | 'requesterSnapshot'
+      '_id' | 'requesterUserId' | 'requesterSnapshot' | 'notifiedUserIds'
     >,
     userId: string,
     permissionKeys: readonly string[],
   ): Promise<void> {
     if (
       request.requesterUserId.toString() === userId ||
-      permissionKeys.includes('REQUESTS.VIEW_ALL')
+      permissionKeys.includes('REQUESTS.VIEW_ALL') ||
+      request.notifiedUserIds?.some((id) => id.toString() === userId)
     )
       return;
     if (
-      permissionKeys.includes('REQUESTS.VIEW_SCOPE') &&
-      (await this.organizationScope.canAccessDepartment(
+      await this.organizationScope.canAccessDepartment(
         userId,
         request.requesterSnapshot.workUnitId ??
           request.requesterSnapshot.departmentId,
-      ))
+      )
     )
       return;
     const hasTask = await this.tasks.exists({
@@ -87,61 +81,40 @@ export class RequestAccessPolicy {
     const pendingTask =
       request.status === 'IN_PROGRESS' &&
       hasPendingTask &&
-      permissions.has('APPROVALS.APPROVE_ASSIGNED');
+      permissions.has(APPROVAL_HANDLE_PERMISSION);
     return {
-      canEdit:
-        owner && editable && permissions.has('REQUESTS.UPDATE_OWN_DRAFT'),
+      canEdit: owner && editable,
       canSubmit:
         owner &&
         request.status === 'DRAFT' &&
-        definitionVersion.status === 'CURRENT' &&
-        permissions.has('REQUESTS.SUBMIT'),
+        definitionVersion.status === 'CURRENT',
       canResubmit:
         owner &&
-        request.status === 'REVISION_REQUESTED' &&
-        permissions.has('REQUESTS.SUBMIT'),
-      canCancel:
-        owner &&
-        (request.status === 'IN_PROGRESS' ||
-          request.status === 'REVISION_REQUESTED') &&
-        this.isCancellationAllowed(request.formSnapshot) &&
-        permissions.has('REQUESTS.CANCEL_OWN'),
+        request.status === 'REVISION_REQUESTED',
       canApprove: pendingTask,
       canReject: pendingTask,
-      canRequestRevision: pendingTask,
-      canReassign:
-        request.status === 'IN_PROGRESS' &&
-        hasPendingTask &&
-        this.isReassignAllowed(request) &&
-        (permissions.has('APPROVALS.APPROVE_ASSIGNED') ||
-          permissions.has('APPROVALS.REASSIGN')),
-      canVoid:
-        this.isVoidable(request.status) && permissions.has('REQUESTS.VOID'),
+      canRequestRevision: pendingTask && this.isRevisionAllowed(request),
+      canReassign: pendingTask && this.isReassignAllowed(request),
       canDelete:
         owner &&
         request.status === 'DRAFT' &&
-        !request.submittedAt &&
-        permissions.has('REQUESTS.DELETE_OWN_DRAFT'),
+        !request.submittedAt,
       canRecreate:
         owner &&
         request.status === 'DRAFT' &&
         definitionVersion.status === 'OUTDATED' &&
         Boolean(
           definitionVersion.currentForm && definitionVersion.currentWorkflow,
-        ) &&
-        permissions.has('REQUESTS.CREATE'),
+        ),
     };
   }
 
   async currentApprovalTaskId(
     request: StoredRequest,
     userId: string,
-    permissionKeys: readonly string[],
+    _permissionKeys: readonly string[],
   ): Promise<string | undefined> {
-    if (
-      request.status !== 'IN_PROGRESS' ||
-      !permissionKeys.includes('APPROVALS.APPROVE_ASSIGNED')
-    ) {
+    if (request.status !== 'IN_PROGRESS') {
       return undefined;
     }
     const task = await this.tasks
@@ -158,47 +131,16 @@ export class RequestAccessPolicy {
     return task?._id.toString();
   }
 
-  isCancellationAllowed(
-    snapshot: Record<string, unknown> | undefined,
-  ): boolean {
-    if (
-      !snapshot ||
-      typeof snapshot.settings !== 'object' ||
-      snapshot.settings === null
-    )
-      return false;
-    return (
-      'allowCancelAfterSubmit' in snapshot.settings &&
-      snapshot.settings.allowCancelAfterSubmit === true
-    );
-  }
-
-  isVoidable(status: RequestStatus): boolean {
-    return VOIDABLE_STATUSES.has(status);
-  }
-
   isReassignAllowed(
     request: Pick<StoredRequest, 'workflowSnapshot' | 'currentStepKey'>,
   ): boolean {
-    const snapshot = request.workflowSnapshot;
-    if (
-      !snapshot ||
-      typeof snapshot !== 'object' ||
-      !('steps' in snapshot) ||
-      !Array.isArray(snapshot.steps) ||
-      !request.currentStepKey
-    ) {
-      return true;
-    }
-    const step = snapshot.steps.find(
-      (candidate) =>
-        typeof candidate === 'object' &&
-        candidate !== null &&
-        'stepKey' in candidate &&
-        candidate.stepKey === request.currentStepKey,
-    );
-    if (!step || typeof step !== 'object') return true;
-    return !('allowReassign' in step) || step.allowReassign !== false;
+    return isApprovalStepFlagEnabled(request.workflowSnapshot, request.currentStepKey, 'allowReassign', true);
+  }
+
+  isRevisionAllowed(
+    request: Pick<StoredRequest, 'workflowSnapshot' | 'currentStepKey'>,
+  ): boolean {
+    return isApprovalStepFlagEnabled(request.workflowSnapshot, request.currentStepKey, 'allowRevision', true);
   }
 
   notFound(): NotFoundException {

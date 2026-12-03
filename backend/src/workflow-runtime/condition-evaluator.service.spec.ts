@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { describe, expect, it } from 'vitest';
+import { buildInitialRequestFormData } from '../requests/request-data.helpers.js';
 import type { RequestDocument } from '../requests/schemas/request.schema.js';
 import { ConditionEvaluatorService } from './condition-evaluator.service.js';
 
@@ -74,6 +75,82 @@ describe('ConditionEvaluatorService', () => {
         fieldKey: 'leave_days',
         operator: 'IN',
         value: [1, 2, 3],
+      }),
+    ).toBe(true);
+  });
+
+  it('evaluates GREATER_THAN_OR_EQUALS and LESS_THAN_OR_EQUALS for numbers and ISO date strings', () => {
+    const request = makeRequest({ amount: 10000000, leave_date: '2026-11-27' });
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'amount',
+        operator: 'GREATER_THAN_OR_EQUALS',
+        value: 10000000,
+      }),
+    ).toBe(true);
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'amount',
+        operator: 'LESS_THAN_OR_EQUALS',
+        value: 9999999,
+      }),
+    ).toBe(false);
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'leave_date',
+        operator: 'GREATER_THAN_OR_EQUALS',
+        value: '2026-11-27',
+      }),
+    ).toBe(true);
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'leave_date',
+        operator: 'LESS_THAN_OR_EQUALS',
+        value: '2026-11-27',
+      }),
+    ).toBe(true);
+  });
+
+  it('given auto-fill department and position fields populated via buildInitialRequestFormData, when evaluating FORM_FIELD EQUALS and IN with display names, then matches accurately', () => {
+    const formData = buildInitialRequestFormData(
+      [
+        { key: 'department_name', type: 'TEXT', autoFill: { source: 'REQUESTER_DEPARTMENT_NAME', readOnly: true } },
+        { key: 'position_name', type: 'TEXT', autoFill: { source: 'REQUESTER_POSITION_NAME', readOnly: true } },
+      ],
+      {
+        employeeCode: 'NV086',
+        fullName: 'Trần Thanh Hải',
+        email: 'hai.tt@nexasport.vn',
+        departmentName: 'Cửa hàng HCM 01',
+        workUnitName: 'Cửa hàng HCM 01',
+        positionName: 'Ca trưởng',
+      },
+    );
+    const request = makeRequest(formData);
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'department_name',
+        operator: 'EQUALS',
+        value: 'Cửa hàng HCM 01',
+      }),
+    ).toBe(true);
+
+    expect(
+      evaluator.evaluate(request, {
+        source: 'FORM_FIELD',
+        fieldKey: 'position_name',
+        operator: 'IN',
+        value: ['Trưởng phòng', 'Ca trưởng'],
       }),
     ).toBe(true);
   });

@@ -160,4 +160,103 @@ describe('OrganizationScopeService', () => {
       expect.arrayContaining([ids.hcmRegion, ids.hanoiRegion]),
     );
   });
+
+  it('given a functional department manager, when employee scope is built, then employees in that department are visible regardless of HQ workUnitId', async () => {
+    const purchasingDeptId = '64b64b64b64b64b64b64b677';
+    const hqCompanyId = '64b64b64b64b64b64b64b688';
+    const users = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          employeeId: ids.manager,
+          roleIds: ['64b64b64b64b64b64b64b620'],
+        }),
+      ),
+    };
+    const roles = {
+      find: vi.fn().mockReturnValue(query([{ key: 'PURCHASE_APPROVER' }])),
+    };
+    const employees = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          _id: ids.manager,
+          departmentId: purchasingDeptId,
+          workUnitId: hqCompanyId,
+        }),
+      ),
+    };
+    const departments = {
+      find: vi.fn().mockImplementation((filter?: Record<string, unknown>) => {
+        if (filter && 'managerEmployeeId' in filter) {
+          return query([{ _id: purchasingDeptId, unitType: 'DEPARTMENT' }]);
+        }
+        return query([]);
+      }),
+    };
+    const service = new OrganizationScopeService(
+      users as never,
+      roles as never,
+      employees as never,
+      departments as never,
+    );
+
+    await expect(
+      service.employeeFilter('64b64b64b64b64b64b64b634'),
+    ).resolves.toEqual({
+      $or: [{ departmentId: { $in: [purchasingDeptId] } }],
+    });
+    await expect(
+      service.managedRequestFilter('64b64b64b64b64b64b64b634'),
+    ).resolves.toEqual({
+      $or: [{ 'requesterSnapshot.departmentId': { $in: [purchasingDeptId] } }],
+    });
+  });
+
+  it('given a manager with direct reports via employees.managerId but no departments.managerEmployeeId, when scope is resolved, then direct reports and their requests are included', async () => {
+    const directReportId = '64b64b64b64b64b64b64b690';
+    const users = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          employeeId: ids.manager,
+          roleIds: ['64b64b64b64b64b64b64b620'],
+        }),
+      ),
+    };
+    const roles = {
+      find: vi.fn().mockReturnValue(query([{ key: 'MANAGER' }])),
+    };
+    const employees = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          _id: ids.manager,
+          departmentId: ids.hcmStore1,
+        }),
+      ),
+      find: vi.fn().mockReturnValue(query([{ _id: directReportId }])),
+    };
+    const departments = {
+      find: vi.fn().mockReturnValue(query([])),
+    };
+    const service = new OrganizationScopeService(
+      users as never,
+      roles as never,
+      employees as never,
+      departments as never,
+    );
+
+    const scope = await service.resolve('64b64b64b64b64b64b64b635');
+    expect(scope.directReportEmployeeIds).toEqual([directReportId]);
+    await expect(
+      service.employeeFilter('64b64b64b64b64b64b64b635'),
+    ).resolves.toEqual({
+      $or: [{ _id: { $in: [ids.manager, directReportId] } }],
+    });
+    await expect(
+      service.managedRequestFilter('64b64b64b64b64b64b64b635'),
+    ).resolves.toEqual({
+      $or: [{ requesterEmployeeId: { $in: [directReportId] } }],
+    });
+    await expect(
+      service.canAccessEmployee('64b64b64b64b64b64b64b635', directReportId),
+    ).resolves.toBe(true);
+  });
 });

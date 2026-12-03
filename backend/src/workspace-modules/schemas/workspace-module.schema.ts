@@ -30,8 +30,8 @@ export class WorkspaceModule {
   @Prop({ required: true, default: true, index: true })
   isEnabled: boolean;
 
-  @Prop({ required: true, trim: true, uppercase: true })
-  requiredPermission: string;
+  @Prop({ required: false, trim: true, uppercase: true })
+  requiredPermission?: string;
 
   @Prop({ required: true, default: false })
   isCore: boolean;

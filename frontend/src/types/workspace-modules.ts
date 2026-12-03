@@ -8,7 +8,7 @@ export interface WorkspaceModule {
   groupKey: WorkspaceModuleGroup
   sortOrder: number
   isEnabled: boolean
-  requiredPermission: string
+  requiredPermission?: string
   isCore: boolean
   createdAt?: string
   updatedAt?: string

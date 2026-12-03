@@ -25,7 +25,7 @@ export function functionalDepartmentOptions(
 export function suggestedManagerId(
   departments: DepartmentOption[],
   workUnitId: string | undefined,
-  people: Employee[],
+  people: ReadonlyArray<Pick<Employee, "id" | "isActive">>,
   excludedEmployeeId?: string,
 ): string | undefined {
   if (!workUnitId) return undefined;

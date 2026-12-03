@@ -9,6 +9,7 @@ import { ConfirmDialog } from './ui/ConfirmDialog'
 import { DataTable } from './ui/DataTable'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { FilterSelect } from './ui/FilterSelect'
+import { EmployeeLinkSelect } from './users/EmployeeLinkSelect'
 import { passwordPolicyError } from '../utils/password-policy'
 import { ApiError } from '../services/api-client'
 
@@ -17,13 +18,13 @@ const emptyForm: UserFormValues = { employeeId: '', email: '', roleIds: [], isAc
 interface NewUserFieldErrors { employeeId?: string; email?: string; password?: string; roleIds?: string }
 
 function emailErrorMessage(email: string): string | undefined {
-  if (!email.trim()) return 'Email không được để trống.'
+  if (!email.trim()) return 'Email là bắt buộc.'
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return 'Email không hợp lệ.'
   return undefined
 }
 
 function passwordErrorMessage(password: string): string | undefined {
-  if (!password) return 'Mật khẩu không được để trống.'
+  if (!password) return 'Mật khẩu là bắt buộc.'
   return passwordPolicyError(password)
 }
 
@@ -42,7 +43,9 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([])
   const [roleIdsToRemove, setRoleIdsToRemove] = useState<string[]>([])
   const selectAllRolesRef = useRef<HTMLInputElement>(null)
+  const emailInputRef = useRef<HTMLInputElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
+  const addRoleButtonRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     void getUserEmployeeOptions({ availableOnly: true, includeEmployeeId: initialEmployeeId })
       .then((employeeOptions) => {
@@ -106,7 +109,18 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
     }
     setFieldErrors(nextFieldErrors)
     setError('')
-    if (Object.values(nextFieldErrors).some(Boolean)) return
+    if (Object.values(nextFieldErrors).some(Boolean)) {
+      window.requestAnimationFrame(() => {
+        const target = nextFieldErrors.email
+          ? emailInputRef.current
+          : nextFieldErrors.password
+            ? passwordInputRef.current
+            : addRoleButtonRef.current
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        target?.focus()
+      })
+      return
+    }
 
     setIsSaving(true)
     try {
@@ -136,17 +150,16 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
       <SurfaceCard className="user-detail-section user-information-card">
         <div className="user-section-heading"><h2>Thông tin tài khoản</h2></div>
         <div className="detail-facts user-detail-form user-information-grid new-user-information-grid is-editing">
-          <label><span>Mã nhân viên</span><FilterSelect ariaLabel="Chọn mã nhân viên" value={form.employeeId} options={[{ value: '', label: 'Không liên kết nhân viên' }, ...employees.map((employee) => ({ value: employee.id, label: employee.employeeCode }))]} onChange={selectEmployee} disabled={isSaving || Boolean(initialEmployeeId)} /></label>
-          <label><span className="required-field-label">Email</span><input className={selectedEmployee ? 'readonly-field' : undefined} type="email" value={form.email} onChange={(event) => { const email = event.target.value; setEmailConflict(''); setForm((current) => ({ ...current, email })); if (fieldErrors.email) setFieldErrors((current) => ({ ...current, email: emailErrorMessage(email) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, email: emailErrorMessage(form.email) }))} autoComplete="email" aria-invalid={Boolean(emailConflict || fieldErrors.email)} readOnly={Boolean(selectedEmployee)} disabled={isSaving} />{(emailConflict || fieldErrors.email) && <small className="field-error" role="alert">{emailConflict || fieldErrors.email}</small>}</label>
-          <label><span>Họ tên</span><input className="readonly-field" value={selectedEmployee?.fullName ?? 'Chưa liên kết nhân viên'} readOnly disabled /></label>
+          <label><span className="required-field-label">Email</span><input ref={emailInputRef} className={selectedEmployee ? 'readonly-field' : undefined} type="email" value={form.email} placeholder="VD: minhanh@nexasport.vn" onChange={(event) => { const email = event.target.value; setEmailConflict(''); setForm((current) => ({ ...current, email })); if (fieldErrors.email) setFieldErrors((current) => ({ ...current, email: emailErrorMessage(email) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, email: emailErrorMessage(form.email) }))} autoComplete="email" aria-invalid={Boolean(emailConflict || fieldErrors.email)} readOnly={Boolean(selectedEmployee)} disabled={isSaving} />{(emailConflict || fieldErrors.email) && <small className="field-error" role="alert">{emailConflict || fieldErrors.email}</small>}</label>
+          <div className="user-info-field"><span>Hồ sơ nhân viên</span><EmployeeLinkSelect employees={employees} value={form.employeeId} unlinkedLabel="Không liên kết nhân viên" ariaLabel="Chọn hồ sơ nhân viên" disabled={isSaving || Boolean(initialEmployeeId)} onChange={selectEmployee} /></div>
           <div className="detail-status"><span>Trạng thái</span><FilterSelect ariaLabel="Trạng thái tài khoản" value={String(form.isActive)} options={[{ value: 'true', label: 'Hoạt động' }, { value: 'false', label: 'Ngưng hoạt động' }]} onChange={(value) => setForm((current) => ({ ...current, isActive: value === 'true' }))} disabled={isSaving} /></div>
-          <label className="new-user-password-field"><span className="required-field-label">Mật khẩu</span><input ref={passwordInputRef} type="password" value={temporaryPassword} onChange={(event) => { const password = event.target.value; setTemporaryPassword(password); if (fieldErrors.password) setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(password) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(temporaryPassword) }))} autoComplete="new-password" aria-invalid={Boolean(fieldErrors.password)} disabled={isSaving} />{fieldErrors.password && <small className="field-error" role="alert">{fieldErrors.password}</small>}</label>
+          <label className="new-user-password-field"><span className="required-field-label">Mật khẩu</span><input ref={passwordInputRef} type="password" value={temporaryPassword} placeholder="Nhập mật khẩu ban đầu" onChange={(event) => { const password = event.target.value; setTemporaryPassword(password); if (fieldErrors.password) setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(password) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(temporaryPassword) }))} autoComplete="new-password" aria-invalid={Boolean(fieldErrors.password)} disabled={isSaving} />{fieldErrors.password && <small className="field-error" role="alert">{fieldErrors.password}</small>}</label>
         </div>
         {error && <p className="field-error new-user-form-error" role="alert">{error}</p>}
       </SurfaceCard>
 
       <SurfaceCard className="user-detail-section user-roles-card">
-        <div className="user-section-heading user-roles-heading"><h2>Vai trò</h2><div><button className="secondary-button compact-button user-add-role-button" type="button" disabled={isSaving || availableRoles.length === 0} onClick={() => { setSelectedRoleIds([]); setIsRoleDialogOpen(true) }}>+ Gán vai trò</button>{roleIdsToRemove.length > 0 && <button className="danger-button compact-button" type="button" disabled={isSaving} onClick={removeSelectedRoles}>Gỡ ({roleIdsToRemove.length})</button>}</div></div>
+        <div className="user-section-heading user-roles-heading"><h2>Vai trò</h2><div><button ref={addRoleButtonRef} className="secondary-button compact-button user-add-role-button" type="button" disabled={isSaving || availableRoles.length === 0} onClick={() => { setSelectedRoleIds([]); setIsRoleDialogOpen(true) }}>+ Gán vai trò</button>{roleIdsToRemove.length > 0 && <button className="danger-button compact-button" type="button" disabled={isSaving} onClick={removeSelectedRoles}>Gỡ ({roleIdsToRemove.length})</button>}</div></div>
         {fieldErrors.roleIds && <p className="field-error new-user-role-error" role="alert">{fieldErrors.roleIds}</p>}
         {assignedRoles.length === 0 ? <p className="department-position-empty">Chưa có vai trò nào được gán cho tài khoản này.</p> : <DataTable className="admin-table user-roles-table">
           <thead><tr><th className="user-role-selection"><input ref={selectAllRolesRef} type="checkbox" aria-label="Chọn tất cả vai trò đã gán" checked={allRolesSelected} disabled={isSaving} onChange={() => setRoleIdsToRemove(allRolesSelected ? [] : assignedRoles.map((role) => role.id))} /></th><th className="user-role-number">#</th><th>Mã vai trò</th><th>Tên vai trò</th></tr></thead>

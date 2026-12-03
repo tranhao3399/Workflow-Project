@@ -16,6 +16,8 @@ import {
   type VisibilityOperator,
 } from './schemas/form-definition.schema.js';
 
+export type DynamicFormValidationMode = 'submit' | 'draft';
+
 const AUTO_FILL_ALLOWED_FIELD_TYPES: Readonly<Record<FormAutoFillSource, ReadonlySet<FormFieldType>>> = {
   REQUEST_CODE: new Set(['TEXT']),
   REQUEST_STATUS: new Set(['TEXT']),
@@ -34,16 +36,15 @@ const AUTO_FILL_ALLOWED_FIELD_TYPES: Readonly<Record<FormAutoFillSource, Readonl
 const OPTION_FIELD_TYPES = new Set<FormFieldType>(['SELECT', 'MULTI_SELECT', 'RADIO', 'CHECKBOX']);
 const TEXT_FIELD_TYPES = new Set<FormFieldType>(['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE']);
 const NUMBER_FIELD_TYPES = new Set<FormFieldType>(['NUMBER', 'CURRENCY']);
+const DATE_FIELD_TYPES = new Set<FormFieldType>(['DATE', 'DATETIME']);
 const MAX_PATTERN_LENGTH = 200;
 const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
 const MAX_FILES_PER_FIELD = 100;
 const MAX_TABLE_ROWS = 100;
 const MAX_TABLE_COLUMNS = 30;
 const MIME_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
-const SYSTEM_REQUEST_FIELDS = [
-  { key: 'request_code', label: 'Mã phiếu', source: 'REQUEST_CODE' },
-  { key: 'request_status', label: 'Trạng thái', source: 'REQUEST_STATUS' },
-] as const;
+const SYSTEM_REQUEST_FIELD_SOURCES = new Set<FormAutoFillSource>(['REQUEST_CODE', 'REQUEST_STATUS']);
+const LEGACY_SYSTEM_REQUEST_KEYS = new Set(['request_code', 'request_status']);
 
 export interface DefinitionValidationError {
   path: string;
@@ -71,103 +72,67 @@ export class DynamicFormValidatorService {
   ensureSystemRequestFields(fields: readonly FormField[]): FormField[];
   ensureSystemRequestFields(fields: readonly unknown[]): unknown[];
   ensureSystemRequestFields(fields: readonly unknown[]): unknown[] {
-    const seen = new Set<FormAutoFillSource>();
     const normalized = fields.flatMap((field) => {
       if (!this.isRecord(field)) return [field];
+      if (this.isLegacySystemRequestField(field)) return [];
       const plainField = this.toPlainRecord(field);
-      const autoFill = this.isRecord(field.autoFill) ? field.autoFill : undefined;
-      const source = autoFill?.source;
-      const template = SYSTEM_REQUEST_FIELDS.find((item) => item.source === source);
-      if (!template) {
-        if (this.isRecord(plainField.autoFill) && plainField.autoFill.readOnly === true) {
-          plainField.required = false;
-        }
-        if (typeof plainField.formula === 'string' && plainField.formula.trim()) {
-          plainField.formula = plainField.formula.trim();
-          plainField.required = false;
-          delete plainField.defaultValue;
-          delete plainField.validation;
-        } else if (plainField.formula === '') {
-          delete plainField.formula;
-        }
-        if (
-          plainField.type === 'TABLE' &&
-          this.isRecord(plainField.tableConfig) &&
-          Array.isArray(plainField.tableConfig.columns)
-        ) {
-          plainField.tableConfig = {
-            ...plainField.tableConfig,
-            columns: plainField.tableConfig.columns.map((col) => {
-              if (!this.isRecord(col)) return col;
-              const nextCol = { ...col };
-              if (typeof nextCol.formula === 'string' && nextCol.formula.trim()) {
-                nextCol.formula = nextCol.formula.trim();
-                nextCol.required = false;
-                delete nextCol.validation;
-              } else if (nextCol.formula === '') {
-                delete nextCol.formula;
-              }
-              return nextCol;
-            }),
-          };
-        }
-        return [plainField];
+      if (this.isRecord(plainField.autoFill) && plainField.autoFill.readOnly === true) {
+        plainField.required = false;
       }
-      if (seen.has(template.source)) return [];
-      seen.add(template.source);
-      return [{
-        ...plainField,
-        key: template.key,
-        label: template.label,
-        type: 'TEXT',
-        required: false,
-        autoFill: { source: template.source, readOnly: true },
-      }];
+      if (typeof plainField.formula === 'string' && plainField.formula.trim()) {
+        plainField.formula = plainField.formula.trim();
+        plainField.required = false;
+        delete plainField.defaultValue;
+        delete plainField.validation;
+      } else if (plainField.formula === '') {
+        delete plainField.formula;
+      }
+      if (
+        plainField.type === 'TABLE' &&
+        this.isRecord(plainField.tableConfig) &&
+        Array.isArray(plainField.tableConfig.columns)
+      ) {
+        plainField.tableConfig = {
+          ...plainField.tableConfig,
+          columns: plainField.tableConfig.columns.map((col) => {
+            if (!this.isRecord(col)) return col;
+            const nextCol = { ...col };
+            if (typeof nextCol.formula === 'string' && nextCol.formula.trim()) {
+              nextCol.formula = nextCol.formula.trim();
+              nextCol.required = false;
+              delete nextCol.validation;
+            } else if (nextCol.formula === '') {
+              delete nextCol.formula;
+            }
+            return nextCol;
+          }),
+        };
+      }
+      return [plainField];
     });
-    const missing = SYSTEM_REQUEST_FIELDS
-      .filter((template) => !seen.has(template.source))
-      .map((template) => ({
-        key: template.key,
-        label: template.label,
-        type: 'TEXT',
-        required: false,
-        placeholder: 'Dữ liệu được tự động điền khi tạo phiếu',
-        layout: { columnSpan: 6 },
-        autoFill: { source: template.source, readOnly: true },
-      }));
-    return [...missing, ...normalized].map((field, index) => (
+    return normalized.map((field, index) => (
       this.isRecord(field) ? { ...field, order: (index + 1) * 10 } : field
     ));
   }
 
-  assertSystemRequestFieldsValid(fields: readonly unknown[]): void {
-    for (const template of SYSTEM_REQUEST_FIELDS) {
-      const matches = fields.filter((field) => {
-        if (!this.isRecord(field) || !this.isRecord(field.autoFill)) return false;
-        return field.autoFill.source === template.source;
-      });
-      const field = matches[0];
-      if (
-        matches.length !== 1 ||
-        !this.isRecord(field) ||
-        field.key !== template.key ||
-        field.type !== 'TEXT' ||
-        field.required === true ||
-        !this.isRecord(field.autoFill) ||
-        field.autoFill.readOnly !== true
-      ) {
-        throw new BadRequestException({
-          message: `Biểu mẫu phải có đúng một trường hệ thống ${template.label} và không được thay đổi cấu hình trường này.`,
-          field: 'fields',
-        });
-      }
-    }
+  assertSystemRequestFieldsValid(_fields: readonly unknown[]): void {
+    // Request code and status now live solely on the Request header and model; forms do not require them.
+  }
+
+  private isLegacySystemRequestField(field: Record<string, unknown>): boolean {
+    const autoFill = this.isRecord(field.autoFill) ? field.autoFill : undefined;
+    const source = typeof autoFill?.source === 'string' ? (autoFill.source as FormAutoFillSource) : undefined;
+    if (source && SYSTEM_REQUEST_FIELD_SOURCES.has(source)) return true;
+    const key = typeof field.key === 'string' ? field.key : '';
+    return LEGACY_SYSTEM_REQUEST_KEYS.has(key) && field.type === 'TEXT' && !source;
   }
 
   validateDefinition(
-    fields: readonly unknown[],
-    settings?: unknown,
+    rawFields: readonly unknown[],
+    rawSettings?: unknown,
   ): DefinitionValidationError[] {
+    const fields = rawFields.map((item) => (this.isRecord(item) ? this.toPlainRecord(item) : item));
+    const settings = this.isRecord(rawSettings) ? this.toPlainRecord(rawSettings) : rawSettings;
     const errors: DefinitionValidationError[] = [];
     const fieldsByKey = new Map<string, Record<string, unknown>>();
     if (fields.length === 0) {
@@ -240,7 +205,7 @@ export class DynamicFormValidatorService {
           message: `Toán tử hiển thị của trường ${value.key} không hợp lệ.`,
         });
       }
-      if (!Object.prototype.hasOwnProperty.call(condition, 'value')) {
+      if (!Object.prototype.hasOwnProperty.call(condition, 'value') || condition.value === undefined) {
         errors.push({
           path: `fields.${index}.visibilityCondition.value`,
           code: 'VISIBILITY_VALUE_REQUIRED',
@@ -249,6 +214,7 @@ export class DynamicFormValidatorService {
       }
     }
     this.validateVisibilityCycles(fieldsByKey, errors);
+    this.validateDateConstraintCycles(fieldsByKey, errors);
     const calcIssues = validateFormCalculationsAndCycles(fields);
     for (const issue of calcIssues) {
       errors.push({
@@ -275,7 +241,20 @@ export class DynamicFormValidatorService {
     settings: unknown,
     errors: DefinitionValidationError[],
   ): void {
-    if (!this.isRecord(settings) || !this.isRecord(settings.leaveDeduction)) return;
+    if (!this.isRecord(settings)) return;
+    if (settings.accessScope === 'RESTRICTED') {
+      const deptIds = Array.isArray(settings.allowedDepartmentIds)
+        ? settings.allowedDepartmentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+      if (deptIds.length === 0) {
+        errors.push({
+          path: 'settings.accessScope',
+          code: 'FORM_ACCESS_SCOPE_TARGETS_REQUIRED',
+          message: 'Vui lòng chọn ít nhất một phòng ban/đơn vị.',
+        });
+      }
+    }
+    if (!this.isRecord(settings.leaveDeduction)) return;
     const leaveDeduction = settings.leaveDeduction;
     if (leaveDeduction.enabled !== true) return;
     const fieldKey = typeof leaveDeduction.fieldKey === 'string'
@@ -315,7 +294,13 @@ export class DynamicFormValidatorService {
     }
   }
 
-  validateFormData(source: DynamicFormSource, formData: Record<string, unknown>): DynamicFormValidationResult {
+  validateFormData(
+    source: DynamicFormSource,
+    formData: Record<string, unknown>,
+    options: { mode?: DynamicFormValidationMode } = {},
+  ): DynamicFormValidationResult {
+    const mode: DynamicFormValidationMode = options.mode ?? 'submit';
+    const isDraft = mode === 'draft';
     const definitionErrors = this.validateDefinition(source.fields);
     if (definitionErrors.length) {
       return {
@@ -328,7 +313,8 @@ export class DynamicFormValidatorService {
       };
     }
 
-    const fields = source.fields.filter((field): field is Record<string, unknown> => this.isRecord(field));
+    const fields = source.fields
+      .filter((field): field is Record<string, unknown> => this.isRecord(field) && !this.isLegacySystemRequestField(field));
     const fieldsByKey = new Map(fields.map((field) => [String(field.key), field]));
     const inputFieldKeys = new Set(
       fields
@@ -337,6 +323,7 @@ export class DynamicFormValidatorService {
     );
     const errors: DynamicFormValidationError[] = [];
     for (const key of Object.keys(formData)) {
+      if (LEGACY_SYSTEM_REQUEST_KEYS.has(key)) continue;
       if (!inputFieldKeys.has(key)) {
         errors.push({ fieldKey: key, code: 'UNKNOWN_FIELD', message: `Trường ${key} không được khai báo trong biểu mẫu.` });
       }
@@ -348,13 +335,19 @@ export class DynamicFormValidatorService {
       if (field.type === 'SECTION') continue;
       const key = String(field.key);
       const visible = this.isFieldVisible(key, fieldsByKey, effectiveFormData, visibility, new Set());
+      if (!visible) continue;
       const value = effectiveFormData[key];
       const hasFormula = typeof field.formula === 'string' && field.formula.trim().length > 0;
-      if (visible && field.required === true && !hasFormula && this.isEmpty(value)) {
+      if (!isDraft && field.required === true && !hasFormula && this.isEmpty(value)) {
         errors.push({ fieldKey: key, code: 'REQUIRED', message: `Trường ${this.fieldLabel(field)} là bắt buộc.` });
         continue;
       }
-      if (!this.isEmpty(value)) this.validateFieldValue(field, value, errors);
+      if (!this.isEmpty(value)) {
+        this.validateFieldValue(field, value, errors, mode);
+        if (!isDraft) {
+          this.validateCrossFieldDateRules(field, value, fieldsByKey, effectiveFormData, visibility, errors);
+        }
+      }
     }
     return { valid: errors.length === 0, errors };
   }
@@ -369,8 +362,12 @@ export class DynamicFormValidatorService {
     return this.validateFormData({ fields: snapshot.fields }, formData);
   }
 
-  assertFormDataValid(source: DynamicFormSource, formData: Record<string, unknown>): void {
-    const result = this.validateFormData(source, formData);
+  assertFormDataValid(
+    source: DynamicFormSource,
+    formData: Record<string, unknown>,
+    options: { mode?: DynamicFormValidationMode } = {},
+  ): void {
+    const result = this.validateFormData(source, formData, options);
     if (result.valid) return;
     throw new BadRequestException({
       message: result.errors.map((error) => error.message).join(' '),
@@ -429,11 +426,25 @@ export class DynamicFormValidatorService {
     const rules = field.validation;
     const hasNumberRule = rules.min !== undefined || rules.max !== undefined;
     const hasTextRule = rules.minLength !== undefined || rules.maxLength !== undefined || rules.pattern !== undefined;
+    const hasDateRule =
+      rules.minDateFieldKey !== undefined
+      || rules.maxDateFieldKey !== undefined
+      || rules.minDateStrict !== undefined
+      || rules.maxDateStrict !== undefined;
     if (hasNumberRule && !NUMBER_FIELD_TYPES.has(field.type)) {
       errors.push({ path: `${path}.validation`, code: 'INVALID_NUMERIC_VALIDATOR', message: `${field.type} không hỗ trợ min/max.` });
     }
     if (hasTextRule && !TEXT_FIELD_TYPES.has(field.type)) {
       errors.push({ path: `${path}.validation`, code: 'INVALID_TEXT_VALIDATOR', message: `${field.type} không hỗ trợ minLength/maxLength/pattern.` });
+    }
+    if (hasDateRule && !DATE_FIELD_TYPES.has(field.type)) {
+      errors.push({ path: `${path}.validation`, code: 'INVALID_DATE_VALIDATOR', message: `${field.type} không hỗ trợ ràng buộc khoảng ngày giờ.` });
+    }
+    if (rules.minDateStrict !== undefined && typeof rules.minDateStrict !== 'boolean') {
+      errors.push({ path: `${path}.validation.minDateStrict`, code: 'INVALID_DATE_STRICT', message: 'minDateStrict phải là boolean.' });
+    }
+    if (rules.maxDateStrict !== undefined && typeof rules.maxDateStrict !== 'boolean') {
+      errors.push({ path: `${path}.validation.maxDateStrict`, code: 'INVALID_DATE_STRICT', message: 'maxDateStrict phải là boolean.' });
     }
     if (rules.min !== undefined && (typeof rules.min !== 'number' || !Number.isFinite(rules.min))) {
       errors.push({ path: `${path}.validation.min`, code: 'INVALID_MIN', message: 'min phải là số hữu hạn.' });
@@ -648,6 +659,63 @@ export class DynamicFormValidatorService {
     for (const key of fieldsByKey.keys()) visit(key, []);
   }
 
+  private validateDateConstraintCycles(
+    fieldsByKey: Map<string, Record<string, unknown>>,
+    errors: DefinitionValidationError[],
+  ): void {
+    const entries = [...fieldsByKey.entries()];
+    entries.forEach(([key, field], index) => {
+      if (!this.isFormFieldType(field.type) || !DATE_FIELD_TYPES.has(field.type)) return;
+      const rules = this.isRecord(field.validation) ? field.validation : undefined;
+      if (!rules) return;
+      for (const prop of ['minDateFieldKey', 'maxDateFieldKey'] as const) {
+        const targetKey = typeof rules[prop] === 'string' ? rules[prop].trim() : '';
+        if (!targetKey) continue;
+        const targetField = fieldsByKey.get(targetKey);
+        if (!targetField || targetKey === key || !this.isFormFieldType(targetField.type) || !DATE_FIELD_TYPES.has(targetField.type)) {
+          errors.push({
+            path: `fields.${index}.validation.${prop}`,
+            code: 'INVALID_DATE_REFERENCE',
+            message: `Ràng buộc thời gian của trường ${this.fieldLabel(field)} phải tham chiếu một trường Ngày / Ngày và giờ khác đang tồn tại.`,
+          });
+        }
+      }
+    });
+
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const reported = new Set<string>();
+    const visit = (key: string, trail: string[]): void => {
+      if (visiting.has(key)) {
+        const cycleStart = trail.indexOf(key);
+        const cycle = [...trail.slice(Math.max(cycleStart, 0)), key];
+        const signature = cycle.join(' -> ');
+        if (!reported.has(signature)) {
+          reported.add(signature);
+          errors.push({
+            path: 'fields',
+            code: 'DATE_REFERENCE_CYCLE',
+            message: `Ràng buộc khoảng thời gian tạo vòng lặp: ${signature}.`,
+          });
+        }
+        return;
+      }
+      if (visited.has(key)) return;
+      visiting.add(key);
+      const field = fieldsByKey.get(key);
+      const rules = this.isRecord(field?.validation) ? field.validation : undefined;
+      for (const prop of ['minDateFieldKey', 'maxDateFieldKey'] as const) {
+        const targetKey = typeof rules?.[prop] === 'string' ? rules[prop].trim() : '';
+        if (targetKey && targetKey !== key && fieldsByKey.has(targetKey)) {
+          visit(targetKey, [...trail, key]);
+        }
+      }
+      visiting.delete(key);
+      visited.add(key);
+    };
+    for (const key of fieldsByKey.keys()) visit(key, []);
+  }
+
   private validateSectionConfig(
     field: Record<string, unknown>,
     path: string,
@@ -681,25 +749,27 @@ export class DynamicFormValidatorService {
     field: Record<string, unknown>,
     value: unknown,
     errors: DynamicFormValidationError[],
+    mode: DynamicFormValidationMode = 'submit',
   ): void {
+    const isDraft = mode === 'draft';
     const key = String(field.key);
     if (!this.isFormFieldType(field.type)) return;
     const type = field.type;
     if (type === 'SECTION') {
-      errors.push({ fieldKey: key, code: 'INVALID_TYPE', message: `${this.fieldLabel(field)} không nhận dữ liệu nhập.` });
+      errors.push({ fieldKey: field.key ? String(field.key) : key, code: 'INVALID_TYPE', message: `${this.fieldLabel(field)} không nhận dữ liệu nhập.` });
       return;
     }
     if (type === 'TABLE') {
-      this.validateTableValue(field, value, errors);
+      this.validateTableValue(field, value, errors, mode);
       return;
     }
     let typeValid = true;
     if (TEXT_FIELD_TYPES.has(type)) {
       typeValid = typeof value === 'string';
-      if (type === 'EMAIL' && typeValid && !this.isEmail(value as string)) {
+      if (!isDraft && type === 'EMAIL' && typeValid && !this.isEmail(value as string)) {
         errors.push({ fieldKey: key, code: 'INVALID_EMAIL', message: `${this.fieldLabel(field)} không phải email hợp lệ.` });
       }
-      if (type === 'PHONE' && typeValid && !/^\+?\d{1,15}$/.test(value as string)) {
+      if (!isDraft && type === 'PHONE' && typeValid && !/^\+?\d{1,15}$/.test(value as string)) {
         errors.push({ fieldKey: key, code: 'INVALID_PHONE', message: `${this.fieldLabel(field)} chỉ được gồm tối đa 15 chữ số và có thể bắt đầu bằng dấu +.` });
       }
     } else if (NUMBER_FIELD_TYPES.has(type)) {
@@ -724,7 +794,8 @@ export class DynamicFormValidatorService {
       errors.push({ fieldKey: key, code: 'INVALID_TYPE', message: `${this.fieldLabel(field)} không đúng kiểu ${type}.` });
       return;
     }
-    if (NUMBER_FIELD_TYPES.has(type) && typeof value === 'number' && value < 0) {
+    const hasFormula = typeof field.formula === 'string' && field.formula.trim().length > 0;
+    if (NUMBER_FIELD_TYPES.has(type) && !hasFormula && typeof value === 'number' && value < 0) {
       errors.push({ fieldKey: key, code: 'NON_NEGATIVE_REQUIRED', message: `${this.fieldLabel(field)} phải lớn hơn hoặc bằng 0.` });
       return;
     }
@@ -732,14 +803,16 @@ export class DynamicFormValidatorService {
       errors.push({ fieldKey: key, code: 'CURRENCY_INTEGER_REQUIRED', message: `${this.fieldLabel(field)} phải là số nguyên.` });
       return;
     }
-    this.validateValueAgainstRules(field, value, errors);
+    if (!isDraft) this.validateValueAgainstRules(field, value, errors);
   }
 
   private validateTableValue(
     field: Record<string, unknown>,
     value: unknown,
     errors: DynamicFormValidationError[],
+    mode: DynamicFormValidationMode = 'submit',
   ): void {
+    const isDraft = mode === 'draft';
     const fieldKey = String(field.key);
     const fieldLabel = this.fieldLabel(field);
     const config = this.isRecord(field.tableConfig) && !Array.isArray(field.tableConfig) ? field.tableConfig : undefined;
@@ -749,7 +822,7 @@ export class DynamicFormValidatorService {
     }
     const minRows = typeof config.minRows === 'number' ? config.minRows : 0;
     const maxRows = typeof config.maxRows === 'number' ? config.maxRows : MAX_TABLE_ROWS;
-    if (value.length < minRows) {
+    if (!isDraft && value.length < minRows) {
       errors.push({ fieldKey, code: 'TABLE_MIN_ROWS', message: `${fieldLabel} cần ít nhất ${minRows} dòng.` });
     }
     if (value.length > maxRows) {
@@ -771,12 +844,12 @@ export class DynamicFormValidatorService {
         const columnKey = String(column.key);
         const valuePath = `${fieldKey}.${rowIndex}.${columnKey}`;
         const cellValue = row[columnKey];
-        if (column.required === true && this.isEmpty(cellValue)) {
+        if (!isDraft && column.required === true && this.isEmpty(cellValue)) {
           errors.push({ fieldKey: valuePath, code: 'REQUIRED', message: `Dòng ${rowIndex + 1} - ${this.fieldLabel(column)} là bắt buộc.` });
           continue;
         }
         if (!this.isEmpty(cellValue)) {
-          this.validateFieldValue({ ...column, key: valuePath, label: `Dòng ${rowIndex + 1} - ${this.fieldLabel(column)}` }, cellValue, errors);
+          this.validateFieldValue({ ...column, key: valuePath, label: `Dòng ${rowIndex + 1} - ${this.fieldLabel(column)}` }, cellValue, errors, mode);
         }
       }
     }
@@ -814,9 +887,90 @@ export class DynamicFormValidatorService {
     }
   }
 
+  private validateCrossFieldDateRules(
+    field: Record<string, unknown>,
+    value: unknown,
+    fieldsByKey: ReadonlyMap<string, Record<string, unknown>>,
+    formData: Readonly<Record<string, unknown>>,
+    visibility: Map<string, boolean>,
+    errors: DynamicFormValidationError[],
+  ): void {
+    const key = String(field.key);
+    const valueTime = this.parseTemporalTimestamp(value, field.type);
+    if (valueTime !== undefined) {
+      const rules = this.isRecord(field.validation) ? field.validation : undefined;
+      const minDateFieldKey =
+        typeof rules?.minDateFieldKey === 'string' && rules.minDateFieldKey.trim()
+          ? rules.minDateFieldKey.trim()
+          : key === 'den_ngay' && field.type === 'DATE' && fieldsByKey.get('tu_ngay')?.type === 'DATE'
+            ? 'tu_ngay'
+            : undefined;
+      if (
+        minDateFieldKey
+        && this.isFieldVisible(minDateFieldKey, fieldsByKey, formData, visibility, new Set())
+      ) {
+        const minField = fieldsByKey.get(minDateFieldKey);
+        const minTime = minField ? this.parseTemporalTimestamp(formData[minDateFieldKey], minField.type) : undefined;
+        const minStrict = rules?.minDateStrict === true;
+        if (minField && minTime !== undefined && (minStrict ? valueTime <= minTime : valueTime < minTime)) {
+          errors.push({
+            fieldKey: key,
+            code: 'DATE_BEFORE_MIN_FIELD',
+            message: minStrict
+              ? `${this.fieldLabel(field)} phải sau ${this.fieldLabel(minField)}.`
+              : `${this.fieldLabel(field)} phải bằng hoặc sau ${this.fieldLabel(minField)}.`,
+          });
+        }
+      }
+      const maxDateFieldKey =
+        typeof rules?.maxDateFieldKey === 'string' && rules.maxDateFieldKey.trim()
+          ? rules.maxDateFieldKey.trim()
+          : undefined;
+      if (
+        maxDateFieldKey
+        && this.isFieldVisible(maxDateFieldKey, fieldsByKey, formData, visibility, new Set())
+      ) {
+        const maxField = fieldsByKey.get(maxDateFieldKey);
+        const maxTime = maxField ? this.parseTemporalTimestamp(formData[maxDateFieldKey], maxField.type) : undefined;
+        const maxStrict = rules?.maxDateStrict === true;
+        if (maxField && maxTime !== undefined && (maxStrict ? valueTime >= maxTime : valueTime > maxTime)) {
+          errors.push({
+            fieldKey: key,
+            code: 'DATE_AFTER_MAX_FIELD',
+            message: maxStrict
+              ? `${this.fieldLabel(field)} phải trước ${this.fieldLabel(maxField)}.`
+              : `${this.fieldLabel(field)} phải bằng hoặc trước ${this.fieldLabel(maxField)}.`,
+          });
+        }
+      }
+    }
+    if (key === 'so_ngay_nghi' && typeof value === 'number' && Number.isFinite(value)) {
+      if (Math.round(value * 2) !== value * 2) {
+        errors.push({
+          fieldKey: key,
+          code: 'INVALID_HALF_DAY_STEP',
+          message: `${this.fieldLabel(field)} chỉ nhận số nguyên hoặc bội số 0,5 ngày (nghỉ nửa ngày).`,
+        });
+        return;
+      }
+      const startVal = formData.tu_ngay;
+      const endVal = formData.den_ngay;
+      if (typeof startVal === 'string' && this.isDate(startVal) && typeof endVal === 'string' && this.isDate(endVal) && endVal >= startVal) {
+        const maxCalendarDays = Math.round((Date.parse(`${endVal}T00:00:00.000Z`) - Date.parse(`${startVal}T00:00:00.000Z`)) / 86_400_000) + 1;
+        if (value > maxCalendarDays) {
+          errors.push({
+            fieldKey: key,
+            code: 'LEAVE_DAYS_EXCEED_DATE_RANGE',
+            message: `${this.fieldLabel(field)} (${value} ngày) không được vượt quá khoảng thời gian Từ ngày – Đến ngày (tối đa ${maxCalendarDays} ngày).`,
+          });
+        }
+      }
+    }
+  }
+
   private isFieldVisible(
     key: string,
-    fieldsByKey: Map<string, Record<string, unknown>>,
+    fieldsByKey: ReadonlyMap<string, Record<string, unknown>>,
     formData: Record<string, unknown>,
     cache: Map<string, boolean>,
     visiting: Set<string>,
@@ -842,7 +996,9 @@ export class DynamicFormValidatorService {
     if (operator === 'NOT_EQUALS') return !this.valuesEqual(actual, expected);
     if (operator === 'IN') return Array.isArray(expected) && expected.some((candidate) => this.valuesEqual(actual, candidate));
     if (operator === 'GREATER_THAN') return this.compareValues(actual, expected, (left, right) => left > right);
-    return this.compareValues(actual, expected, (left, right) => left < right);
+    if (operator === 'GREATER_THAN_OR_EQUALS') return this.compareValues(actual, expected, (left, right) => left >= right);
+    if (operator === 'LESS_THAN') return this.compareValues(actual, expected, (left, right) => left < right);
+    return this.compareValues(actual, expected, (left, right) => left <= right);
   }
 
   private compareValues(actual: unknown, expected: unknown, compare: (left: number, right: number) => boolean): boolean {
@@ -942,6 +1098,31 @@ export class DynamicFormValidatorService {
 
   private isDateTime(value: unknown): value is string {
     return typeof value === 'string' && value.includes('T') && !Number.isNaN(Date.parse(value));
+  }
+
+  private parseTemporalTimestamp(value: unknown, fieldType: unknown): number | undefined {
+    if (fieldType === 'DATE' && this.isDate(value)) {
+      const [year, month, day] = value.split('-').map(Number);
+      return new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
+    }
+    if (fieldType === 'DATETIME' && this.isDateTime(value)) {
+      const localMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+      if (localMatch) {
+        const [, year, month, day, hour, minute, second = '0'] = localMatch;
+        return new Date(
+          Number(year),
+          Number(month) - 1,
+          Number(day),
+          Number(hour),
+          Number(minute),
+          Number(second),
+          0,
+        ).getTime();
+      }
+      const parsed = Date.parse(value);
+      return Number.isNaN(parsed) ? undefined : parsed;
+    }
+    return undefined;
   }
 
   private isEmail(value: string): boolean {

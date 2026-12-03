@@ -88,43 +88,6 @@ export function isOrganizationParentRequired(
   return (allowedOrganizationParentTypes(unitType)?.length ?? 0) > 0;
 }
 
-export interface EligibleOrganizationManagerCandidate {
-  id: string;
-  employeeCode?: string;
-  fullName: string;
-  departmentId?: string;
-  workUnitId?: string;
-}
-
-export function isEligibleOrganizationManager(
-  manager: EligibleOrganizationManagerCandidate | null | undefined,
-  targetDepartmentId?: string,
-  targetWorkUnitId?: string,
-): boolean {
-  if (!manager) return false;
-  if (targetWorkUnitId && manager.workUnitId === targetWorkUnitId) return true;
-  if (targetDepartmentId && manager.departmentId === targetDepartmentId) return true;
-  return false;
-}
-
-export function getOrganizationAncestryPath(
-  departments: readonly DepartmentPreview[],
-  targetId: string,
-): DepartmentPreview[] {
-  const byId = new Map(departments.map((department) => [department.id, department]));
-  const path: DepartmentPreview[] = [];
-  const visited = new Set<string>();
-  let current = byId.get(targetId);
-
-  while (current && !visited.has(current.id)) {
-    visited.add(current.id);
-    path.unshift(current);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
-  }
-
-  return path;
-}
-
 export function getDescendantDepartmentIds(
   departments: readonly DepartmentPreview[],
   rootId: string,
@@ -244,24 +207,6 @@ export function filterOrganizationTree(
   return roots
     .map(filterNode)
     .filter((node): node is OrganizationTreeNode => node !== null);
-}
-
-export function getOrganizationSearchMatches(
-  departments: DepartmentPreview[],
-  search: string,
-  normalize: (value: string) => string,
-): Set<string> {
-  const normalized = normalize(search);
-  if (!normalized) return new Set();
-  return new Set(
-    departments
-      .filter((department) =>
-        [department.name, department.code, department.managerName ?? ''].some(
-          (value) => normalize(value).includes(normalized),
-        ),
-      )
-      .map((department) => department.id),
-  );
 }
 
 export function getOrganizationSearchExpandedIds(

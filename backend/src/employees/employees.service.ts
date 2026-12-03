@@ -4,15 +4,22 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import {
+  employeeHasApproverPermission,
+  findApproverEligibleEmployeeIds,
+} from '../common/authorization/approver-eligibility.helper.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
+import { Role } from '../roles/schemas/role.schema.js';
+import { User } from '../users/schemas/user.schema.js';
 import { UsersService } from '../users/users.service.js';
 import {
   AVATAR_STORAGE,
@@ -28,6 +35,11 @@ import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
 import { OrganizationUnitType } from '../departments/enums/organization-unit-type.enum.js';
+import {
+  buildEmployeeAnnualLeaveSummary,
+  buildEmployeeDepartmentHierarchy,
+} from '../requests/leave-balance.helper.js';
+import { Request } from '../requests/schemas/request.schema.js';
 import { EmployeeCodeService } from './employee-code.service.js';
 
 @Injectable()
@@ -45,7 +57,37 @@ export class EmployeesService {
     @Inject(AVATAR_STORAGE)
     private readonly avatarStorage: AvatarStorageAdapter,
     private readonly employeeCodes: EmployeeCodeService,
+    @Optional() @InjectModel(User.name) private readonly userModel?: Model<User>,
+    @Optional() @InjectModel(Role.name) private readonly roleModel?: Model<Role>,
+    @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
   ) {}
+
+  async findManagerOptions() {
+    const eligibleEmployeeIds =
+      this.roleModel && this.userModel
+        ? await findApproverEligibleEmployeeIds(this.roleModel, this.userModel)
+        : undefined;
+    if (eligibleEmployeeIds && !eligibleEmployeeIds.length) return [];
+    const employees = await this.employeeModel
+      .find({
+        isActive: { $ne: false },
+        ...(eligibleEmployeeIds ? { _id: { $in: eligibleEmployeeIds } } : {}),
+      })
+      .select({ employeeCode: 1, fullName: 1, departmentId: 1, workUnitId: 1, isActive: 1 })
+      .sort({ fullName: 1 })
+      .lean()
+      .exec();
+    return employees.map((employee) => ({
+      id: employee._id.toString(),
+      employeeCode: employee.employeeCode,
+      fullName: employee.fullName,
+      departmentId: employee.departmentId.toString(),
+      ...(employee.workUnitId
+        ? { workUnitId: employee.workUnitId.toString() }
+        : {}),
+      isActive: employee.isActive ?? true,
+    }));
+  }
 
   async findAll(actorUserId: string, query: ListEmployeesDto) {
     const filter: Record<string, unknown> = {};
@@ -75,6 +117,21 @@ export class EmployeesService {
     if (query.employmentType) filter.employmentType = query.employmentType;
     if (query.isActive === false) filter.isActive = false;
     if (query.isActive === true) filter.isActive = { $ne: false };
+    if (query.hasAccount !== undefined) {
+      const linkedIds = await this.usersService.findAllLinkedEmployeeIds();
+      const linkedObjectIds = linkedIds
+        .filter((id) => Types.ObjectId.isValid(id))
+        .map((id) => new Types.ObjectId(id));
+      filter._id = query.hasAccount
+        ? { $in: linkedObjectIds }
+        : { $nin: linkedObjectIds };
+    }
+    if (query.hiredThisMonth === true) {
+      const startOfMonth = new Date();
+      startOfMonth.setDate(1);
+      startOfMonth.setHours(0, 0, 0, 0);
+      filter.hiredAt = { $gte: startOfMonth };
+    }
     if (query.search?.trim()) {
       const rawSearch = query.search.trim();
       const expression = new RegExp(escapeRegExp(rawSearch), 'i');
@@ -218,11 +275,40 @@ export class EmployeesService {
       .populate('departmentId', 'name')
       .populate('workUnitId', 'code name unitType parentId')
       .populate('positionId', 'name')
-      .populate('managerId', 'fullName')
+      .populate('managerId', 'fullName employeeCode')
       .lean()
       .exec();
     if (!employee) throw new NotFoundException('Không tìm thấy nhân viên.');
-    return (await this.toDisplayMany([employee]))[0];
+    const display = (await this.toDisplayMany([employee]))[0];
+    const [departmentHierarchy, annualLeave] = await Promise.all([
+      buildEmployeeDepartmentHierarchy(
+        this.departmentModel,
+        employee.departmentId?._id ?? employee.departmentId,
+        employee.workUnitId?._id ?? employee.workUnitId,
+      ),
+      buildEmployeeAnnualLeaveSummary(
+        this.requestModel,
+        employee._id,
+        employee.annualLeaveDays,
+      ),
+    ]);
+    const populatedManager = employee.managerId as unknown as
+      | { _id?: { toString(): string }; fullName?: string; employeeCode?: string }
+      | undefined;
+    return {
+      ...display,
+      ...(populatedManager?._id && populatedManager.fullName && populatedManager.employeeCode
+        ? {
+            directManager: {
+              id: populatedManager._id.toString(),
+              fullName: populatedManager.fullName,
+              employeeCode: populatedManager.employeeCode,
+            },
+          }
+        : {}),
+      ...(departmentHierarchy.length ? { departmentHierarchy } : {}),
+      ...(annualLeave ? { annualLeave } : {}),
+    };
   }
 
   async create(request: RequestWithContext, input: CreateEmployeeDto) {
@@ -481,6 +567,18 @@ export class EmployeesService {
     });
     if (!manager)
       throw new BadRequestException('Quản lý trực tiếp không tồn tại.');
+    if (this.roleModel && this.userModel) {
+      const hasApprovalPerm = await employeeHasApproverPermission(
+        this.roleModel,
+        this.userModel,
+        managerId,
+      );
+      if (!hasApprovalPerm) {
+        throw new BadRequestException(
+          'Quản lý trực tiếp phải là nhân viên đang hoạt động có quyền Phê duyệt phiếu.',
+        );
+      }
+    }
     let cursor: string | undefined = managerId;
     const visited = new Set<string>();
     if (employeeId) visited.add(employeeId);
@@ -728,6 +826,54 @@ export class EmployeesService {
     const positionNames = new Map(
       positions.map((position) => [position._id.toString(), position.name]),
     );
+    const managerlessIds = values
+      .filter((employee) => !relationId(employee.managerId) && employee._id)
+      .map((employee) => String(employee._id));
+    const companyLeaderIds = new Set<string>();
+    if (managerlessIds.length) {
+      const companyUnits = await this.departmentModel
+        .find({
+          unitType: OrganizationUnitType.COMPANY,
+          isActive: true,
+          managerEmployeeId: { $ne: null },
+        })
+        .select({ managerEmployeeId: 1 })
+        .lean()
+        .exec();
+      for (const unit of companyUnits) {
+        if (unit.managerEmployeeId) {
+          companyLeaderIds.add(unit.managerEmployeeId.toString());
+        }
+      }
+      if (this.userModel && this.roleModel) {
+        const executiveRoles = await this.roleModel
+          .find({ key: { $in: ['DIRECTOR', 'CEO'] }, isActive: true })
+          .select({ _id: 1 })
+          .lean()
+          .exec();
+        const executiveRoleIds = executiveRoles.map((role) => role._id);
+        if (executiveRoleIds.length) {
+          const executiveUsers = await this.userModel
+            .find({
+              employeeId: {
+                $in: managerlessIds
+                  .filter((id) => Types.ObjectId.isValid(id))
+                  .map((id) => new Types.ObjectId(id)),
+              },
+              isActive: { $ne: false },
+              roleIds: { $in: executiveRoleIds },
+            })
+            .select({ employeeId: 1 })
+            .lean()
+            .exec();
+          for (const user of executiveUsers) {
+            if (user.employeeId) {
+              companyLeaderIds.add(user.employeeId.toString());
+            }
+          }
+        }
+      }
+    }
     return employees.map((employee) => {
       const value = employee as Record<string, unknown>;
       const departmentId = relationId(value.departmentId);
@@ -744,6 +890,7 @@ export class EmployeesService {
         ...(workUnitId ? { workUnitId } : {}),
         positionId,
         ...(managerId ? { managerId } : {}),
+        ...(companyLeaderIds.has(employeeId) ? { isCompanyLeader: true } : {}),
         isActive: value.isActive !== false,
         department: departmentNames.get(departmentId) ?? '',
         departmentName: departmentNames.get(departmentId) ?? '',

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, UsersRound } from 'lucide-react';
 import { resolveApiAssetUrl } from '../services/api-client';
+import type { EmployeeFilterOption } from '../services/employees.service';
 import type { Employee } from '../types/employees';
 import {
   buildEmployeeHierarchy,
@@ -13,6 +14,7 @@ import { EmployeeStatusBadge } from './StatusBadge';
 
 interface EmployeeHierarchyViewProps {
   employees: readonly Employee[];
+  workUnits?: readonly EmployeeFilterOption[];
   search: string;
   isLoading: boolean;
   hasError: boolean;
@@ -39,7 +41,7 @@ function EmployeeBranch({
   onToggle,
   onOpenEmployee,
 }: EmployeeBranchProps) {
-  const { employee, children } = node;
+  const { employee, children, hasExternalManager } = node;
   const hasChildren = children.length > 0;
   const isExpanded = forcedExpandedIds.has(employee.id)
     || (expandedOverrides[employee.id] ?? depth === 0);
@@ -83,6 +85,13 @@ function EmployeeBranch({
                 <strong>{employee.fullName}</strong>
                 <code>{employee.employeeCode}</code>
                 {!employee.isActive && <EmployeeStatusBadge isActive={false} />}
+                {hasExternalManager && (
+                  <span className="employee-hierarchy-external-manager">
+                    {employee.managerName
+                      ? `QL trực tiếp: ${employee.managerName}`
+                      : 'QL trực tiếp ngoài phạm vi'}
+                  </span>
+                )}
               </span>
               <small>{employee.position || 'Chưa thiết lập chức danh'}</small>
             </span>
@@ -91,9 +100,14 @@ function EmployeeBranch({
             <small>Phòng ban</small>
             <strong>{employee.department || 'Chưa thiết lập'}</strong>
           </span>
-          <span className="employee-hierarchy-report-count">
-            <UsersRound size={13} aria-hidden="true" />
-            {children.length} nhân viên
+          <span className="employee-hierarchy-row-end">
+            {children.length > 0 && (
+              <span className="employee-hierarchy-report-count">
+                <UsersRound size={13} aria-hidden="true" />
+                {children.length} nhân viên
+              </span>
+            )}
+            <ChevronRight className="employee-hierarchy-row-arrow" size={16} aria-hidden="true" />
           </span>
         </button>
       </div>
@@ -119,6 +133,7 @@ function EmployeeBranch({
 
 export function EmployeeHierarchyView({
   employees,
+  workUnits = [],
   search,
   isLoading,
   hasError,
@@ -126,7 +141,18 @@ export function EmployeeHierarchyView({
   onOpenEmployee,
 }: EmployeeHierarchyViewProps) {
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
-  const forest = useMemo(() => buildEmployeeHierarchy(employees), [employees]);
+  const companyLeaderIds = useMemo(
+    () => new Set(
+      workUnits
+        .filter((unit) => unit.unitType === 'COMPANY' && unit.managerEmployeeId)
+        .map((unit) => unit.managerEmployeeId!),
+    ),
+    [workUnits],
+  );
+  const forest = useMemo(
+    () => buildEmployeeHierarchy(employees, { companyLeaderIds }),
+    [companyLeaderIds, employees],
+  );
   const normalizedSearch = normalizeSearchText(search.trim());
   const matchingIds = useMemo(() => new Set(
     normalizedSearch
@@ -136,7 +162,8 @@ export function EmployeeHierarchyView({
             employee.fullName,
             employee.department,
             employee.position,
-          ].some((value) => normalizeSearchText(value).includes(normalizedSearch)))
+            employee.workUnit,
+          ].some((value) => normalizeSearchText(value ?? '').includes(normalizedSearch)))
           .map((employee) => employee.id)
       : [],
   ), [employees, normalizedSearch]);
@@ -144,15 +171,15 @@ export function EmployeeHierarchyView({
     () => normalizedSearch ? filterEmployeeHierarchy(forest.roots, matchingIds) : forest.roots,
     [forest.roots, matchingIds, normalizedSearch],
   );
-  const visibleDetachedRoots = useMemo(
-    () => normalizedSearch ? filterEmployeeHierarchy(forest.detachedRoots, matchingIds) : forest.detachedRoots,
-    [forest.detachedRoots, matchingIds, normalizedSearch],
+  const visibleUnassignedRoots = useMemo(
+    () => normalizedSearch ? filterEmployeeHierarchy(forest.unassignedRoots, matchingIds) : forest.unassignedRoots,
+    [forest.unassignedRoots, matchingIds, normalizedSearch],
   );
   const forcedExpandedIds = useMemo(
     () => normalizedSearch
-      ? collectExpandedEmployeeIds([...visibleRoots, ...visibleDetachedRoots])
+      ? collectExpandedEmployeeIds([...visibleRoots, ...visibleUnassignedRoots])
       : new Set<string>(),
-    [normalizedSearch, visibleDetachedRoots, visibleRoots],
+    [normalizedSearch, visibleRoots, visibleUnassignedRoots],
   );
 
   if (isLoading) {
@@ -161,7 +188,7 @@ export function EmployeeHierarchyView({
   if (hasError) {
     return <div className="employee-hierarchy-message"><p>Không thể tải sơ đồ nhân sự.</p><button className="secondary-button compact-button" type="button" onClick={onRetry}>Thử lại</button></div>;
   }
-  if (visibleRoots.length === 0 && visibleDetachedRoots.length === 0) {
+  if (visibleRoots.length === 0 && visibleUnassignedRoots.length === 0) {
     return <div className="employee-hierarchy-message">{normalizedSearch ? 'Không tìm thấy nhân viên phù hợp.' : 'Chưa có dữ liệu nhân viên để hiển thị.'}</div>;
   }
 
@@ -182,14 +209,14 @@ export function EmployeeHierarchyView({
           </div>
         </section>
       )}
-      {visibleDetachedRoots.length > 0 && (
+      {visibleUnassignedRoots.length > 0 && (
         <section className="employee-hierarchy-group is-detached">
           <div className="employee-hierarchy-group-heading">
             <h3>Chưa xác định tuyến quản lý</h3>
-            <p>Quản lý trực tiếp nằm ngoài phạm vi hiển thị hoặc dữ liệu phân cấp cần được kiểm tra.</p>
+            <p>Các nhân viên chưa được gán quản lý trực tiếp trong hệ thống.</p>
           </div>
           <div className="employee-hierarchy-tree">
-            {visibleDetachedRoots.map((node) => <EmployeeBranch key={node.employee.id} node={node} depth={0} {...branchProps} />)}
+            {visibleUnassignedRoots.map((node) => <EmployeeBranch key={node.employee.id} node={node} depth={0} {...branchProps} />)}
           </div>
         </section>
       )}

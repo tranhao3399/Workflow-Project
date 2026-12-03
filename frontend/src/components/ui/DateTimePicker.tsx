@@ -9,6 +9,8 @@ interface DateTimePickerProps {
   ariaDescribedBy?: string
   ariaInvalid?: boolean
   placeholder?: string
+  minDate?: string
+  maxDate?: string
   disabled?: boolean
   onBlur?: () => void
 }
@@ -34,6 +36,8 @@ export function DateTimePicker({
   ariaDescribedBy,
   ariaInvalid = false,
   placeholder = 'Chọn ngày và giờ',
+  minDate,
+  maxDate,
   disabled = false,
   onBlur,
 }: DateTimePickerProps) {
@@ -108,6 +112,12 @@ export function DateTimePicker({
   }, [isOpen, onBlur, value])
 
   const days = useMemo(() => calendarDays(visibleMonth), [visibleMonth])
+  const earliest = dateFromValue(minDate?.slice(0, 10))
+  const latest = dateFromValue(maxDate?.slice(0, 10))
+  const unavailableDate = (date: Date) => {
+    const time = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+    return Boolean((earliest && time < earliest.getTime()) || (latest && time > latest.getTime()))
+  }
   const draftSelectedDate = dateFromValue(draftDate)
   const normalizedDraftTime = normalizeTimeInput(draftTime)
   const [draftHour = '', draftMinute = ''] = draftTime.split(':')
@@ -154,8 +164,15 @@ export function DateTimePicker({
       return
     }
     const next = parseDisplayDateTime(raw)
-    if (!next) {
-      setError('Vui lòng nhập ngày và giờ theo định dạng DD/MM/YYYY HH:mm.')
+    const parsedDate = next ? dateFromValue(next.slice(0, 10)) : undefined
+    if (!next || !parsedDate || unavailableDate(parsedDate)) {
+      setError(
+        earliest && parsedDate && parsedDate < earliest
+          ? 'Ngày đã chọn không được nhỏ hơn ngày bắt đầu.'
+          : latest && parsedDate && parsedDate > latest
+            ? 'Không thể chọn ngày vượt quá giới hạn cho phép.'
+            : 'Vui lòng nhập ngày và giờ theo định dạng DD/MM/YYYY HH:mm.',
+      )
       return
     }
     setError('')
@@ -210,7 +227,7 @@ export function DateTimePicker({
           <div className="date-picker-days">{days.map((date) => {
             const selected = Boolean(draftSelectedDate && sameDate(date, draftSelectedDate))
             const current = date.getMonth() === visibleMonth.getMonth()
-            return <button className={['date-picker-day', !current ? 'is-outside-month' : '', selected ? 'is-selected' : '', sameDate(date, today) ? 'is-today' : ''].filter(Boolean).join(' ')} type="button" key={toDateOnly(date)} onClick={() => { setDraftDate(toDateOnly(date)); setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1)); setShowMonthPicker(false) }}>{date.getDate()}</button>
+            return <button className={['date-picker-day', !current ? 'is-outside-month' : '', selected ? 'is-selected' : '', sameDate(date, today) ? 'is-today' : ''].filter(Boolean).join(' ')} type="button" key={toDateOnly(date)} disabled={unavailableDate(date)} onClick={() => { setDraftDate(toDateOnly(date)); setVisibleMonth(new Date(date.getFullYear(), date.getMonth(), 1)); setShowMonthPicker(false) }}>{date.getDate()}</button>
           })}</div>
         </>
       )}
@@ -246,8 +263,8 @@ export function DateTimePicker({
       </div>
       <div className="date-picker-footer date-time-picker-footer">
         <button type="button" onClick={clear}>Xóa</button>
-        <button type="button" onClick={() => { const todayValue = toDateOnly(today); setDraftDate(todayValue); setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setShowMonthPicker(false) }}>Hôm nay</button>
-        <button className="date-time-picker-apply" type="button" disabled={!draftDate || !normalizedDraftTime} onClick={apply}>Áp dụng</button>
+        <button type="button" disabled={unavailableDate(today)} onClick={() => { const todayValue = toDateOnly(today); setDraftDate(todayValue); setVisibleMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setShowMonthPicker(false) }}>Hôm nay</button>
+        <button className="date-time-picker-apply" type="button" disabled={!draftDate || !normalizedDraftTime || (draftSelectedDate ? unavailableDate(draftSelectedDate) : false)} onClick={apply}>Áp dụng</button>
       </div>
     </div>,
     document.body,

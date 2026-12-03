@@ -8,6 +8,7 @@ export interface User {
   role: UserRole
   roles?: UserRole[]
   roleIds?: string[]
+  roleNames?: string[]
   employeeId?: string
   employeeCode?: string
   avatarUrl?: string

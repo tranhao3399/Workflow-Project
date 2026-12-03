@@ -13,7 +13,7 @@ export class CreateManagedUserDto {
   @MaxLength(255)
   email: string;
 
-  @ApiProperty({ example: 'Temporary123!', minLength: 8, maxLength: 128, writeOnly: true })
+  @ApiProperty({ example: 'Temporary123', minLength: 8, maxLength: 128, writeOnly: true })
   @IsString()
   @IsNotEmpty()
   @MinLength(8)

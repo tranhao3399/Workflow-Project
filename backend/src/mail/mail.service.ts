@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { NotificationType } from '../notifications/schemas/notification.schema.js';
+import { SettingsService } from '../settings/settings.service.js';
 
 export interface RequestNotificationEmailPayload {
   toEmail: string;
@@ -16,32 +17,77 @@ export interface RequestNotificationEmailPayload {
   requesterDepartment?: string;
   stepName?: string;
   statusLabel?: string;
+  decisionResult?: 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED';
+  decisionComment?: string;
+  actorName?: string;
+  submittedAt?: Date | string;
+  assignedAt?: Date | string;
+  dueAt?: Date | string;
   actionUrl?: string;
 }
 
-const notificationBadgeStyles: Record<
+const MAX_EMAIL_SUBJECT_TOPIC_LENGTH = 42;
+
+const notificationAccentStyles: Record<
   NotificationType,
-  { label: string; color: string; background: string; border: string }
+  { subjectTag: string; color: string }
 > = {
-  APPROVAL: { label: 'Cần phê duyệt', color: '#1d4ed8', background: '#eff6ff', border: '#bfdbfe' },
-  REVISION: { label: 'Yêu cầu bổ sung', color: '#b45309', background: '#fffbeb', border: '#fde68a' },
-  DECISION: { label: 'Kết quả xử lý', color: '#15803d', background: '#f0fdf4', border: '#bbf7d0' },
-  SLA: { label: 'Nhắc quá hạn SLA', color: '#b91c1c', background: '#fef2f2', border: '#fecaca' },
-  SYSTEM: { label: 'Thông báo phiếu', color: '#334155', background: '#f8fafc', border: '#cbd5e1' },
+  APPROVAL: { subjectTag: 'Cần phê duyệt', color: '#1d4ed8' },
+  REVISION: { subjectTag: 'Cần bổ sung', color: '#b45309' },
+  DECISION: { subjectTag: 'Kết quả xử lý', color: '#15803d' },
+  SLA: { subjectTag: 'Quá hạn duyệt', color: '#b91c1c' },
+  WORKFLOW: { subjectTag: 'Quy trình', color: '#0f766e' },
+  SYSTEM: { subjectTag: 'Thông báo phiếu', color: '#334155' },
 };
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
   private transporter?: Transporter;
+  private transporterKey?: string;
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional() private readonly settingsService?: SettingsService,
+  ) {}
+
+  invalidateTransporter(): void {
+    this.transporter = undefined;
+    this.transporterKey = undefined;
+  }
+
+  private brandTitle(): string {
+    const general = this.settingsService?.getCached().general;
+    if (!general) return 'NexaSport Workflow';
+    return `${general.companyName} ${general.systemName}`.trim() || 'NexaSport Workflow';
+  }
+
+  private isEventEmailEnabled(type: NotificationType): boolean {
+    const emailSettings = this.settingsService?.getCached().email;
+    if (!emailSettings) return true;
+    if (!emailSettings.enabled) return false;
+    switch (type) {
+      case 'APPROVAL':
+        return emailSettings.events.approvalAssigned;
+      case 'REVISION':
+        return emailSettings.events.revisionRequested;
+      case 'DECISION':
+        return emailSettings.events.decisionCompleted;
+      case 'SLA':
+        return emailSettings.events.slaOverdue;
+      case 'WORKFLOW':
+      case 'SYSTEM':
+      default:
+        return true;
+    }
+  }
 
   async sendPasswordResetOtp(email: string, otp: string): Promise<boolean> {
+    const brand = this.brandTitle();
     return this.dispatchMail(
       {
         to: email,
-        subject: 'Mã đặt lại mật khẩu - Workflow ERP',
+        subject: `Mã đặt lại mật khẩu - ${brand}`,
         text: `Mã xác minh đặt lại mật khẩu của bạn là: ${otp}. Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.`,
         html: `<p>Mã xác minh đặt lại mật khẩu của bạn là:</p><p style="font-size:24px;font-weight:700;letter-spacing:4px">${otp}</p><p>Mã có hiệu lực trong <strong>10 phút</strong>.</p><p>Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>`,
       },
@@ -49,70 +95,192 @@ export class MailService {
     );
   }
 
+  async sendTestEmail(
+    toEmail: string,
+    actorName?: string,
+  ): Promise<{ sent: boolean; message: string }> {
+    const brand = this.brandTitle();
+    const transporter = this.getTransporter();
+    const from = this.resolveFromAddress();
+    if (!transporter || !from) {
+      return {
+        sent: false,
+        message: 'Chưa cấu hình đầy đủ thông tin máy chủ SMTP (Host, Tài khoản, Mật khẩu, Email gửi).',
+      };
+    }
+
+    const sentAt = new Intl.DateTimeFormat('vi-VN', {
+      dateStyle: 'short',
+      timeStyle: 'medium',
+    }).format(new Date());
+
+    try {
+      await transporter.sendMail({
+        from,
+        to: toEmail,
+        subject: `[${brand}] Email kiểm tra cấu hình SMTP`,
+        text: `Xin chào${actorName ? ` ${actorName}` : ''},\n\nĐây là email kiểm tra kết nối SMTP được gửi từ hệ thống ${brand} lúc ${sentAt}.\nKết nối máy chủ gửi thư đang hoạt động bình thường.`,
+        html: `
+<div style="margin:0;padding:24px 16px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+    <tr>
+      <td style="padding:18px 24px;background-color:#0f172a;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;font-weight:700;">${escapeHtml(brand)}</div>
+        <div style="margin-top:4px;font-size:17px;font-weight:700;">Kiểm tra kết nối máy chủ Email (SMTP)</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">
+        <p style="margin:0 0 12px;">Xin chào${actorName ? ` <strong>${escapeHtml(actorName)}</strong>` : ''},</p>
+        <p style="margin:0 0 14px;">Email này xác nhận cấu hình SMTP trên hệ thống <strong>${escapeHtml(brand)}</strong> đã kết nối và gửi thư thành công.</p>
+        <p style="margin:0;color:#64748b;font-size:12.5px;">Thời gian kiểm tra: ${escapeHtml(sentAt)}</p>
+      </td>
+    </tr>
+  </table>
+</div>`.trim(),
+      });
+      return {
+        sent: true,
+        message: `Đã gửi email kiểm tra thành công tới ${toEmail}.`,
+      };
+    } catch (error) {
+      const smtpError = error as { code?: string; responseCode?: number; message?: string };
+      if (smtpError.code === 'EAUTH' || smtpError.responseCode === 535) {
+        return {
+          sent: false,
+          message: 'Máy chủ SMTP từ chối xác thực. Vui lòng kiểm tra lại tài khoản và mật khẩu ứng dụng (App Password).',
+        };
+      }
+      return {
+        sent: false,
+        message: 'Không thể kết nối tới máy chủ SMTP. Vui lòng kiểm tra lại Host, Port và thông tin tài khoản.',
+      };
+    }
+  }
+
   async sendRequestNotification(payload: RequestNotificationEmailPayload): Promise<boolean> {
-    const subjectPrefix = payload.requestNo ? `[Workflow ERP] [${payload.requestNo}]` : '[Workflow ERP]';
-    const subject = `${subjectPrefix} ${payload.title}`;
+    if (!this.isEventEmailEnabled(payload.type)) {
+      return false;
+    }
+    const brand = this.brandTitle();
+    const supportEmail = this.settingsService?.getCached().general.supportEmail?.trim();
+    const timeZone = this.settingsService?.getCached().general.timezone || 'Asia/Ho_Chi_Minh';
+    const accent = this.resolveAccentStyle(payload);
+    const subject = this.buildRequestEmailSubject(payload, accent.subjectTag);
+    const intro = this.buildRequestEmailIntro(payload);
+    const actionLabel =
+      payload.type === 'APPROVAL' || payload.type === 'SLA'
+        ? 'Xem và phê duyệt'
+        : 'Xem chi tiết phiếu';
     const safeUrl = sanitizeActionUrl(payload.actionUrl);
-    const badge = notificationBadgeStyles[payload.type] ?? notificationBadgeStyles.SYSTEM;
     const greeting = payload.recipientName
       ? `Xin chào ${payload.recipientName},`
       : 'Xin chào,';
 
-    const detailRows = [
-      ['Mã phiếu', payload.requestNo],
-      ['Biểu mẫu', payload.formName],
-      ['Tiêu đề phiếu', payload.requestTitle],
-      [
-        'Người gửi',
-        payload.requesterName
-          ? payload.requesterDepartment
-            ? `${payload.requesterName} (${payload.requesterDepartment})`
-            : payload.requesterName
-          : undefined,
-      ],
-      ['Bước xử lý', payload.stepName],
-      ['Trạng thái', payload.statusLabel],
-    ].filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
+    const isApproverEmail = payload.type === 'APPROVAL' || payload.type === 'SLA';
+    const stepReceivedSource = isApproverEmail ? (payload.assignedAt ?? payload.submittedAt) : payload.submittedAt;
+    const stepReceivedLabel = isApproverEmail && payload.assignedAt ? 'Thời gian nhận bước' : 'Thời gian gửi';
+    const stepReceivedText = formatEmailDateTime(stepReceivedSource, timeZone);
 
+    const dueDate = parseEmailDate(payload.dueAt);
+    const dueAtFormatted = dueDate ? formatEmailDateTime(dueDate, timeZone) : undefined;
+    const isDueOverdue = Boolean(
+      dueAtFormatted && (payload.type === 'SLA' || (dueDate && dueDate.getTime() <= Date.now())),
+    );
+    const dueAtText = dueAtFormatted
+      ? isDueOverdue
+        ? `${dueAtFormatted} · Đã quá hạn`
+        : dueAtFormatted
+      : undefined;
+
+    const includeStatusRow = !isApproverEmail;
+    const requesterSummary = payload.requesterName
+      ? payload.requesterDepartment
+        ? `${payload.requesterName} (${payload.requesterDepartment})`
+        : payload.requesterName
+      : undefined;
+
+    const rawRows: Array<{
+      label: string;
+      value?: string;
+      isCode?: boolean;
+      isBreakWord?: boolean;
+      isOverdue?: boolean;
+    }> = [
+      { label: 'Mã phiếu', value: payload.requestNo, isCode: true },
+      { label: 'Biểu mẫu', value: payload.formName },
+      { label: 'Tiêu đề phiếu', value: payload.requestTitle, isBreakWord: true },
+      { label: 'Người gửi', value: requesterSummary },
+      { label: 'Bước xử lý', value: payload.stepName },
+      { label: stepReceivedLabel, value: stepReceivedText },
+      { label: 'Hạn phê duyệt', value: dueAtText, isOverdue: isDueOverdue },
+      ...(includeStatusRow ? [{ label: 'Trạng thái', value: payload.statusLabel }] : []),
+    ];
+    const detailRows = rawRows.filter(
+      (entry): entry is { label: string; value: string; isCode?: boolean; isBreakWord?: boolean; isOverdue?: boolean } =>
+        Boolean(entry.value?.trim()),
+    );
+
+    const noteBlock = this.resolveDecisionNoteBlock(payload);
     const textLines = [
       greeting,
       '',
       payload.title,
-      payload.message,
-      ...(detailRows.length > 0 ? ['', ...detailRows.map(([label, value]) => `- ${label}: ${value}`)] : []),
-      ...(safeUrl ? ['', `Xem chi tiết phiếu: ${safeUrl}`] : []),
+      intro.text,
+      ...(detailRows.length > 0 ? ['', ...detailRows.map((row) => `- ${row.label}: ${row.value}`)] : []),
+      ...(noteBlock
+        ? [
+            '',
+            `${noteBlock.label}: ${noteBlock.text}${noteBlock.actorName ? ` (Người xử lý: ${noteBlock.actorName})` : ''}`,
+          ]
+        : []),
+      ...(safeUrl ? ['', `${actionLabel}: ${safeUrl}`] : []),
       '',
-      'Email được gửi tự động từ hệ thống Workflow ERP.',
+      `Email được gửi tự động từ hệ thống ${brand}.${supportEmail ? ` Hỗ trợ kỹ thuật: ${supportEmail}.` : ''}`,
     ];
 
     const detailRowsHtml = detailRows
-      .map(
-        ([label, value]) =>
-          `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:13px;width:140px;vertical-align:top;">${escapeHtml(label)}</td><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:600;">${escapeHtml(value)}</td></tr>`,
-      )
+      .map((row) => {
+        const valueStyleParts = [
+          'padding:8px 12px',
+          'border-bottom:1px solid #e2e8f0',
+          `color:${row.isOverdue ? '#b91c1c' : row.isCode ? '#1d4ed8' : '#0f172a'}`,
+          'font-size:13px',
+          `font-weight:${row.isOverdue ? '700' : '600'}`,
+          'vertical-align:top',
+          ...(row.isBreakWord
+            ? ['word-break:break-word', 'overflow-wrap:anywhere']
+            : ['word-break:break-word']),
+        ];
+        return `<tr><td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:13px;width:140px;vertical-align:top;">${escapeHtml(row.label)}</td><td style="${valueStyleParts.join(';')};">${escapeHtml(row.value)}</td></tr>`;
+      })
       .join('');
+
+    const noteBlockHtml = noteBlock
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #e2e8f0;border-left:4px solid ${noteBlock.borderColor};border-radius:6px;background-color:${noteBlock.bgColor};margin-bottom:20px;"><tr><td style="padding:12px 14px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${noteBlock.labelColor};margin-bottom:6px;">${escapeHtml(noteBlock.label)}</div><div style="font-size:13.5px;line-height:1.55;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">${formatMultilineHtml(noteBlock.text)}</div>${noteBlock.actorName ? `<div style="margin-top:6px;font-size:12px;color:#64748b;">Người xử lý: ${escapeHtml(noteBlock.actorName)}</div>` : ''}</td></tr></table>`
+      : '';
 
     const html = `
 <div style="margin:0;padding:24px 16px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
     <tr>
       <td style="padding:18px 24px;background-color:#0f172a;color:#ffffff;">
-        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;font-weight:700;">Workflow ERP</div>
+        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;font-weight:700;">${escapeHtml(brand)}</div>
         <div style="margin-top:4px;font-size:17px;font-weight:700;line-height:1.35;">${escapeHtml(payload.title)}</div>
       </td>
     </tr>
     <tr>
       <td style="padding:22px 24px;">
-        <span style="display:inline-block;padding:4px 10px;border-radius:999px;border:1px solid ${badge.border};background-color:${badge.background};color:${badge.color};font-size:12px;font-weight:700;">${escapeHtml(badge.label)}</span>
-        <p style="margin:14px 0 8px;font-size:14px;color:#334155;">${escapeHtml(greeting)}</p>
-        <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#0f172a;">${escapeHtml(payload.message)}</p>
-        ${detailRowsHtml ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:6px;background-color:#f8fafc;margin-bottom:20px;">${detailRowsHtml}</table>` : ''}
-        ${safeUrl ? `<p style="margin:0 0 8px;"><a href="${escapeHtml(safeUrl)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background-color:#1d4ed8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;">Xem chi tiết phiếu</a></p>` : ''}
+        <p style="margin:0 0 8px;font-size:14px;color:#334155;">${escapeHtml(greeting)}</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#0f172a;">${intro.html}</p>
+        ${detailRowsHtml ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:6px;background-color:#f8fafc;margin-bottom:20px;">${detailRowsHtml}</table>` : ''}
+        ${noteBlockHtml}
+        ${safeUrl ? `<p style="margin:0 0 8px;"><a href="${escapeHtml(safeUrl)}" style="display:inline-block;padding:10px 18px;border-radius:6px;background-color:#1d4ed8;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;">${escapeHtml(actionLabel)}</a></p>` : ''}
       </td>
     </tr>
     <tr>
       <td style="padding:14px 24px;border-top:1px solid #e2e8f0;background-color:#f8fafc;color:#64748b;font-size:12px;">
-        Đây là email thông báo tự động từ hệ thống Workflow ERP. Vui lòng không trả lời trực tiếp email này.
+        Đây là email thông báo tự động từ hệ thống ${escapeHtml(brand)}. Vui lòng không trả lời trực tiếp email này.${supportEmail ? ` Cần hỗ trợ, vui lòng liên hệ <a href="mailto:${escapeHtml(supportEmail)}" style="color:#1d4ed8;text-decoration:none;">${escapeHtml(supportEmail)}</a>.` : ''}
       </td>
     </tr>
   </table>
@@ -129,12 +297,158 @@ export class MailService {
     );
   }
 
+  private resolveAccentStyle(payload: RequestNotificationEmailPayload): { subjectTag: string; color: string } {
+    if (
+      payload.type === 'DECISION'
+      && (payload.decisionResult === 'REJECTED' || payload.statusLabel === 'Đã từ chối')
+    ) {
+      return { subjectTag: 'Đã từ chối', color: '#b91c1c' };
+    }
+    if (
+      payload.type === 'DECISION'
+      && (payload.decisionResult === 'APPROVED' || payload.statusLabel === 'Đã phê duyệt')
+    ) {
+      return { subjectTag: 'Đã phê duyệt', color: '#15803d' };
+    }
+    return notificationAccentStyles[payload.type] ?? notificationAccentStyles.SYSTEM;
+  }
+
+  private resolveDecisionNoteBlock(
+    payload: RequestNotificationEmailPayload,
+  ):
+    | {
+        label: string;
+        text: string;
+        actorName?: string;
+        borderColor: string;
+        bgColor: string;
+        labelColor: string;
+      }
+    | undefined {
+    const text = payload.decisionComment?.trim();
+    if (!text) return undefined;
+    const actorName = payload.actorName?.trim() || undefined;
+    if (payload.type === 'REVISION') {
+      return {
+        label: 'Nội dung cần bổ sung',
+        text,
+        actorName,
+        borderColor: '#b45309',
+        bgColor: '#fffbeb',
+        labelColor: '#92400e',
+      };
+    }
+    if (
+      payload.type === 'DECISION'
+      && (payload.decisionResult === 'REJECTED' || payload.statusLabel === 'Đã từ chối')
+    ) {
+      return {
+        label: 'Lý do từ chối',
+        text,
+        actorName,
+        borderColor: '#b91c1c',
+        bgColor: '#fef2f2',
+        labelColor: '#991b1b',
+      };
+    }
+    if (
+      payload.type === 'DECISION'
+      && (payload.decisionResult === 'APPROVED' || payload.statusLabel === 'Đã phê duyệt')
+    ) {
+      return {
+        label: 'Ghi chú',
+        text,
+        actorName,
+        borderColor: '#15803d',
+        bgColor: '#f0fdf4',
+        labelColor: '#166534',
+      };
+    }
+    return {
+      label: 'Ghi chú',
+      text,
+      actorName,
+      borderColor: '#334155',
+      bgColor: '#f8fafc',
+      labelColor: '#334155',
+    };
+  }
+
+  private buildRequestEmailSubject(
+    payload: RequestNotificationEmailPayload,
+    subjectTag: string,
+  ): string {
+    const rawFormName = payload.formName?.trim();
+    const rawTopic = rawFormName
+      ? truncateEmailTopic(rawFormName, MAX_EMAIL_SUBJECT_TOPIC_LENGTH)
+      : payload.requestTitle?.trim()
+        ? truncateEmailTopic(payload.requestTitle, MAX_EMAIL_SUBJECT_TOPIC_LENGTH)
+        : undefined;
+    const requestNo = payload.requestNo?.trim();
+    const topic = rawTopic ?? truncateEmailTopic(payload.title, MAX_EMAIL_SUBJECT_TOPIC_LENGTH);
+    return requestNo
+      ? `[${subjectTag}] ${requestNo} - ${topic}`
+      : `[${subjectTag}] ${topic}`;
+  }
+
+  private buildRequestEmailIntro(payload: RequestNotificationEmailPayload): { text: string; html: string } {
+    const requester = payload.requesterName?.trim();
+    const step = payload.stepName?.trim();
+    const boldText = (value: string) => `<strong>${escapeHtml(value)}</strong>`;
+    if (payload.type === 'APPROVAL') {
+      const isReassigned =
+        payload.title.includes('chuyển giao') || payload.message.includes('được chuyển cho bạn');
+      if (isReassigned) {
+        return {
+          text: `${requester ? `Phiếu yêu cầu từ ${requester}` : 'Một phiếu yêu cầu'} vừa được chuyển giao cho bạn xử lý${step ? ` tại bước ${step}` : ''}.`,
+          html: `${requester ? `Phiếu yêu cầu từ ${boldText(requester)}` : 'Một phiếu yêu cầu'} vừa được chuyển giao cho bạn xử lý${step ? ` tại bước ${boldText(step)}` : ''}.`,
+        };
+      }
+      return {
+        text: `${requester ? `${requester} vừa gửi một phiếu yêu cầu mới` : 'Hệ thống vừa tiếp nhận một phiếu yêu cầu mới'} và đang chờ bạn xử lý${step ? ` tại bước ${step}` : ''}.`,
+        html: `${requester ? `${boldText(requester)} vừa gửi một phiếu yêu cầu mới` : 'Hệ thống vừa tiếp nhận một phiếu yêu cầu mới'} và đang chờ bạn xử lý${step ? ` tại bước ${boldText(step)}` : ''}.`,
+      };
+    }
+    if (payload.type === 'SLA') {
+      return {
+        text: `${requester ? `Phiếu yêu cầu của ${requester}` : 'Phiếu yêu cầu'}${step ? ` tại bước ${step}` : ''} đã quá hạn xử lý. Vui lòng kiểm tra và xử lý sớm.`,
+        html: `${requester ? `Phiếu yêu cầu của ${boldText(requester)}` : 'Phiếu yêu cầu'}${step ? ` tại bước ${boldText(step)}` : ''} đã quá hạn xử lý. Vui lòng kiểm tra và xử lý sớm.`,
+      };
+    }
+    if (payload.type === 'REVISION') {
+      return {
+        text: `Phiếu yêu cầu của bạn cần bổ sung thông tin${step ? ` tại bước ${step}` : ''}.`,
+        html: `Phiếu yêu cầu của bạn cần bổ sung thông tin${step ? ` tại bước ${boldText(step)}` : ''}.`,
+      };
+    }
+    if (payload.type === 'DECISION') {
+      return {
+        text: `Phiếu yêu cầu của bạn đã có kết quả xử lý cuối cùng${payload.statusLabel ? `: ${payload.statusLabel}` : ''}.`,
+        html: `Phiếu yêu cầu của bạn đã có kết quả xử lý cuối cùng${payload.statusLabel ? `: ${boldText(payload.statusLabel)}` : ''}.`,
+      };
+    }
+    return {
+      text: payload.message,
+      html: escapeHtml(payload.message),
+    };
+  }
+
+  private resolveFromAddress(): string | undefined {
+    const emailSettings = this.settingsService?.getCached().email;
+    const rawFrom = emailSettings?.fromEmail?.trim() || this.configService.get<string>('MAIL_FROM')?.trim();
+    if (!rawFrom) return undefined;
+    if (rawFrom.includes('<') || !emailSettings?.fromName?.trim()) {
+      return rawFrom;
+    }
+    return `"${emailSettings.fromName.trim().replaceAll('"', '')}" <${rawFrom}>`;
+  }
+
   private async dispatchMail(
     message: { to: string; subject: string; text: string; html: string },
     contextLabel: string,
   ): Promise<boolean> {
     const transporter = this.getTransporter();
-    const from = this.configService.get<string>('MAIL_FROM');
+    const from = this.resolveFromAddress();
     if (!transporter || !from) {
       this.logger.warn(`Email ${contextLabel} was not sent because SMTP is not configured.`);
       return false;
@@ -155,20 +469,71 @@ export class MailService {
   }
 
   private getTransporter(): Transporter | undefined {
-    if (this.transporter) return this.transporter;
-    const host = this.configService.get<string>('MAIL_HOST')?.trim();
-    const user = this.configService.get<string>('MAIL_USER')?.trim();
-    const configuredPassword = this.configService.get<string>('MAIL_PASSWORD')?.trim();
+    const emailSettings = this.settingsService?.getCached().email;
+    const host = emailSettings?.smtpHost?.trim() || this.configService.get<string>('MAIL_HOST')?.trim();
+    const user = emailSettings?.smtpUser?.trim() || this.configService.get<string>('MAIL_USER')?.trim();
+    const configuredPassword = emailSettings?.smtpPassword?.trim() || this.configService.get<string>('MAIL_PASSWORD')?.trim();
     const password = host?.toLowerCase() === 'smtp.gmail.com'
       ? configuredPassword?.replace(/\s+/g, '')
       : configuredPassword;
     if (!host || !user || !password) return undefined;
 
-    const configuredPort = Number(this.configService.get<string>('MAIL_PORT', '587'));
+    const configuredPort = emailSettings?.smtpHost?.trim()
+      ? emailSettings.smtpPort
+      : Number(this.configService.get<string>('MAIL_PORT', '587'));
     const port = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 587;
-    const secure = this.configService.get<string>('MAIL_SECURE', 'false').toLowerCase() === 'true';
+    const secure = emailSettings?.smtpHost?.trim()
+      ? Boolean(emailSettings.smtpSecure)
+      : this.configService.get<string>('MAIL_SECURE', 'false').toLowerCase() === 'true';
+
+    const nextKey = `${host}:${port}:${secure}:${user}:${password}`;
+    if (this.transporter && this.transporterKey === nextKey) {
+      return this.transporter;
+    }
     this.transporter = nodemailer.createTransport({ host, port, secure, auth: { user, pass: password } });
+    this.transporterKey = nextKey;
     return this.transporter;
+  }
+}
+
+function parseEmailDate(value: Date | string | undefined): Date | undefined {
+  if (!value) return undefined;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function truncateEmailTopic(value: string, maxLength: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  return `${trimmed.slice(0, maxLength - 3).trimEnd()}...`;
+}
+
+function formatEmailDateTime(value: Date | string | undefined, timeZone: string): string | undefined {
+  const date = parseEmailDate(value);
+  if (!date) return undefined;
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+      .format(date)
+      .replace(',', '');
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+      .format(date)
+      .replace(',', '');
   }
 }
 
@@ -179,6 +544,10 @@ function escapeHtml(value: string): string {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+function formatMultilineHtml(value: string): string {
+  return escapeHtml(value).replace(/\r\n|\r|\n/g, '<br />');
 }
 
 function sanitizeActionUrl(value: string | undefined): string | undefined {

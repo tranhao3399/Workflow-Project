@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionGuard } from '../common/authorization/permission.guard.js';
@@ -97,6 +97,22 @@ export class WorkflowDefinitionsController {
   @ApiResourceNotFound()
   @ApiValidationError()
   async clone(@Req() request: RequestWithContext, @Param() params: WorkflowDefinitionIdParamDto, @Body() input: CloneWorkflowDefinitionDto) { return dataResponse(await this.service.clone(request, params.id, input)); }
+
+  @Post(':id/revert-to-draft')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('WORKFLOW_BUILDER.UPDATE')
+  @ApiOperation({
+    summary: 'Thu hồi Workflow PUBLISHED (và Form liên kết) về DRAFT để chỉnh sửa',
+    description: 'Chỉ thực hiện khi quy trình và biểu mẫu liên kết chưa phát sinh phiếu nào (kể cả bản nháp).',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ type: WorkflowDefinitionResponseDto })
+  @ApiResourceConflict()
+  @ApiResourceNotFound()
+  @ApiValidationError()
+  async revertToDraft(@Req() request: RequestWithContext, @Param() params: WorkflowDefinitionIdParamDto) {
+    return dataResponse(await this.service.revertToDraft(request, params.id));
+  }
 
   @Delete(':id')
   @RequirePermissions('WORKFLOW_BUILDER.DELETE_DRAFT')

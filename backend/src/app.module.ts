@@ -22,6 +22,7 @@ import { ApprovalsModule } from './approvals/approvals.module.js';
 import { FilesModule } from './files/files.module.js';
 import { DefinitionPackagesModule } from './definition-packages/definition-packages.module.js';
 import { WorkflowDefinitionsModule } from './workflow-definitions/workflow-definitions.module.js';
+import { SettingsModule } from './settings/settings.module.js';
 import { MongoTransactionReadinessService } from './common/database/mongo-transaction-readiness.service.js';
 
 @Module({
@@ -46,6 +47,7 @@ import { MongoTransactionReadinessService } from './common/database/mongo-transa
     ReferenceDataModule,
     EmployeesModule,
     AuditLogModule,
+    SettingsModule,
     AuthModule,
     WorkspaceModulesModule,
     DashboardModule,

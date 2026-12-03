@@ -1,4 +1,44 @@
 import type { UserRole } from "./auth";
+import type { RequestStatus } from "./erp";
+
+export interface DepartmentHierarchyItem {
+  id: string;
+  code?: string;
+  name: string;
+  unitType?: string;
+}
+
+export interface DirectManagerSummary {
+  id: string;
+  fullName: string;
+  employeeCode: string;
+}
+
+export type EmployeeLeaveHistoryState = "USED" | "PENDING" | "REFUNDED" | "NONE";
+
+export interface EmployeeLeaveHistoryItem {
+  requestId: string;
+  requestNo: string;
+  title: string;
+  status: RequestStatus;
+  days: number;
+  leaveState: EmployeeLeaveHistoryState;
+  fromDate?: string;
+  toDate?: string;
+  submittedAt?: string;
+  completedAt?: string;
+  deductedAt?: string;
+  refundedAt?: string;
+}
+
+export interface EmployeeAnnualLeaveSummary {
+  totalDays?: number;
+  usedDays: number;
+  pendingDays: number;
+  remainingDays?: number;
+  availableDays?: number;
+  history: EmployeeLeaveHistoryItem[];
+}
 
 export const employmentTypes = [
   "OFFICIAL",
@@ -40,6 +80,11 @@ export interface Employee {
   annualLeaveDays?: number;
   employmentType?: EmploymentType;
   managerId?: string;
+  managerName?: string;
+  directManager?: DirectManagerSummary;
+  departmentHierarchy?: DepartmentHierarchyItem[];
+  annualLeave?: EmployeeAnnualLeaveSummary;
+  isCompanyLeader?: boolean;
   isActive: boolean;
   userId?: string;
   avatarKey?: string;
@@ -68,6 +113,11 @@ export interface EmployeeFormValues {
   annualLeaveDays?: number;
   employmentType: EmploymentType;
   managerId?: string;
+  managerName?: string;
+  directManager?: DirectManagerSummary;
+  departmentHierarchy?: DepartmentHierarchyItem[];
+  annualLeave?: EmployeeAnnualLeaveSummary;
+  isCompanyLeader?: boolean;
   isActive: boolean;
 }
 

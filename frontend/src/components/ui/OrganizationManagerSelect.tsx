@@ -3,12 +3,22 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import type { OrganizationManagerOption } from '../../types/master-data';
 import { normalizeSearchText } from '../../utils/formatters';
 
+export interface ManagerSelectOption {
+  id: string;
+  employeeCode: string;
+  fullName: string;
+  searchKeywords?: string;
+}
+
 interface OrganizationManagerSelectProps {
   ariaLabel: string;
-  options: readonly OrganizationManagerOption[];
+  options: readonly (OrganizationManagerOption | ManagerSelectOption)[];
   value: string;
   disabled?: boolean;
+  placeholder?: string;
+  searchPlaceholder?: string;
   emptyHint?: string;
+  allowDeselect?: boolean;
   onChange: (managerEmployeeId: string) => void;
 }
 
@@ -17,7 +27,10 @@ export function OrganizationManagerSelect({
   options,
   value,
   disabled = false,
+  placeholder = 'Chọn người quản lý',
+  searchPlaceholder = 'Tìm theo tên hoặc mã nhân viên...',
   emptyHint = 'Phòng ban này chưa có nhân viên trực thuộc. Bạn có thể phân công sau khi thêm nhân viên.',
+  allowDeselect = false,
   onChange,
 }: OrganizationManagerSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -33,20 +46,22 @@ export function OrganizationManagerSelect({
     [options, value],
   );
 
-  const normalizedQuery = normalizeSearchText(search);
+  const normalizedQuery = normalizeSearchText(search.trim());
   const filteredOptions = useMemo(() => {
     if (!normalizedQuery) return options;
-    return options.filter((manager) =>
-      [manager.fullName, manager.employeeCode].some((text) =>
-        normalizeSearchText(text).includes(normalizedQuery),
-      ),
-    );
+    return options.filter((manager) => {
+      const keywords = 'searchKeywords' in manager ? manager.searchKeywords : undefined;
+      return [manager.fullName, manager.employeeCode, keywords]
+        .filter((text): text is string => Boolean(text))
+        .some((text) => normalizeSearchText(text).includes(normalizedQuery));
+    });
   }, [normalizedQuery, options]);
 
   useEffect(() => {
     if (!isOpen) return;
+    searchInputRef.current?.focus({ preventScroll: true });
     const frameId = window.requestAnimationFrame(() => {
-      searchInputRef.current?.focus();
+      searchInputRef.current?.focus({ preventScroll: true });
     });
 
     function handlePointerDown(event: MouseEvent) {
@@ -120,7 +135,7 @@ export function OrganizationManagerSelect({
             </span>
           </span>
         ) : (
-          <span className="org-parent-select-placeholder">Chọn người quản lý</span>
+          <span className="org-parent-select-placeholder">{placeholder}</span>
         )}
         <ChevronDown
           className="org-parent-trigger-chevron"
@@ -145,8 +160,8 @@ export function OrganizationManagerSelect({
                   type="text"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Tìm theo tên hoặc mã nhân viên..."
-                  aria-label="Tìm người quản lý"
+                  placeholder={searchPlaceholder}
+                  aria-label={ariaLabel}
                 />
                 {search && (
                   <button
@@ -184,7 +199,7 @@ export function OrganizationManagerSelect({
                       className={`org-manager-option${isSelected ? ' is-selected' : ''}`}
                       key={manager.id}
                       type="button"
-                      onClick={() => handleSelect(manager.id)}
+                      onClick={() => handleSelect(allowDeselect && isSelected ? '' : manager.id)}
                     >
                       <span className="org-manager-option-main">
                         <strong>

@@ -30,7 +30,6 @@ import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionGuard } from '../common/authorization/permission.guard.js';
-import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
 import { dataResponse } from '../common/http/api-response.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import {
@@ -40,20 +39,8 @@ import {
   ApiValidationError,
 } from '../common/http/swagger-response.dto.js';
 import type { SafeUser } from '../users/users.service.js';
-import {
-  RequestFileParamDto,
-  StoredFileIdParamDto,
-  StoredFileResponseDto,
-  UploadRequestFileDto,
-} from './dto/file.dto.js';
+import { StoredFileIdParamDto, RequestFileParamDto, StoredFileResponseDto, UploadRequestFileDto } from './dto/file.dto.js';
 import { ABSOLUTE_MAX_FILE_SIZE_BYTES, FilesService } from './files.service.js';
-
-const FILE_READ_PERMISSION = {
-    any: ['REQUESTS.VIEW_OWN', 'REQUESTS.VIEW_SCOPE', 'REQUESTS.VIEW_ALL', 'APPROVALS.VIEW_ASSIGNED'],
-} as const;
-const FILE_EDIT_PERMISSION = {
-  any: ['REQUESTS.CREATE', 'REQUESTS.UPDATE_OWN_DRAFT', 'REQUESTS.DELETE_OWN_DRAFT'],
-} as const;
 
 @Controller()
 @UseGuards(JwtAuthGuard, PermissionGuard)
@@ -64,7 +51,6 @@ export class FilesController {
   constructor(private readonly filesService: FilesService) {}
 
   @Post('requests/:requestId/files')
-  @RequirePermissions(FILE_EDIT_PERMISSION)
   @UseInterceptors(FileInterceptor('file', {
     storage: memoryStorage(),
     limits: { files: 1, fields: 1, fileSize: ABSOLUTE_MAX_FILE_SIZE_BYTES },
@@ -105,7 +91,6 @@ export class FilesController {
   }
 
   @Get('files/:id')
-  @RequirePermissions(FILE_READ_PERMISSION)
   @ApiOperation({ summary: 'Lấy metadata tệp', description: 'Quyền truy cập kế thừa từ phiếu yêu cầu.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tệp.' })
   @ApiOkResponse({ description: 'Metadata tệp, không chứa storageKey hoặc đường dẫn nội bộ.', type: StoredFileResponseDto })
@@ -116,7 +101,6 @@ export class FilesController {
   }
 
   @Get('files/:id/preview')
-  @RequirePermissions(FILE_READ_PERMISSION)
   @Header('X-Content-Type-Options', 'nosniff')
   @Header('Cache-Control', 'private, no-store')
   @ApiOperation({ summary: 'Xem trước tệp', description: 'Chỉ hỗ trợ PDF và định dạng ảnh raster hợp lệ.' })
@@ -136,7 +120,6 @@ export class FilesController {
   }
 
   @Get('files/:id/download')
-  @RequirePermissions(FILE_READ_PERMISSION)
   @Header('X-Content-Type-Options', 'nosniff')
   @Header('Cache-Control', 'private, no-store')
   @ApiOperation({ summary: 'Tải tệp', description: 'Quyền truy cập kế thừa từ phiếu yêu cầu.' })
@@ -156,7 +139,6 @@ export class FilesController {
   }
 
   @Delete('files/:id')
-  @RequirePermissions(FILE_EDIT_PERMISSION)
   @ApiOperation({ summary: 'Xóa tệp đính kèm', description: 'Chỉ người tạo phiếu được xóa khi phiếu còn cho phép chỉnh sửa.' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tệp.' })
   @ApiOkResponse({ description: 'Id của tệp đã xóa.', type: ApiDataResponseDto })

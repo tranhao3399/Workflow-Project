@@ -8,7 +8,3 @@ export function ActiveStatusBadge({ isActive }: ActiveStatusBadgeProps) {
 
 export const DepartmentStatusBadge = ActiveStatusBadge
 export const JobTitleStatusBadge = ActiveStatusBadge
-
-export function ApprovalBadge() {
-  return <span className="master-approval-badge">Có quyền phê duyệt</span>
-}

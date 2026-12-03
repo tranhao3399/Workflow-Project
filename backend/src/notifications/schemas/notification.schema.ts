@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 
-export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'SYSTEM'] as const;
+export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM'] as const;
 export type NotificationType = (typeof notificationTypes)[number];
 export const notificationTargetTypes = ['PERSONAL', 'BROADCAST'] as const;
 export type NotificationTargetType = (typeof notificationTargetTypes)[number];

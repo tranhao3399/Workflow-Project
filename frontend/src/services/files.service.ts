@@ -39,7 +39,7 @@ export async function getFileMetadata(id: string): Promise<FileMetadata> {
   return fileOperation(async () => (await apiClient<ApiDataResponse<FileMetadata>>(`/files/${encodeURIComponent(id)}`)).data)
 }
 
-export function getFilePreviewBlob(id: string): Promise<Blob> {
+function getFilePreviewBlob(id: string): Promise<Blob> {
   return fileOperation(() => apiBlobClient(`/files/${encodeURIComponent(id)}/preview`))
 }
 
@@ -51,7 +51,7 @@ export function revokeFilePreviewUrl(url: string): void {
   URL.revokeObjectURL(url)
 }
 
-export function getFileDownloadBlob(id: string): Promise<Blob> {
+function getFileDownloadBlob(id: string): Promise<Blob> {
   return fileOperation(() => apiBlobClient(`/files/${encodeURIComponent(id)}/download`))
 }
 

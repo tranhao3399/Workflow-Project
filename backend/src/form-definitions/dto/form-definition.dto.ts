@@ -80,6 +80,22 @@ export class FormFieldValidationDto {
   @ApiPropertyOptional({ example: 'Giá trị không hợp lệ.', maxLength: 500 })
   @IsOptional() @Transform(trim) @IsString() @MaxLength(500)
   errorMessage?: string;
+
+  @ApiPropertyOptional({ example: 'tu_ngay', maxLength: 80 })
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^[A-Za-z][A-Za-z0-9_]*$/) @MaxLength(80)
+  minDateFieldKey?: string;
+
+  @ApiPropertyOptional({ example: 'den_ngay', maxLength: 80 })
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^[A-Za-z][A-Za-z0-9_]*$/) @MaxLength(80)
+  maxDateFieldKey?: string;
+
+  @ApiPropertyOptional({ example: false, description: 'true = phải lớn hơn hẳn (>), false/mặc định = lớn hơn hoặc bằng (>=)' })
+  @IsOptional() @IsBoolean()
+  minDateStrict?: boolean;
+
+  @ApiPropertyOptional({ example: false, description: 'true = phải nhỏ hơn hẳn (<), false/mặc định = nhỏ hơn hoặc bằng (<=)' })
+  @IsOptional() @IsBoolean()
+  maxDateStrict?: boolean;
 }
 
 export class FormFieldVisibilityConditionDto {
@@ -295,6 +311,17 @@ export class FormSettingsDto {
   @ValidateNested()
   @Type(() => FormLeaveDeductionSettingsDto)
   leaveDeduction?: FormLeaveDeductionSettingsDto;
+
+  @ApiPropertyOptional({ enum: ['ALL', 'RESTRICTED'], default: 'ALL' })
+  @IsOptional()
+  @IsIn(['ALL', 'RESTRICTED'])
+  accessScope?: 'ALL' | 'RESTRICTED';
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsMongoId({ each: true })
+  allowedDepartmentIds?: string[];
 }
 
 export class CreateFormDefinitionDto {

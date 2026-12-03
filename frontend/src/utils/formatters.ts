@@ -1,61 +1,61 @@
-import type { RequestStatus } from '../types/erp'
-import { workflowStatusLabel } from './workflow-status'
+let currentDateFormat: 'dd/MM/yyyy' | 'yyyy-MM-dd' = 'dd/MM/yyyy'
 
-export function formatDate(value: string | Date): string {
-  return new Intl.DateTimeFormat('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(new Date(value))
+export function setSystemDateFormat(format: 'dd/MM/yyyy' | 'yyyy-MM-dd'): void {
+  currentDateFormat = format
 }
 
-export function formatDateTime(value: string | Date, order: 'time-first' | 'date-first' = 'time-first'): string {
+export function formatDate(value: string | Date): string {
   const date = new Date(value)
-  if (order === 'date-first') {
-    const time = new Intl.DateTimeFormat('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(date)
-    return `${formatDate(date)} ${time}`
+  if (currentDateFormat === 'yyyy-MM-dd') {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date)
+    const y = parts.find((p) => p.type === 'year')?.value ?? ''
+    const m = parts.find((p) => p.type === 'month')?.value ?? ''
+    const d = parts.find((p) => p.type === 'day')?.value ?? ''
+    if (y && m && d) return `${y}-${m}-${d}`
   }
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
+  }).format(date)
+}
+
+export function formatDateTime(value: string | Date, order: 'time-first' | 'date-first' = 'date-first'): string {
+  const date = new Date(value)
+  const time = new Intl.DateTimeFormat('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date)
+  if (order === 'date-first') {
+    return `${formatDate(date)} ${time}`
+  }
+  return `${time} ${formatDate(date)}`
 }
 
 export function formatFormDateValue(value: unknown, includeTime: boolean): string {
   if (typeof value !== 'string') return String(value)
   const date = new Date(includeTime ? value : `${value}T00:00:00`)
   if (Number.isNaN(date.getTime())) return value
-  return includeTime ? formatDateTime(date) : formatDate(date)
-}
-
-export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('vi-VN', {
-    style: 'currency',
-    currency: 'VND',
-    maximumFractionDigits: 0,
-  }).format(value)
-}
-
-export function formatStatus(status: RequestStatus): string {
-  return workflowStatusLabel(status)
+  return includeTime ? formatDateTime(date, 'date-first') : formatDate(date)
 }
 
 export function formatRole(role: string): string {
+  const normalized = role.trim().toUpperCase()
   const labels: Record<string, string> = {
     EMPLOYEE: 'Nhân viên',
     MANAGER: 'Quản lý',
     ACCOUNTANT: 'Kế toán',
     DIRECTOR: 'Giám đốc',
     ADMIN: 'Quản trị viên',
+    PURCHASE_APPROVER: 'Người phê duyệt mua hàng',
+    PURCHASE_REQUESTER: 'Người đề nghị mua hàng',
   }
 
-  return labels[role] ?? role
+  return labels[normalized] ?? role
 }
 
 export function normalizeSearchText(value: string): string {
@@ -69,16 +69,14 @@ export function normalizeSearchText(value: string): string {
 
 export function formatRequestFormSubtitle(item: {
   title?: string
-  form?: { code?: string; name?: string; version: number }
+  form?: { code?: string; name?: string; version: number; groupName?: string }
   formVersion?: number
 }): string {
-  if (!item.form) return item.formVersion !== undefined ? `Form v${item.formVersion}` : '—'
+  if (!item.form) return ''
   const formName = item.form.name?.trim() ?? ''
-  const versionMeta = [item.form.code?.trim(), `v${item.form.version}`].filter(Boolean).join(' · ')
-  if (!formName || (item.title && item.title.trim() === formName)) {
-    return versionMeta || `v${item.form.version}`
-  }
-  return versionMeta ? `${formName} (${versionMeta})` : formName
+  if (!formName) return ''
+  const matchesTitle = Boolean(item.title && item.title.trim() === formName)
+  return matchesTitle ? '' : formName
 }
 
 export function toFilterDateIso(value: string, boundary: 'start' | 'end'): string | undefined {

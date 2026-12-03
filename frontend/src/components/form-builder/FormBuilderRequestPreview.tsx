@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Clock3, MessageSquareText } from 'lucide-react'
+import { MessageSquareText } from 'lucide-react'
 import type { FormDefinition } from '../../types/workflow'
-import { formatAuditSentence } from '../../utils/audit-display'
 import { formatDateTime } from '../../utils/formatters'
 import { DynamicFormRenderer } from '../dynamic-form'
+import { SurfaceCard } from '../ui/SurfaceCard'
 import './form-builder-preview.css'
 
 interface FormBuilderRequestPreviewProps {
@@ -19,7 +19,7 @@ export function FormBuilderRequestPreview({
   formDefinition,
   createdAt,
 }: FormBuilderRequestPreviewProps) {
-  const [chatterTab, setChatterTab] = useState<ChatterTab>('COMMENT')
+  const [chatterTab, setChatterTab] = useState<ChatterTab>('HISTORY')
   const [comment, setComment] = useState('')
   const commentInputRef = useRef<HTMLTextAreaElement>(null)
   const dynamicDefinition = useMemo<FormDefinition>(
@@ -56,7 +56,7 @@ export function FormBuilderRequestPreview({
             mode="preview"
             systemAutoFillValues={{
               REQUEST_CODE: '#PHIẾU-MỚI',
-              REQUEST_STATUS: 'Bản nháp',
+              REQUEST_STATUS: 'Nháp',
               REQUESTER_EMPLOYEE_CODE: 'NV001',
               REQUESTER_FULL_NAME: 'Trần Chí Hào',
               REQUESTER_DEPARTMENT_NAME: 'Phòng Công nghệ thông tin',
@@ -73,29 +73,74 @@ export function FormBuilderRequestPreview({
       </section>
 
       <aside className="form-preview-sidebar" aria-label="Trao đổi và lịch sử phiếu">
-        <section className="form-preview-side-card form-preview-chatter">
-          <div className="form-preview-side-heading">
-            <MessageSquareText size={17} strokeWidth={1.9} aria-hidden="true" />
-            <h3>Trao đổi & Lịch sử</h3>
-          </div>
-          <div className="form-preview-chatter-tabs" role="tablist" aria-label="Trao đổi và lịch sử">
-            <button type="button" role="tab" aria-selected={chatterTab === 'COMMENT'} className={chatterTab === 'COMMENT' ? 'is-active' : ''} onClick={() => setChatterTab('COMMENT')}>Bình luận</button>
-            <button type="button" role="tab" aria-selected={chatterTab === 'HISTORY'} className={chatterTab === 'HISTORY' ? 'is-active' : ''} onClick={() => setChatterTab('HISTORY')}>Lịch sử thao tác</button>
-          </div>
+        <SurfaceCard className="request-history-card">
+          <header className="request-chatter-heading">
+            <div className="request-chatter-heading-title">
+              <MessageSquareText size={16} aria-hidden="true" />
+              <h2>Trao đổi &amp; Lịch sử</h2>
+            </div>
+
+            <div className="request-chatter-tabs" role="tablist" aria-label="Trao đổi và lịch sử thao tác">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chatterTab === 'HISTORY'}
+                className={chatterTab === 'HISTORY' ? 'is-active' : undefined}
+                onClick={() => setChatterTab('HISTORY')}
+              >
+                Lịch sử thao tác (1)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chatterTab === 'COMMENT'}
+                className={chatterTab === 'COMMENT' ? 'is-active' : undefined}
+                onClick={() => setChatterTab('COMMENT')}
+              >
+                Bình luận (0)
+              </button>
+            </div>
+          </header>
+
           {chatterTab === 'COMMENT' ? (
-            <div className="form-preview-comment-box">
-              <textarea ref={commentInputRef} value={comment} rows={3} placeholder="Nhập bình luận..." aria-label="Nội dung bình luận" onChange={(event) => setComment(event.target.value)} />
-              <button type="button" disabled={!comment.trim()}>Gửi bình luận</button>
+            <div className="request-chatter-panel">
+              <div className="request-comment-box">
+                <textarea
+                  ref={commentInputRef}
+                  rows={2}
+                  maxLength={2000}
+                  value={comment}
+                  placeholder="Nhập bình luận về phiếu..."
+                  aria-label="Nội dung bình luận"
+                  onChange={(event) => setComment(event.target.value)}
+                />
+                <div className="request-comment-box-actions">
+                  <button
+                    type="button"
+                    className="primary-button compact-button"
+                    disabled={!comment.trim()}
+                  >
+                    Gửi
+                  </button>
+                </div>
+              </div>
+              <p className="request-history-empty">Chưa có bình luận nào.</p>
             </div>
           ) : (
-            <ol className="form-preview-history-list">
-              <li className="form-preview-history-item">
-                <span className="form-preview-avatar is-small" aria-hidden="true">TH</span>
-                <div><strong>{formatAuditSentence({ action: 'CREATED', actorLabel: 'Trần Chí Hào', resourceType: 'REQUEST', resourceName: formDefinition.name || 'Phiếu mới' })}</strong><small><Clock3 size={13} aria-hidden="true" />{formatDateTime(createdAt, 'date-first')}</small></div>
+            <ol className="request-timeline">
+              <li className="is-tone-info">
+                <span className="request-timeline-marker" aria-hidden="true" />
+                <div>
+                  <span className="request-timeline-summary">
+                    <strong className="request-timeline-actor">Trần Chí Hào</strong>
+                    {' tạo phiếu nháp'}
+                  </span>
+                  <time>{formatDateTime(createdAt, 'date-first')}</time>
+                </div>
               </li>
             </ol>
           )}
-        </section>
+        </SurfaceCard>
       </aside>
     </div>
   )

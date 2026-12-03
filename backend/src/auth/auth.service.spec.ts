@@ -25,14 +25,19 @@ function createService(overrides: {
   sessionFindOneAndUpdate?: ReturnType<typeof vi.fn>;
   sessionCreate?: ReturnType<typeof vi.fn>;
   userFindByEmail?: ReturnType<typeof vi.fn>;
+  userFindByIdForAuth?: ReturnType<typeof vi.fn>;
+  resetPasswordFromForgotPassword?: ReturnType<typeof vi.fn>;
   passwordResetFindOneAndUpdate?: ReturnType<typeof vi.fn>;
+  settingsService?: { getCached: ReturnType<typeof vi.fn> };
 } = {}) {
   const users = {
     findByEmailForAuth: overrides.userFindByEmail ?? vi.fn().mockResolvedValue(user),
+    findByIdForAuth: overrides.userFindByIdForAuth ?? vi.fn().mockResolvedValue(user),
+    resetPasswordFromForgotPassword: overrides.resetPasswordFromForgotPassword ?? vi.fn().mockResolvedValue(user),
     resetLoginFailures: vi.fn().mockResolvedValue(undefined),
     recordLogin: vi.fn().mockResolvedValue(undefined),
     toSafeUser: vi.fn().mockResolvedValue(safeUser),
-    findSafeByIdWithPermissions: vi.fn().mockResolvedValue({ ...safeUser, permissionKeys: ['REQUESTS.VIEW_OWN'] }),
+    findSafeByIdWithPermissions: vi.fn().mockResolvedValue({ ...safeUser, permissionKeys: [] }),
     findById: vi.fn().mockResolvedValue(user),
     recordLoginFailure: vi.fn(),
   };
@@ -55,7 +60,7 @@ function createService(overrides: {
     findOneAndUpdate: overrides.passwordResetFindOneAndUpdate
       ?? vi.fn().mockReturnValue(queryResult({ id: 'password-reset-request' })),
   };
-  return { service: new AuthService(users as never, jwt as never, audit as never, mail as never, config as never, session as never, rateLimit as never, passwordResetRequest as never), users, session, rateLimit, mail, jwt };
+  return { service: new AuthService(users as never, jwt as never, audit as never, mail as never, config as never, session as never, rateLimit as never, passwordResetRequest as never, overrides.settingsService as never), users, session, rateLimit, mail, jwt };
 }
 
 describe('AuthService password reset eligibility', () => {
@@ -154,5 +159,30 @@ describe('AuthService session lifecycle', () => {
 
     await expect(service.refresh(request as never, 'reused-token')).rejects.toMatchObject({ status: 401 });
     expect(findOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ revokedAt: null }), expect.objectContaining({ $set: expect.objectContaining({ revokedReason: 'REFRESH_TOKEN_REUSE' }) }), expect.any(Object));
+  });
+
+  it('given an active account, when changing password without special characters, then changePassword succeeds under unified policy', async () => {
+    user.passwordHash = await bcrypt.hash('CurrentPass123', 4);
+    const { service, users } = createService({
+      settingsService: {
+        getCached: vi.fn().mockReturnValue({
+          security: {
+            minPasswordLength: 8,
+            requireUppercase: true,
+            requireNumber: true,
+            requireSpecialChar: true,
+          },
+        }),
+      },
+    });
+
+    await expect(
+      service.changePassword({ ...request, user: { id: user.id } } as never, {
+        currentPassword: 'CurrentPass123',
+        newPassword: 'NewPassword123',
+        confirmPassword: 'NewPassword123',
+      }),
+    ).resolves.toEqual({ message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' });
+    expect(users.resetPasswordFromForgotPassword).toHaveBeenCalledWith(user.id, 'NewPassword123');
   });
 });

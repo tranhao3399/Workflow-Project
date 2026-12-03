@@ -12,7 +12,6 @@ import { evaluateFormCalculations } from './form-calculation'
 
 const textTypes = new Set<FormFieldType>(['TEXT', 'TEXTAREA', 'EMAIL', 'PHONE'])
 const numberTypes = new Set<FormFieldType>(['NUMBER', 'CURRENCY'])
-const optionTypes = new Set<FormFieldType>(['SELECT', 'MULTI_SELECT', 'RADIO', 'CHECKBOX'])
 const objectIdPattern = /^[a-f\d]{24}$/i
 const maxPatternLength = 200
 
@@ -53,10 +52,15 @@ export function dynamicFieldVisibility(
   return cache
 }
 
+export type DynamicFormValidationMode = 'submit' | 'draft'
+
 export function validateDynamicFormData(
   fields: readonly FormField[],
   values: Readonly<Record<string, unknown>>,
+  options: { mode?: DynamicFormValidationMode } = {},
 ): DynamicFormValidationResult {
+  const mode: DynamicFormValidationMode = options.mode ?? 'submit'
+  const isDraft = mode === 'draft'
   const supported = supportedFormFields(fields)
   const effectiveValues = evaluateFormCalculations(supported, values)
   const inputFields = supported.filter((field) => field.type !== 'SECTION')
@@ -70,14 +74,112 @@ export function validateDynamicFormData(
 
   for (const field of supported) {
     if (field.type === 'SECTION') continue
+    if (visibility.get(field.key) === false) continue
     const value = effectiveValues[field.key]
-    if (visibility.get(field.key) !== false && field.required && !field.formula?.trim() && isEmptyValue(value)) {
+    if (!isDraft && field.required && !field.formula?.trim() && isEmptyValue(value)) {
       errors.push({ fieldKey: field.key, code: 'REQUIRED', message: `${field.label} là bắt buộc.` })
       continue
     }
-    if (!isEmptyValue(value)) validateFieldValue(field, value, errors)
+    if (!isEmptyValue(value)) {
+      validateFieldValue(field, value, errors, mode)
+      if (!isDraft) {
+        validateCrossFieldDateRules(field, value, byKey, visibility, effectiveValues, errors)
+      }
+    }
   }
   return { valid: errors.length === 0, errors }
+}
+
+function parseTemporalTimestamp(value: unknown, fieldType: FormFieldType): number | undefined {
+  if (fieldType === 'DATE' && validDate(value)) {
+    const [year, month, day] = (value as string).split('-').map(Number)
+    return new Date(year, month - 1, day, 0, 0, 0, 0).getTime()
+  }
+  if (fieldType === 'DATETIME' && typeof value === 'string' && value.includes('T')) {
+    const localMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
+    if (localMatch) {
+      const [, year, month, day, hour, minute, second = '0'] = localMatch
+      return new Date(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        Number(hour),
+        Number(minute),
+        Number(second),
+        0,
+      ).getTime()
+    }
+    const parsed = Date.parse(value)
+    return Number.isNaN(parsed) ? undefined : parsed
+  }
+  return undefined
+}
+
+function validateCrossFieldDateRules(
+  field: FormField,
+  value: unknown,
+  byKey: ReadonlyMap<string, FormField>,
+  visibility: ReadonlyMap<string, boolean>,
+  values: Readonly<Record<string, unknown>>,
+  errors: DynamicFormValidationError[],
+): void {
+  const valueTime = parseTemporalTimestamp(value, field.type)
+  if (valueTime !== undefined) {
+    const minDateFieldKey =
+      field.validation?.minDateFieldKey?.trim() ||
+      (field.key === 'den_ngay' && field.type === 'DATE' && byKey.get('tu_ngay')?.type === 'DATE' ? 'tu_ngay' : undefined)
+    if (minDateFieldKey && visibility.get(minDateFieldKey) !== false) {
+      const minField = byKey.get(minDateFieldKey)
+      const minTime = minField ? parseTemporalTimestamp(values[minDateFieldKey], minField.type) : undefined
+      const minStrict = field.validation?.minDateStrict === true
+      if (minField && minTime !== undefined && (minStrict ? valueTime <= minTime : valueTime < minTime)) {
+        errors.push({
+          fieldKey: field.key,
+          code: 'DATE_BEFORE_MIN_FIELD',
+          message: minStrict
+            ? `${field.label} phải sau ${minField.label}.`
+            : `${field.label} phải bằng hoặc sau ${minField.label}.`,
+        })
+      }
+    }
+    const maxDateFieldKey = field.validation?.maxDateFieldKey?.trim()
+    if (maxDateFieldKey && visibility.get(maxDateFieldKey) !== false) {
+      const maxField = byKey.get(maxDateFieldKey)
+      const maxTime = maxField ? parseTemporalTimestamp(values[maxDateFieldKey], maxField.type) : undefined
+      const maxStrict = field.validation?.maxDateStrict === true
+      if (maxField && maxTime !== undefined && (maxStrict ? valueTime >= maxTime : valueTime > maxTime)) {
+        errors.push({
+          fieldKey: field.key,
+          code: 'DATE_AFTER_MAX_FIELD',
+          message: maxStrict
+            ? `${field.label} phải trước ${maxField.label}.`
+            : `${field.label} phải bằng hoặc trước ${maxField.label}.`,
+        })
+      }
+    }
+  }
+  if (field.key === 'so_ngay_nghi' && typeof value === 'number' && Number.isFinite(value)) {
+    if (Math.round(value * 2) !== value * 2) {
+      errors.push({
+        fieldKey: field.key,
+        code: 'INVALID_HALF_DAY_STEP',
+        message: `${field.label} chỉ nhận số nguyên hoặc bội số 0,5 ngày (nghỉ nửa ngày).`,
+      })
+      return
+    }
+    const startVal = values.tu_ngay
+    const endVal = values.den_ngay
+    if (validDate(startVal) && validDate(endVal) && endVal >= startVal) {
+      const maxCalendarDays = Math.round((Date.parse(`${endVal}T00:00:00.000Z`) - Date.parse(`${startVal}T00:00:00.000Z`)) / 86_400_000) + 1
+      if (value > maxCalendarDays) {
+        errors.push({
+          fieldKey: field.key,
+          code: 'LEAVE_DAYS_EXCEED_DATE_RANGE',
+          message: `${field.label} (${String(value).replace('.', ',')} ngày) không được vượt quá khoảng Từ ngày – Đến ngày (tối đa ${maxCalendarDays} ngày).`,
+        })
+      }
+    }
+  }
 }
 
 export function dynamicFieldError(
@@ -131,7 +233,9 @@ function evaluateCondition(actual: unknown, operator: ConditionOperator, expecte
   if (operator === 'NOT_EQUALS') return !valuesEqual(actual, expected)
   if (operator === 'IN') return Array.isArray(expected) && expected.some((candidate) => valuesEqual(actual, candidate))
   if (operator === 'GREATER_THAN') return compareValues(actual, expected, (left, right) => left > right)
-  return compareValues(actual, expected, (left, right) => left < right)
+  if (operator === 'GREATER_THAN_OR_EQUALS') return compareValues(actual, expected, (left, right) => left >= right)
+  if (operator === 'LESS_THAN') return compareValues(actual, expected, (left, right) => left < right)
+  return compareValues(actual, expected, (left, right) => left <= right)
 }
 
 function valuesEqual(first: unknown, second: unknown): boolean {
@@ -149,7 +253,13 @@ function compareValues(actual: unknown, expected: unknown, compare: (left: numbe
   return false
 }
 
-function validateFieldValue(field: FormField, value: unknown, errors: DynamicFormValidationError[]): void {
+function validateFieldValue(
+  field: FormField,
+  value: unknown,
+  errors: DynamicFormValidationError[],
+  mode: DynamicFormValidationMode = 'submit',
+): void {
+  const isDraft = mode === 'draft'
   if (field.type === 'SECTION') {
     errors.push({ fieldKey: field.key, code: 'INVALID_TYPE', message: `${field.label} không nhận dữ liệu nhập.` })
     return
@@ -157,10 +267,10 @@ function validateFieldValue(field: FormField, value: unknown, errors: DynamicFor
   let validType = true
   if (textTypes.has(field.type)) {
     validType = typeof value === 'string'
-    if (field.type === 'EMAIL' && validType && !validEmail(value as string)) {
+    if (!isDraft && field.type === 'EMAIL' && validType && !validEmail(value as string)) {
       errors.push({ fieldKey: field.key, code: 'INVALID_EMAIL', message: `${field.label} không phải email hợp lệ.` })
     }
-    if (field.type === 'PHONE' && validType && !validPhone(value as string)) {
+    if (!isDraft && field.type === 'PHONE' && validType && !validPhone(value as string)) {
       errors.push({ fieldKey: field.key, code: 'INVALID_PHONE', message: `${field.label} chỉ được gồm tối đa 15 chữ số và có thể bắt đầu bằng dấu +.` })
     }
   } else if (numberTypes.has(field.type)) {
@@ -184,7 +294,7 @@ function validateFieldValue(field: FormField, value: unknown, errors: DynamicFor
       ? Array.isArray(value) && fileIds.length === value.length && fileIds.length <= field.fileConfig.maxFiles && fileIds.every((id) => objectIdPattern.test(id))
       : typeof value === 'string' && objectIdPattern.test(value)
   } else if (field.type === 'TABLE') {
-    validateTableValue(field, value, errors)
+    validateTableValue(field, value, errors, mode)
     return
   }
 
@@ -192,7 +302,8 @@ function validateFieldValue(field: FormField, value: unknown, errors: DynamicFor
     errors.push({ fieldKey: field.key, code: 'INVALID_TYPE', message: `${field.label} không đúng định dạng.` })
     return
   }
-  if (numberTypes.has(field.type) && typeof value === 'number' && value < 0) {
+  const hasFormula = Boolean(field.formula?.trim())
+  if (numberTypes.has(field.type) && !hasFormula && typeof value === 'number' && value < 0) {
     errors.push({ fieldKey: field.key, code: 'NON_NEGATIVE_REQUIRED', message: `${field.label} phải lớn hơn hoặc bằng 0.` })
     return
   }
@@ -200,20 +311,26 @@ function validateFieldValue(field: FormField, value: unknown, errors: DynamicFor
     errors.push({ fieldKey: field.key, code: 'CURRENCY_INTEGER_REQUIRED', message: `${field.label} phải là số nguyên.` })
     return
   }
-  validateRules(field, value, errors)
+  if (!isDraft) validateRules(field, value, errors)
 }
 
 function validPhone(value: string): boolean {
   return /^\+?\d{1,15}$/.test(value)
 }
 
-function validateTableValue(field: FormField, value: unknown, errors: DynamicFormValidationError[]): void {
+function validateTableValue(
+  field: FormField,
+  value: unknown,
+  errors: DynamicFormValidationError[],
+  mode: DynamicFormValidationMode = 'submit',
+): void {
+  const isDraft = mode === 'draft'
   const config = field.tableConfig
   if (!Array.isArray(value) || !config) {
     errors.push({ fieldKey: field.key, code: 'INVALID_TYPE', message: `${field.label} không đúng định dạng bảng.` })
     return
   }
-  if (value.length < config.minRows) errors.push({ fieldKey: field.key, code: 'TABLE_MIN_ROWS', message: `${field.label} cần ít nhất ${config.minRows} dòng.` })
+  if (!isDraft && value.length < config.minRows) errors.push({ fieldKey: field.key, code: 'TABLE_MIN_ROWS', message: `${field.label} cần ít nhất ${config.minRows} dòng.` })
   if (value.length > config.maxRows) errors.push({ fieldKey: field.key, code: 'TABLE_MAX_ROWS', message: `${field.label} chỉ được có tối đa ${config.maxRows} dòng.` })
   const columnKeys = new Set(config.columns.map((column) => column.key))
   value.forEach((row, rowIndex) => {
@@ -227,10 +344,10 @@ function validateTableValue(field: FormField, value: unknown, errors: DynamicFor
     config.columns.forEach((column) => {
       const cellKey = `${field.key}.${rowIndex}.${column.key}`
       const cellValue = row[column.key]
-      if (column.required && !column.formula?.trim() && isEmptyValue(cellValue)) {
+      if (!isDraft && column.required && !column.formula?.trim() && isEmptyValue(cellValue)) {
         errors.push({ fieldKey: cellKey, code: 'REQUIRED', message: `Dòng ${rowIndex + 1} - ${column.label} là bắt buộc.` })
       } else if (!isEmptyValue(cellValue)) {
-        validateFieldValue({ ...column, key: cellKey, label: `Dòng ${rowIndex + 1} - ${column.label}` }, cellValue, errors)
+        validateFieldValue({ ...column, key: cellKey, label: `Dòng ${rowIndex + 1} - ${column.label}` }, cellValue, errors, mode)
       }
     })
   })
@@ -319,6 +436,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function isOptionField(field: FormField): boolean {
-  return optionTypes.has(field.type)
+export const conditionOperatorLabels: Record<ConditionOperator, string> = {
+  EQUALS: 'Bằng',
+  NOT_EQUALS: 'Khác',
+  IN: 'Thuộc danh sách',
+  GREATER_THAN: 'Lớn hơn',
+  GREATER_THAN_OR_EQUALS: 'Lớn hơn hoặc bằng',
+  LESS_THAN: 'Nhỏ hơn',
+  LESS_THAN_OR_EQUALS: 'Nhỏ hơn hoặc bằng',
+}
+
+export function operatorOptionsForField(field?: Pick<FormField, 'type'>): readonly ConditionOperator[] {
+  if (!field) return ['EQUALS', 'NOT_EQUALS', 'IN']
+  if (field.type === 'BOOLEAN') return ['EQUALS', 'NOT_EQUALS']
+  if (field.type === 'NUMBER' || field.type === 'CURRENCY' || field.type === 'DATE' || field.type === 'DATETIME') {
+    return conditionOperators
+  }
+  return ['EQUALS', 'NOT_EQUALS', 'IN']
 }

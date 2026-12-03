@@ -5,6 +5,7 @@ import 'bpmn-js/dist/assets/diagram-js.css'
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css'
 import type { WorkflowAssigneeRule } from '../../types/workflow'
 import {
+  selectionKindTitle,
   workflowModdleDescriptor,
   type BpmnFlowOption,
   type BpmnNodePatch,
@@ -22,13 +23,28 @@ interface BpmnMetadata extends Record<string, unknown> {
   $type: string
 }
 
+interface DiagramBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 interface DiagramElement {
   id: string
   type: string
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  waypoints?: Array<{ x: number; y: number }>
+  parent?: DiagramElement
   businessObject: BpmnBusinessObject
+  di?: { bounds?: DiagramBounds; label?: { bounds?: DiagramBounds } }
   outgoing?: DiagramElement[]
   source?: DiagramElement
   target?: DiagramElement
+  label?: DiagramElement
   labelTarget?: DiagramElement
 }
 
@@ -37,11 +53,17 @@ interface CanvasService {
   addMarker(element: string | DiagramElement, marker: string): void
   removeMarker(element: string | DiagramElement, marker: string): void
   scrollToElement(element: DiagramElement, padding?: number | Record<string, number>): void
+  getRootElement(): DiagramElement
 }
 
 interface ElementRegistryService {
   get(id: string): DiagramElement | undefined
   getAll(): DiagramElement[]
+  getGraphics(element: DiagramElement | string): SVGElement | undefined
+}
+
+interface GraphicsFactoryService {
+  update(elementType: 'shape' | 'connection', element: DiagramElement, gfx: SVGElement): void
 }
 
 interface SelectionService {
@@ -70,9 +92,32 @@ interface ConnectService {
   start(event: Event, element: DiagramElement): void
 }
 
+interface DirectEditingService {
+  activate(element: DiagramElement): void
+}
+
+interface CopyPasteDescriptor {
+  id?: string
+  type?: string
+  businessObject?: BpmnBusinessObject
+}
+
+interface CopyPasteService {
+  duplicate(
+    elements: DiagramElement[],
+    context?: { element?: DiagramElement; point?: { x: number; y: number } },
+  ): DiagramElement[] | undefined
+}
+
+interface EventBusService {
+  on<T>(event: string, priority: number, listener: (event: T) => unknown): void
+  on<T>(event: string, listener: (event: T) => unknown): void
+}
+
 interface PaletteEntry {
   group?: string
   className?: string
+  html?: string
   title?: string
   separator?: boolean
   action?: { click: (event: Event) => void; dragstart?: (event: Event) => void }
@@ -89,6 +134,18 @@ interface ContextPadService {
 interface EventWithElements {
   newSelection?: DiagramElement[]
   element?: DiagramElement
+}
+
+interface CanCopyElementsEvent {
+  elements: DiagramElement[]
+}
+
+interface PasteElementsEvent {
+  tree?: Record<string, CopyPasteDescriptor[]>
+}
+
+interface PasteElementEvent {
+  descriptor: CopyPasteDescriptor
 }
 
 type BpmnEditor = Modeler | NavigatedViewer
@@ -119,23 +176,24 @@ interface WorkflowGraphCanvasProps {
   errorElementIds: readonly string[]
   onSelectionChange: (selection: BpmnNodeSelection | null) => void
   onChanged: () => void
+  onNotice?: (message: string) => void
   onError: (message: string) => void
 }
 
 export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, WorkflowGraphCanvasProps>(function WorkflowGraphCanvas(
-  { xml, editable, errorElementIds, onSelectionChange, onChanged, onError },
+  { xml, editable, errorElementIds, onSelectionChange, onChanged, onNotice, onError },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<BpmnEditor | null>(null)
   const selectedIdRef = useRef<string | null>(null)
   const errorIdsRef = useRef<string[]>([])
-  const callbacksRef = useRef({ onSelectionChange, onChanged, onError })
+  const callbacksRef = useRef({ onSelectionChange, onChanged, onNotice, onError })
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
-    callbacksRef.current = { onSelectionChange, onChanged, onError }
-  }, [onChanged, onError, onSelectionChange])
+    callbacksRef.current = { onSelectionChange, onChanged, onNotice, onError }
+  }, [onChanged, onError, onNotice, onSelectionChange])
 
   useImperativeHandle(ref, () => ({
     exportXml: async () => {
@@ -143,6 +201,7 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       if (!editor) throw new Error('Trình thiết kế BPMN chưa sẵn sàng.')
       const unsupported = unsupportedElements(editor)
       if (unsupported.length) throw new Error(`Sơ đồ có phần tử chưa được hỗ trợ: ${unsupported.join(', ')}.`)
+      syncSingleOutgoingFlows(editor)
       const result = await editor.saveXML({ format: true })
       if (!result.xml) throw new Error('Không thể xuất BPMN XML từ sơ đồ hiện tại.')
       return result.xml
@@ -153,6 +212,7 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       const editor = editorRef.current
       const element = selectedIdRef.current ? editor?.get<ElementRegistryService>('elementRegistry').get(selectedIdRef.current) : undefined
       if (!editor || !element || element.type === 'bpmn:Process') return
+      if (element.type === 'bpmn:StartEvent' && countStartEvents(editor.get<ElementRegistryService>('elementRegistry')) <= 1) return
       editor.get<ModelingService>('modeling').removeElements([element])
       selectedIdRef.current = null
       callbacksRef.current.onSelectionChange(null)
@@ -163,14 +223,32 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
     if (!containerRef.current) return
     let disposed = false
     let importing = true
+    const bpmnTextRendererConfig = {
+      defaultStyle: {
+        fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        fontSize: 12,
+        fontWeight: 'normal',
+        lineHeight: 1.2,
+      },
+      externalStyle: {
+        fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        fontSize: 12,
+        fontWeight: 'normal',
+        lineHeight: 1.2,
+      },
+    }
     const editor: BpmnEditor = editable
       ? new Modeler({
           container: containerRef.current,
           additionalModules: [restrictedModelingModule],
           moddleExtensions: { wf: workflowModdleDescriptor },
-          keyboard: { bindTo: document },
+          textRenderer: bpmnTextRendererConfig,
         })
-      : new NavigatedViewer({ container: containerRef.current, moddleExtensions: { wf: workflowModdleDescriptor } })
+      : new NavigatedViewer({
+          container: containerRef.current,
+          moddleExtensions: { wf: workflowModdleDescriptor },
+          textRenderer: bpmnTextRendererConfig,
+        })
     editorRef.current = editor
     selectedIdRef.current = null
     setIsLoading(true)
@@ -187,15 +265,76 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
     }
 
     editor.on<EventWithElements>('shape.added', (event) => {
-      if (event.element?.type === 'label' && event.element.labelTarget?.type === 'bpmn:SequenceFlow') {
-        editor.get<CanvasService>('canvas').addMarker(event.element, flowLabelMarker)
+      const element = event.element
+      if (!element) return
+      if (element.type === 'label') {
+        editor.get<CanvasService>('canvas').addMarker(element, flowLabelMarker)
+        return
+      }
+      if (!importing && editable) {
+        ensureUniqueStepMetadata(element, editor.get<ModdleService>('moddle'), editor.get<ElementRegistryService>('elementRegistry'))
       }
     })
 
     if (editable) {
+      const eventBus = editor.get<EventBusService>('eventBus')
+      const pastedFlowEntries: Array<{ oldId: string; flowBo: BpmnBusinessObject }> = []
+      const pastedNodeBos = new Set<BpmnBusinessObject>()
+
+      eventBus.on<CanCopyElementsEvent>('copyPaste.canCopyElements', (event) => {
+        const starts = event.elements.filter((item) => item.type === 'bpmn:StartEvent')
+        if (!starts.length) return
+        const startIds = new Set(starts.map((item) => item.id))
+        const remaining = event.elements.filter((item) => {
+          if (item.type === 'bpmn:StartEvent') return false
+          if (item.type === 'bpmn:SequenceFlow' && (startIds.has(item.source?.id ?? '') || startIds.has(item.target?.id ?? ''))) {
+            return false
+          }
+          return true
+        })
+        if (!remaining.length) {
+          callbacksRef.current.onNotice?.('Mỗi quy trình chỉ có duy nhất một điểm Bắt đầu.')
+          return false
+        }
+        return remaining
+      })
+
+      eventBus.on<PasteElementsEvent>('copyPaste.pasteElements', 1500, (event) => {
+        if (treeContainsStartEvent(event.tree) && countStartEvents(editor.get<ElementRegistryService>('elementRegistry')) >= 1) {
+          callbacksRef.current.onNotice?.('Mỗi quy trình chỉ có duy nhất một điểm Bắt đầu.')
+          return false
+        }
+        pastedFlowEntries.length = 0
+        pastedNodeBos.clear()
+      })
+
+      eventBus.on<PasteElementEvent>('copyPaste.pasteElement', 500, (event) => {
+        const { descriptor } = event
+        const bo = descriptor.businessObject
+        if (!bo) return
+        if (bo.$type === 'bpmn:SequenceFlow' && descriptor.id) {
+          pastedFlowEntries.push({ oldId: descriptor.id, flowBo: bo })
+          return
+        }
+        if (metadataFor(bo)) {
+          pastedNodeBos.add(bo)
+        }
+      })
+
+      eventBus.on('create.cleanup', () => {
+        pastedFlowEntries.length = 0
+        pastedNodeBos.clear()
+      })
+
       editor.on<EventWithElements>('selection.changed', (event) => select(event.newSelection?.[0]))
       editor.on('commandStack.changed', () => {
-        if (!importing) callbacksRef.current.onChanged()
+        if (!importing) {
+          finalizePastedNodes(editor, pastedFlowEntries, pastedNodeBos)
+          syncSingleOutgoingFlows(editor)
+          repositionCollidingGatewayLabels(editor)
+          elevateLabelsAboveConnections(containerRef.current)
+          callbacksRef.current.onChanged()
+        }
         const selected = selectedIdRef.current
           ? editor.get<ElementRegistryService>('elementRegistry').get(selectedIdRef.current)
           : undefined
@@ -209,6 +348,8 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       if (disposed) return
       const unsupported = unsupportedElements(editor)
       if (unsupported.length) callbacksRef.current.onError(`Sơ đồ chứa phần tử backend không hỗ trợ: ${unsupported.join(', ')}.`)
+      repositionCollidingGatewayLabels(editor)
+      elevateLabelsAboveConnections(containerRef.current)
       editor.get<CanvasService>('canvas').zoom('fit-viewport')
       importing = false
       setIsLoading(false)
@@ -242,7 +383,6 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
   return <div className="workflow-bpmn-shell">
     {isLoading && <div className="workflow-bpmn-loading">Đang mở sơ đồ BPMN...</div>}
     <div ref={containerRef} className={`workflow-bpmn-canvas${editable ? '' : ' is-readonly'}`} aria-label={editable ? 'Trình thiết kế quy trình BPMN' : 'Sơ đồ quy trình BPMN'} />
-    <div className="workflow-bpmn-legend" aria-hidden="true"><span><i className="legend-start" />Bắt đầu</span><span><i className="legend-task" />Phê duyệt</span><span><i className="legend-action" />Tự động</span><span><i className="legend-condition" />Điều kiện</span><span><i className="legend-end" />Kết thúc</span></div>
   </div>
 })
 
@@ -270,46 +410,94 @@ class RestrictedPaletteProvider {
   getPaletteEntries(): Record<string, PaletteEntry> {
     const createEntry = (type: string, className: string, title: string) => {
       const start = (event: Event) => {
-        const shape = this.elementFactory.createShape({ type })
+        const defaultTaskSize = type === 'bpmn:UserTask' || type === 'bpmn:ServiceTask'
+          ? { width: 120, height: 80 }
+          : {}
+        const shape = this.elementFactory.createShape({ type, ...defaultTaskSize })
         initializeBusinessObject(shape.businessObject, type, this.moddle, this.registry)
         this.create.start(event, shape)
       }
       return { group: 'workflow', className, title, action: { click: start, dragstart: start } }
     }
     return {
-      'create.start-event': createEntry('bpmn:StartEvent', 'bpmn-icon-start-event-none', 'Tạo điểm bắt đầu'),
-      'create.user-task': createEntry('bpmn:UserTask', 'bpmn-icon-user-task', 'Tạo bước phê duyệt'),
-      'create.service-task': createEntry('bpmn:ServiceTask', 'bpmn-icon-service', 'Tạo bước hành động tự động'),
-      'create.exclusive-gateway': createEntry('bpmn:ExclusiveGateway', 'bpmn-icon-gateway-xor', 'Tạo điều kiện'),
-      'create.end-event': createEntry('bpmn:EndEvent', 'bpmn-icon-end-event-none', 'Tạo điểm kết thúc'),
+      'create.start-event': createEntry('bpmn:StartEvent', 'bpmn-icon-start-event-none', 'Bắt đầu'),
+      'create.user-task': createEntry('bpmn:UserTask', 'bpmn-icon-user-task', 'Bước phê duyệt'),
+      'create.service-task': createEntry('bpmn:ServiceTask', 'bpmn-icon-service', 'Hành động tự động'),
+      'create.exclusive-gateway': createEntry('bpmn:ExclusiveGateway', 'bpmn-icon-gateway-xor', 'Rẽ nhánh điều kiện'),
+      'create.end-event': createEntry('bpmn:EndEvent', 'bpmn-icon-end-event-none', 'Kết thúc'),
     }
   }
 }
 
 class RestrictedContextPadProvider {
-  static $inject = ['contextPad', 'connect', 'modeling']
+  static $inject = ['contextPad', 'connect', 'modeling', 'elementRegistry', 'copyPaste', 'selection', 'canvas', 'directEditing']
   private readonly connect: ConnectService
   private readonly modeling: ModelingService
+  private readonly registry: ElementRegistryService
+  private readonly copyPaste: CopyPasteService
+  private readonly selection: SelectionService
+  private readonly canvas: CanvasService
+  private readonly directEditing: DirectEditingService
 
   constructor(
     contextPad: ContextPadService,
     connect: ConnectService,
     modeling: ModelingService,
+    registry: ElementRegistryService,
+    copyPaste: CopyPasteService,
+    selection: SelectionService,
+    canvas: CanvasService,
+    directEditing: DirectEditingService,
   ) {
     this.connect = connect
     this.modeling = modeling
+    this.registry = registry
+    this.copyPaste = copyPaste
+    this.selection = selection
+    this.canvas = canvas
+    this.directEditing = directEditing
     contextPad.registerProvider(this)
   }
 
   getContextPadEntries(element: DiagramElement): Record<string, PaletteEntry> {
     if (element.type === 'label') return {}
-    const entries: Record<string, PaletteEntry> = {
-      delete: {
+    const entries: Record<string, PaletteEntry> = {}
+    if (element.type === 'bpmn:SequenceFlow') {
+      entries.editLabel = {
+        group: 'edit',
+        className: 'workflow-context-edit-entry',
+        html: '<div class="entry" draggable="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>',
+        title: 'Đặt hoặc sửa tên đường nối',
+        action: { click: () => this.directEditing.activate(element) },
+      }
+    }
+    if (element.type !== 'bpmn:StartEvent' || countStartEvents(this.registry) > 1) {
+      entries.delete = {
         group: 'edit',
         className: 'bpmn-icon-trash',
         title: 'Xóa phần tử',
         action: { click: () => this.modeling.removeElements([element]) },
-      },
+      }
+    }
+    if (element.type !== 'bpmn:StartEvent' && element.type !== 'bpmn:SequenceFlow') {
+      entries.duplicate = {
+        group: 'edit',
+        className: 'workflow-context-copy-entry',
+        html: '<div class="entry" draggable="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></div>',
+        title: 'Nhân bản phần tử',
+        action: {
+          click: () => {
+            const targetParent = element.parent ?? this.canvas.getRootElement()
+            const point = {
+              x: (element.x ?? 0) + (element.width ?? 0) / 2 + 40,
+              y: (element.y ?? 0) + (element.height ?? 0) / 2 + 40,
+            }
+            const created = this.copyPaste.duplicate([element], { element: targetParent, point })
+            const target = created?.find((item) => item.type !== 'label') ?? created?.[0]
+            if (target) this.selection.select(target)
+          },
+        },
+      }
     }
     if (element.type !== 'bpmn:EndEvent' && element.type !== 'bpmn:SequenceFlow') {
       entries.connect = {
@@ -328,23 +516,25 @@ const restrictedModelingModule = {
   contextPadProvider: ['type', RestrictedContextPadProvider],
 }
 
+function stepKeyPrefixForType(type: string): string | null {
+  if (type === 'bpmn:UserTask') return 'APPROVAL'
+  if (type === 'bpmn:ServiceTask') return 'ACTION'
+  if (type === 'bpmn:ExclusiveGateway') return 'CONDITION'
+  if (type === 'bpmn:EndEvent') return 'END'
+  return null
+}
+
 function initializeBusinessObject(businessObject: BpmnBusinessObject, type: string, moddle: ModdleService, registry: ElementRegistryService) {
   if (type === 'bpmn:StartEvent') {
     businessObject.name = 'Bắt đầu'
     return
   }
-  const prefix = type === 'bpmn:UserTask'
-    ? 'APPROVAL'
-    : type === 'bpmn:ServiceTask'
-      ? 'ACTION'
-      : type === 'bpmn:ExclusiveGateway'
-        ? 'CONDITION'
-        : 'END'
+  const prefix = stepKeyPrefixForType(type) ?? 'END'
   const stepKey = nextStepKey(prefix, registry)
   businessObject.name = type === 'bpmn:UserTask'
     ? 'Bước phê duyệt'
     : type === 'bpmn:ServiceTask'
-      ? 'Hành động tự động'
+      ? 'Gửi thông báo tự động'
       : type === 'bpmn:ExclusiveGateway'
         ? 'Điều kiện'
         : 'Kết thúc'
@@ -352,8 +542,8 @@ function initializeBusinessObject(businessObject: BpmnBusinessObject, type: stri
     ? moddle.create<BpmnMetadata>('wf:Approval', {
         stepKey,
         approvalMode: 'ANY',
-        allowSelfApproval: false,
         allowReassign: true,
+        allowRevision: true,
         assigneeRuleType: 'REQUESTER_DIRECT_MANAGER',
         includeInactive: false,
         nextFlow: '',
@@ -361,9 +551,8 @@ function initializeBusinessObject(businessObject: BpmnBusinessObject, type: stri
     : type === 'bpmn:ServiceTask'
       ? moddle.create<BpmnMetadata>('wf:Action', {
           stepKey,
-          actionType: 'BALANCE_DEDUCT',
+          actionType: 'SEND_NOTIFICATION',
           fieldKey: '',
-          allowNegative: false,
           assigneeRuleType: 'REQUESTER_DIRECT_MANAGER',
           includeInactive: false,
           notificationTitle: '',
@@ -384,15 +573,312 @@ function initializeBusinessObject(businessObject: BpmnBusinessObject, type: stri
   businessObject.extensionElements = moddle.create('bpmn:ExtensionElements', { values: [metadata] })
 }
 
-function nextStepKey(prefix: string, registry: ElementRegistryService): string {
-  const used = new Set(registry.getAll().map((element) => metadataFor(element.businessObject)?.stepKey).filter((value): value is string => typeof value === 'string'))
-  let index = 1
-  while (used.has(`${prefix}_${index}`)) index += 1
-  return `${prefix}_${index}`
+function collectUsedStepKeys(registry: ElementRegistryService, excludeElementId?: string): Set<string> {
+  const used = new Set<string>()
+  for (const element of registry.getAll()) {
+    if (excludeElementId && element.id === excludeElementId) continue
+    const key = textAttribute(metadataFor(element.businessObject), 'stepKey').trim().toUpperCase()
+    if (key) used.add(key)
+  }
+  return used
+}
+
+function nextStepKey(prefix: string, registry: ElementRegistryService, excludeElementId?: string): string {
+  const used = collectUsedStepKeys(registry, excludeElementId)
+  const pattern = new RegExp(`^${prefix}_(\\d+)$`)
+  let maxNumber = 0
+  for (const key of used) {
+    const match = pattern.exec(key)
+    if (match) {
+      const value = Number.parseInt(match[1], 10)
+      if (Number.isFinite(value) && value > maxNumber) maxNumber = value
+    }
+  }
+  let candidate = maxNumber + 1
+  while (used.has(`${prefix}_${candidate}`)) candidate += 1
+  return `${prefix}_${candidate}`
+}
+
+function incrementStepKey(existingKey: string, registry: ElementRegistryService, excludeElementId?: string): string {
+  const used = collectUsedStepKeys(registry, excludeElementId)
+  const normalized = existingKey.trim().toUpperCase()
+  const numbered = normalized.match(/^(.+?)_(\d+)$/)
+  const base = numbered ? numbered[1] : normalized
+  let index = numbered ? Number(numbered[2]) + 1 : 2
+  while (used.has(`${base}_${index}`)) index += 1
+  return `${base}_${index}`
+}
+
+function ensureUniqueStepMetadata(element: DiagramElement, moddle: ModdleService, registry: ElementRegistryService): void {
+  const prefix = stepKeyPrefixForType(element.type)
+  if (!prefix) return
+  const metadata = metadataFor(element.businessObject)
+  if (!metadata) {
+    initializeBusinessObject(element.businessObject, element.type, moddle, registry)
+    return
+  }
+  const currentKey = textAttribute(metadata, 'stepKey').trim().toUpperCase()
+  if (!currentKey) {
+    metadata.stepKey = nextStepKey(prefix, registry, element.id)
+    return
+  }
+  const used = collectUsedStepKeys(registry, element.id)
+  if (used.has(currentKey)) {
+    metadata.stepKey = incrementStepKey(currentKey, registry, element.id)
+  }
+}
+
+function countStartEvents(registry: ElementRegistryService): number {
+  return registry.getAll().filter((item) => item.type === 'bpmn:StartEvent').length
+}
+
+function treeContainsStartEvent(tree?: Record<string, CopyPasteDescriptor[]>): boolean {
+  if (!tree) return false
+  return Object.values(tree).some((branch) =>
+    Array.isArray(branch) && branch.some((descriptor) => descriptor.type === 'bpmn:StartEvent' || descriptor.businessObject?.$type === 'bpmn:StartEvent'),
+  )
+}
+
+function finalizePastedNodes(
+  editor: BpmnEditor,
+  pastedFlowEntries: Array<{ oldId: string; flowBo: BpmnBusinessObject }>,
+  pastedNodeBos: Set<BpmnBusinessObject>,
+): void {
+  if (!pastedNodeBos.size) return
+  const registry = editor.get<ElementRegistryService>('elementRegistry')
+  const pastedElements = registry.getAll().filter((element) => pastedNodeBos.has(element.businessObject))
+  if (!pastedElements.length) return
+
+  const flowIdMap = new Map<string, string>()
+  for (const entry of pastedFlowEntries) {
+    if (entry.flowBo.id && entry.flowBo.id !== entry.oldId) {
+      flowIdMap.set(entry.oldId, entry.flowBo.id)
+    }
+  }
+  const remapFlow = (oldId: string): string => (oldId ? (flowIdMap.get(oldId) ?? '') : '')
+
+  for (const element of pastedElements) {
+    const metadata = metadataFor(element.businessObject)
+    if (!metadata) continue
+    if (element.type === 'bpmn:UserTask') {
+      metadata.nextFlow = remapFlow(textAttribute(metadata, 'nextFlow'))
+      const remappedRev = remapFlow(textAttribute(metadata, 'revisionFlow'))
+      metadata.revisionFlow = remappedRev || undefined
+      if (textAttribute(metadata, 'approveFlow')) metadata.approveFlow = remapFlow(textAttribute(metadata, 'approveFlow'))
+      if (textAttribute(metadata, 'rejectFlow')) metadata.rejectFlow = remapFlow(textAttribute(metadata, 'rejectFlow'))
+    } else if (element.type === 'bpmn:ServiceTask') {
+      metadata.nextFlow = remapFlow(textAttribute(metadata, 'nextFlow'))
+    } else if (element.type === 'bpmn:ExclusiveGateway') {
+      metadata.trueFlow = remapFlow(textAttribute(metadata, 'trueFlow'))
+      metadata.falseFlow = remapFlow(textAttribute(metadata, 'falseFlow'))
+    }
+  }
+
+  pastedFlowEntries.length = 0
+  pastedNodeBos.clear()
+}
+
+function syncSingleOutgoingFlows(editor: BpmnEditor): void {
+  const registry = editor.get<ElementRegistryService>('elementRegistry')
+  for (const element of registry.getAll()) {
+    const metadata = metadataFor(element.businessObject)
+    if (!metadata) continue
+    const outgoing = (element.outgoing ?? []).filter((flow) => flow.type === 'bpmn:SequenceFlow')
+    const validIds = new Set(outgoing.map((flow) => flow.id))
+
+    if (element.type === 'bpmn:ExclusiveGateway') {
+      const currentTrue = textAttribute(metadata, 'trueFlow')
+      const currentFalse = textAttribute(metadata, 'falseFlow')
+      if (currentTrue && !validIds.has(currentTrue)) metadata.trueFlow = ''
+      if (currentFalse && !validIds.has(currentFalse)) metadata.falseFlow = ''
+      continue
+    }
+
+    if (element.type !== 'bpmn:UserTask' && element.type !== 'bpmn:ServiceTask') continue
+    const usesLegacyBranching =
+      element.type === 'bpmn:UserTask' &&
+      Boolean(textAttribute(metadata, 'approveFlow') || textAttribute(metadata, 'rejectFlow')) &&
+      !textAttribute(metadata, 'nextFlow')
+    if (usesLegacyBranching) continue
+
+    const currentNext = textAttribute(metadata, 'nextFlow')
+    const currentRevision = textAttribute(metadata, 'revisionFlow')
+
+    if (outgoing.length === 1) {
+      const onlyId = outgoing[0].id
+      if (currentNext !== onlyId) metadata.nextFlow = onlyId
+      if (currentRevision === onlyId) metadata.revisionFlow = undefined
+    } else {
+      if (currentNext && !validIds.has(currentNext)) metadata.nextFlow = ''
+      if (currentRevision && !validIds.has(currentRevision)) metadata.revisionFlow = undefined
+    }
+  }
 }
 
 function stripExclusiveGatewayDefault(xml: string): string {
   return xml.replace(/(<bpmn:exclusiveGateway\b[^>]*?)\s+default="[^"]*"/g, '$1')
+}
+
+interface Segment2D {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+function segmentIntersectsRect(segment: Segment2D, rect: DiagramBounds, pad = 4): boolean {
+  const left = rect.x - pad
+  const right = rect.x + rect.width + pad
+  const top = rect.y - pad
+  const bottom = rect.y + rect.height + pad
+  const minX = Math.min(segment.x1, segment.x2)
+  const maxX = Math.max(segment.x1, segment.x2)
+  const minY = Math.min(segment.y1, segment.y2)
+  const maxY = Math.max(segment.y1, segment.y2)
+  if (maxX < left || minX > right || maxY < top || minY > bottom) return false
+  if (Math.abs(segment.x1 - segment.x2) < 0.5) {
+    return segment.x1 >= left && segment.x1 <= right && maxY >= top && minY <= bottom
+  }
+  if (Math.abs(segment.y1 - segment.y2) < 0.5) {
+    return segment.y1 >= top && segment.y1 <= bottom && maxX >= left && minX <= right
+  }
+  const steps = 8
+  for (let index = 0; index <= steps; index += 1) {
+    const ratio = index / steps
+    const px = segment.x1 + (segment.x2 - segment.x1) * ratio
+    const py = segment.y1 + (segment.y2 - segment.y1) * ratio
+    if (px >= left && px <= right && py >= top && py <= bottom) return true
+  }
+  return false
+}
+
+function repositionCollidingGatewayLabels(editor: BpmnEditor): void {
+  const registry = editor.get<ElementRegistryService>('elementRegistry')
+  const graphicsFactory = editor.get<GraphicsFactoryService>('graphicsFactory')
+  const allElements = registry.getAll()
+  const segments: Segment2D[] = []
+  const nodeBoxes: DiagramBounds[] = []
+
+  for (const item of allElements) {
+    if (item.type === 'bpmn:SequenceFlow' && Array.isArray(item.waypoints)) {
+      for (let i = 0; i < item.waypoints.length - 1; i += 1) {
+        segments.push({
+          x1: item.waypoints[i].x,
+          y1: item.waypoints[i].y,
+          x2: item.waypoints[i + 1].x,
+          y2: item.waypoints[i + 1].y,
+        })
+      }
+    } else if (
+      item.type !== 'label'
+      && item.type !== 'bpmn:Process'
+      && typeof item.x === 'number'
+      && typeof item.y === 'number'
+      && typeof item.width === 'number'
+      && typeof item.height === 'number'
+    ) {
+      nodeBoxes.push({ x: item.x, y: item.y, width: item.width, height: item.height })
+    }
+  }
+
+  const countCollisions = (rect: DiagramBounds, gatewayRect: DiagramBounds): number => {
+    let hits = 0
+    for (const seg of segments) {
+      if (segmentIntersectsRect(seg, rect, 4)) hits += 1
+    }
+    for (const box of nodeBoxes) {
+      if (box.x === gatewayRect.x && box.y === gatewayRect.y) continue
+      const overlaps =
+        rect.x < box.x + box.width + 4
+        && rect.x + rect.width + 4 > box.x
+        && rect.y < box.y + box.height + 4
+        && rect.y + rect.height + 4 > box.y
+      if (overlaps) hits += 2
+    }
+    return hits
+  }
+
+  for (const element of allElements) {
+    if (element.type !== 'bpmn:ExclusiveGateway') continue
+    if (!element.businessObject.name?.trim()) continue
+    const label = element.label ?? registry.get(`${element.id}_label`)
+    if (
+      !label
+      || typeof element.x !== 'number'
+      || typeof element.y !== 'number'
+      || typeof element.width !== 'number'
+      || typeof element.height !== 'number'
+      || typeof label.x !== 'number'
+      || typeof label.y !== 'number'
+      || typeof label.width !== 'number'
+      || typeof label.height !== 'number'
+    ) {
+      continue
+    }
+
+    const gatewayRect: DiagramBounds = {
+      x: element.x,
+      y: element.y,
+      width: element.width,
+      height: element.height,
+    }
+    const currentRect: DiagramBounds = {
+      x: label.x,
+      y: label.y,
+      width: label.width,
+      height: label.height,
+    }
+    if (countCollisions(currentRect, gatewayRect) === 0) continue
+
+    const gx = element.x
+    const gy = element.y
+    const gw = element.width
+    const gh = element.height
+    const lw = label.width
+    const lh = label.height
+    const candidates: Array<{ x: number; y: number }> = [
+      { x: Math.round(gx + gw + 10), y: Math.round(gy + (gh - lh) / 2) },
+      { x: Math.round(gx + (gw - lw) / 2), y: Math.round(gy - lh - 10) },
+      { x: Math.round(gx + (gw - lw) / 2), y: Math.round(gy + gh + 10) },
+      { x: Math.round(gx + gw + 6), y: Math.round(gy + gh - 2) },
+      { x: Math.round(gx + gw + 6), y: Math.round(gy - lh + 2) },
+      { x: Math.round(gx - lw - 10), y: Math.round(gy + (gh - lh) / 2) },
+    ]
+
+    let best = candidates[0]
+    let bestHits = Number.POSITIVE_INFINITY
+    for (const candidate of candidates) {
+      const hits = countCollisions({ x: candidate.x, y: candidate.y, width: lw, height: lh }, gatewayRect)
+      if (hits < bestHits) {
+        bestHits = hits
+        best = candidate
+        if (hits === 0) break
+      }
+    }
+
+    label.x = best.x
+    label.y = best.y
+    if (label.di?.bounds) {
+      label.di.bounds.x = best.x
+      label.di.bounds.y = best.y
+    }
+    if (element.di?.label?.bounds) {
+      element.di.label.bounds.x = best.x
+      element.di.label.bounds.y = best.y
+    }
+    const gfx = registry.getGraphics(label)
+    if (gfx) graphicsFactory.update('shape', label, gfx)
+  }
+}
+
+function elevateLabelsAboveConnections(container: HTMLElement | null): void {
+  if (!container) return
+  const layerBase = container.querySelector('svg g.layer-base')
+  if (!layerBase) return
+  const labels = layerBase.querySelectorAll(':scope > g.djs-label, :scope > g.workflow-flow-label')
+  for (const labelNode of labels) {
+    layerBase.appendChild(labelNode)
+  }
 }
 
 function unsupportedElements(editor: BpmnEditor): string[] {
@@ -418,18 +904,34 @@ function updateSelectedElement(editor: BpmnEditor | null, selectedId: string | n
   const element = registry.get(selectedId)
   if (!element) return
   const modeling = editor.get<ModelingService>('modeling')
-  if (patch.name !== undefined) modeling.updateProperties(element, { name: patch.name })
+  if (patch.name !== undefined) {
+    modeling.updateProperties(element, {
+      name: element.type === 'bpmn:SequenceFlow' ? (patch.name || undefined) : patch.name,
+    })
+  }
   const metadata = metadataFor(element.businessObject)
   if (metadata) {
     const attributes: Record<string, unknown> = {}
     if (patch.stepKey !== undefined) attributes.stepKey = patch.stepKey.toUpperCase()
     if (patch.approvalMode !== undefined) attributes.approvalMode = patch.approvalMode
-    if (patch.allowSelfApproval !== undefined) attributes.allowSelfApproval = patch.allowSelfApproval
     if (patch.allowReassign !== undefined) attributes.allowReassign = patch.allowReassign
-    if ('dueInHours' in patch) attributes.dueInHours = patch.dueInHours ? String(patch.dueInHours) : undefined
+    if (patch.allowRevision !== undefined) attributes.allowRevision = patch.allowRevision
+    if ('dueInHours' in patch) {
+      attributes.dueInHours = typeof patch.dueInHours === 'number' && Number.isInteger(patch.dueInHours) && patch.dueInHours >= 1
+        ? String(patch.dueInHours)
+        : undefined
+    }
     if (patch.approveFlow !== undefined) attributes.approveFlow = patch.approveFlow
     if (patch.rejectFlow !== undefined) attributes.rejectFlow = patch.rejectFlow
-    if (patch.revisionFlow !== undefined) attributes.revisionFlow = patch.revisionFlow || undefined
+    if (patch.revisionFlow !== undefined) {
+      attributes.revisionFlow = patch.revisionFlow || undefined
+      if (patch.revisionFlow) {
+        const flowElement = registry.get(patch.revisionFlow)
+        if (flowElement && flowElement.type === 'bpmn:SequenceFlow' && !flowElement.businessObject.name?.trim()) {
+          modeling.updateProperties(flowElement, { name: 'Gửi lại' })
+        }
+      }
+    }
     if (patch.conditionSource !== undefined) attributes.source = patch.conditionSource
     if (patch.conditionFieldKey !== undefined) attributes.fieldKey = patch.conditionFieldKey
     if (patch.conditionOperator !== undefined) attributes.operator = patch.conditionOperator
@@ -438,7 +940,6 @@ function updateSelectedElement(editor: BpmnEditor | null, selectedId: string | n
     if (patch.falseFlow !== undefined) attributes.falseFlow = patch.falseFlow
     if (patch.actionType !== undefined) attributes.actionType = patch.actionType
     if (patch.actionFieldKey !== undefined) attributes.fieldKey = patch.actionFieldKey || undefined
-    if (patch.actionAllowNegative !== undefined) attributes.allowNegative = patch.actionAllowNegative
     if (patch.actionAssigneeRule !== undefined) Object.assign(attributes, assigneeAttributes(patch.actionAssigneeRule))
     if (patch.actionNotificationTitle !== undefined) attributes.notificationTitle = patch.actionNotificationTitle || undefined
     if (patch.actionNotificationMessage !== undefined) attributes.notificationMessage = patch.actionNotificationMessage || undefined
@@ -461,16 +962,52 @@ function assigneeAttributes(rule: WorkflowAssigneeRule): Record<string, unknown>
   }
 }
 
+function buildOutgoingFlowOptions(element: DiagramElement): BpmnFlowOption[] {
+  const sequenceFlows = (element.outgoing ?? []).filter((flow) => flow.type === 'bpmn:SequenceFlow')
+  const entries = sequenceFlows.map((flow) => {
+    const flowName = flow.businessObject.name?.trim()
+    const targetKind = flow.target ? selectionKind(flow.target.type) : null
+    const targetName = flow.target?.businessObject.name?.trim() || (targetKind ? selectionKindTitle(targetKind) : 'Chưa có đích')
+    const baseLabel = flowName ? `${flowName} → ${targetName}` : `→ ${targetName}`
+    return {
+      id: flow.id,
+      targetId: flow.target?.id ?? '',
+      targetKind,
+      baseLabel,
+    }
+  })
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    counts.set(entry.baseLabel, (counts.get(entry.baseLabel) ?? 0) + 1)
+  }
+  const seen = new Map<string, number>()
+  return entries.map((entry) => {
+    const total = counts.get(entry.baseLabel) ?? 1
+    if (total <= 1) {
+      return {
+        id: entry.id,
+        label: entry.baseLabel,
+        targetId: entry.targetId,
+        targetKind: entry.targetKind,
+      }
+    }
+    const index = (seen.get(entry.baseLabel) ?? 0) + 1
+    seen.set(entry.baseLabel, index)
+    return {
+      id: entry.id,
+      label: `${entry.baseLabel} (nhánh ${index})`,
+      targetId: entry.targetId,
+      targetKind: entry.targetKind,
+    }
+  })
+}
+
 function readSelection(element: DiagramElement): BpmnNodeSelection | null {
   const kind = selectionKind(element.type)
   if (!kind) return null
   const businessObject = element.businessObject
   const metadata = metadataFor(businessObject)
-  const outgoingFlows: BpmnFlowOption[] = (element.outgoing ?? []).filter((flow) => flow.type === 'bpmn:SequenceFlow').map((flow) => ({
-    id: flow.id,
-    label: `${flow.businessObject.name?.trim() || flow.id} → ${flow.target?.businessObject.name?.trim() || flow.target?.id || 'Chưa có đích'}`,
-    targetId: flow.target?.id ?? '',
-  }))
+  const outgoingFlows = buildOutgoingFlowOptions(element)
   return {
     elementId: element.id,
     kind,
@@ -478,8 +1015,8 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
     stepKey: textAttribute(metadata, 'stepKey'),
     outgoingFlows,
     approvalMode: oneOf(textAttribute(metadata, 'approvalMode'), ['ANY', 'ALL', 'MAJORITY'], 'ANY'),
-    allowSelfApproval: booleanAttribute(metadata, 'allowSelfApproval'),
     allowReassign: booleanAttributeWithDefault(metadata, 'allowReassign', true),
+    allowRevision: booleanAttributeWithDefault(metadata, 'allowRevision', true),
     assigneeRule: {
       type: oneOf(textAttribute(metadata, 'assigneeRuleType'), [
         'REQUESTER_DIRECT_MANAGER',
@@ -506,13 +1043,16 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
     revisionFlow: textAttribute(metadata, 'revisionFlow'),
     conditionSource: oneOf(textAttribute(metadata, 'source'), ['FORM_FIELD', 'REQUESTER_ATTRIBUTE', 'APPROVAL_OUTCOME'], 'FORM_FIELD'),
     conditionFieldKey: textAttribute(metadata, 'fieldKey'),
-    conditionOperator: oneOf(textAttribute(metadata, 'operator'), ['EQUALS', 'NOT_EQUALS', 'IN', 'GREATER_THAN', 'LESS_THAN'], 'EQUALS'),
+    conditionOperator: oneOf(
+      textAttribute(metadata, 'operator'),
+      ['EQUALS', 'NOT_EQUALS', 'IN', 'GREATER_THAN', 'GREATER_THAN_OR_EQUALS', 'LESS_THAN', 'LESS_THAN_OR_EQUALS'],
+      'EQUALS',
+    ),
     conditionValue: jsonAttribute(metadata, 'valueJson'),
     trueFlow: textAttribute(metadata, 'trueFlow'),
     falseFlow: textAttribute(metadata, 'falseFlow'),
-    actionType: oneOf(textAttribute(metadata, 'actionType'), ['BALANCE_DEDUCT', 'BALANCE_ADD', 'SEND_NOTIFICATION'], 'BALANCE_DEDUCT'),
+    actionType: oneOf(textAttribute(metadata, 'actionType'), ['BALANCE_DEDUCT', 'SEND_NOTIFICATION'], 'SEND_NOTIFICATION'),
     actionFieldKey: textAttribute(metadata, 'fieldKey'),
-    actionAllowNegative: booleanAttribute(metadata, 'allowNegative'),
     actionAssigneeRule: {
       type: oneOf(textAttribute(metadata, 'assigneeRuleType'), [
         'REQUESTER_DIRECT_MANAGER',
@@ -535,7 +1075,17 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
     },
     actionNotificationTitle: textAttribute(metadata, 'notificationTitle'),
     actionNotificationMessage: textAttribute(metadata, 'notificationMessage'),
-    nextFlow: textAttribute(metadata, 'nextFlow'),
+    nextFlow: (() => {
+      const configuredNext = textAttribute(metadata, 'nextFlow')
+      if (configuredNext) return configuredNext
+      const usesLegacy =
+        kind === 'APPROVAL' &&
+        Boolean(textAttribute(metadata, 'approveFlow') || textAttribute(metadata, 'rejectFlow'))
+      if (!usesLegacy && (kind === 'APPROVAL' || kind === 'ACTION') && outgoingFlows.length === 1) {
+        return outgoingFlows[0].id
+      }
+      return ''
+    })(),
     endResult: oneOf(textAttribute(metadata, 'endResult'), ['APPROVED', 'REJECTED'], 'APPROVED'),
   }
 }
@@ -557,11 +1107,6 @@ function metadataFor(businessObject: BpmnBusinessObject): BpmnMetadata | undefin
 function textAttribute(metadata: BpmnMetadata | undefined, key: string): string {
   const value = metadata?.[key]
   return typeof value === 'string' ? value : ''
-}
-
-function booleanAttribute(metadata: BpmnMetadata | undefined, key: string): boolean {
-  const value = metadata?.[key]
-  return value === true || value === 'true'
 }
 
 function booleanAttributeWithDefault(metadata: BpmnMetadata | undefined, key: string, fallback: boolean): boolean {

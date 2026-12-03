@@ -19,6 +19,8 @@ export interface EmployeeListQuery {
   workUnitId?: string;
   employmentType?: Employee["employmentType"];
   isActive?: boolean;
+  hasAccount?: boolean;
+  hiredThisMonth?: boolean;
   sortBy?: EmployeeSortField;
   sortOrder?: "asc" | "desc";
   page?: number;
@@ -50,13 +52,6 @@ function fromApi(value: EmployeeApiResponse): Employee {
   return { ...value, id: value.id ?? value._id ?? "" };
 }
 
-export async function getEmployees(): Promise<Employee[]> {
-  const result = await apiClient<{ data: EmployeeApiResponse[] }>(
-    "/employees?page=1&limit=100",
-  );
-  return result.data.map(fromApi);
-}
-
 export async function getEmployeePage(query: EmployeeListQuery = {}): Promise<{
   data: Employee[];
   pagination: EmployeePagination;
@@ -69,6 +64,10 @@ export async function getEmployeePage(query: EmployeeListQuery = {}): Promise<{
     parameters.set("employmentType", query.employmentType);
   if (query.isActive !== undefined)
     parameters.set("isActive", String(query.isActive));
+  if (query.hasAccount !== undefined)
+    parameters.set("hasAccount", String(query.hasAccount));
+  if (query.hiredThisMonth !== undefined)
+    parameters.set("hiredThisMonth", String(query.hiredThisMonth));
   if (query.sortBy) parameters.set("sortBy", query.sortBy);
   if (query.sortOrder) parameters.set("sortOrder", query.sortOrder);
   parameters.set("page", String(query.page ?? 1));
@@ -165,6 +164,22 @@ export async function getActiveEmployeeOptions(): Promise<Employee[]> {
     ),
   );
   return [...first.data, ...remaining.flatMap((page) => page.data)];
+}
+
+export interface EmployeeManagerOption {
+  id: string;
+  employeeCode: string;
+  fullName: string;
+  departmentId: string;
+  workUnitId?: string;
+  isActive: boolean;
+}
+
+export async function getEmployeeManagerOptions(): Promise<EmployeeManagerOption[]> {
+  const result = await apiClient<ApiDataResponse<EmployeeManagerOption[]>>(
+    "/employees/manager-options",
+  );
+  return result.data;
 }
 
 export async function uploadEmployeeAvatar(

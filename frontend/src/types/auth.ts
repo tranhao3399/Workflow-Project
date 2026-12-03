@@ -1,3 +1,11 @@
+import type {
+  DepartmentHierarchyItem,
+  DirectManagerSummary,
+  EmployeeAnnualLeaveSummary,
+  EmploymentType,
+  Gender,
+} from './employees'
+
 export const userRoles = ['EMPLOYEE', 'MANAGER', 'ACCOUNTANT', 'DIRECTOR', 'ADMIN'] as const
 
 export type UserRole = (typeof userRoles)[number]
@@ -15,7 +23,21 @@ export interface AuthUser {
   employeeId?: string
   employeeCode?: string
   position?: string
+  workEmail?: string
+  phone?: string
+  address?: string
+  dateOfBirth?: string
+  gender?: Gender
+  citizenId?: string
+  hiredAt?: string
+  employmentType?: EmploymentType
+  workUnitName?: string
+  annualLeaveDays?: number
+  departmentHierarchy?: DepartmentHierarchyItem[]
+  directManager?: DirectManagerSummary
+  annualLeave?: EmployeeAnnualLeaveSummary
   roles?: UserRole[]
+  hasManagedScope?: boolean
   permissionKeys?: string[]
 }
 

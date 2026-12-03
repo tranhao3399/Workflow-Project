@@ -36,16 +36,8 @@ if (!TEST_DATABASE_NAME?.endsWith('_test')) {
 }
 process.env.MONGODB_URI = TEST_MONGODB_URI;
 
-const REQUEST_PERMISSIONS = [
-  'REQUESTS.VIEW_OWN',
-  'REQUESTS.CREATE',
-  'REQUESTS.UPDATE_OWN_DRAFT',
-  'REQUESTS.SUBMIT',
-] as const;
-const APPROVAL_PERMISSIONS = [
-  'APPROVALS.VIEW_ASSIGNED',
-  'APPROVALS.APPROVE_ASSIGNED',
-] as const;
+const REQUEST_PERMISSIONS: readonly string[] = [];
+const APPROVAL_PERMISSIONS: readonly string[] = [];
 
 interface BusinessFixture {
   requesterUserId: string;
@@ -510,7 +502,6 @@ describe('Workflow business integration', () => {
       groupKey: WorkspaceModuleGroup.WORKSPACE,
       sortOrder: 1,
       isEnabled: true,
-      requiredPermission: 'REQUESTS.VIEW_OWN',
       isCore: false,
     });
     const form = await model<FormDefinition>(FormDefinition.name).create({

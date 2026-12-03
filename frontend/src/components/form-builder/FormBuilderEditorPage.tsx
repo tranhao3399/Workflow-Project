@@ -19,7 +19,6 @@ import {
   Columns2,
   Columns3,
   Copy,
-  CopyPlus,
   Eye,
   GripVertical,
   Hash,
@@ -32,7 +31,7 @@ import {
   Paperclip,
   Phone,
   RectangleHorizontal,
-  Save,
+  Search,
   SlidersHorizontal,
   SquareCheck,
   Table2,
@@ -40,7 +39,6 @@ import {
   Trash2,
   Type,
   UserCheck,
-  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 import { ApiError } from '../../services/api-client';
@@ -49,12 +47,15 @@ import {
   createFormDefinition,
   deleteFormDefinition,
   duplicateFormDefinition,
+  getFormBuilderReferenceData,
   getFormDefinition,
   listFormGroups,
+  revertFormDefinitionToDraft,
   updateFormDefinition,
 } from '../../services/form-definitions.service';
 import {
   formFieldTypes,
+  type FormBuilderReferenceData,
   type FormCategory,
   type FormDefinition,
   type FormField,
@@ -90,6 +91,7 @@ import {
   replaceFieldKeyInFormula,
   replaceTableColumnKeyInFormula,
 } from '../../utils/form-calculation';
+import { normalizeSearchText } from '../../utils/formatters';
 import { DefinitionStatusBadge } from '../StatusBadge';
 import { ErrorState, LoadingState } from '../DataStates';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -97,6 +99,7 @@ import { FilterSelect } from '../ui/FilterSelect';
 import { SurfaceCard } from '../ui/SurfaceCard';
 import { FormFieldProperties } from './FormFieldProperties';
 import { FormBuilderRequestPreview } from './FormBuilderRequestPreview';
+import { FormGroupFormModal } from './FormGroupFormModal';
 
 interface FormBuilderEditorPageProps {
   formDefinitionId?: string;
@@ -123,7 +126,7 @@ interface FormDraft {
 
 type EditorTab = 'DESIGN' | 'PREVIEW';
 type SaveMode = 'SAVE_ONLY' | 'SAVE_AND_CONFIGURE';
-type Confirmation = 'DELETE' | 'CLONE' | null;
+type Confirmation = 'DELETE' | 'CLONE' | 'REVERT' | null;
 
 interface DuplicateDraft {
   code: string;
@@ -222,6 +225,10 @@ export function FormBuilderEditorPage({
     fingerprint(emptyDraft(initialGroupId)),
   );
   const [formGroups, setFormGroups] = useState<FormGroup[]>([]);
+  const [referenceData, setReferenceData] = useState<FormBuilderReferenceData>({
+    departments: [],
+    positions: [],
+  });
   const [selectedIndex, setSelectedIndex] = useState<number | null>(0);
   const [inlineEditingIndex, setInlineEditingIndex] = useState<number | null>(
     null,
@@ -233,19 +240,35 @@ export function FormBuilderEditorPage({
   const [reloadVersion, setReloadVersion] = useState(0);
   const [savingMode, setSavingMode] = useState<SaveMode | null>(null);
   const [isCloning, setIsCloning] = useState(false);
+  const [isReverting, setIsReverting] = useState(false);
   const [isDuplicating, setIsDuplicating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isManagingGroups, setIsManagingGroups] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isDuplicateDialogOpen, setIsDuplicateDialogOpen] = useState(false);
   const [duplicateDraft, setDuplicateDraft] = useState<DuplicateDraft>({ code: '', name: '' });
   const [duplicateErrors, setDuplicateErrors] = useState<Partial<DuplicateDraft>>({});
+  const [duplicateTouched, setDuplicateTouched] = useState<{ code?: boolean; name?: boolean }>({});
+  const [touchedFields, setTouchedFields] = useState<{
+    code?: boolean;
+    name?: boolean;
+    groupId?: boolean;
+  }>({});
   const [showValidation, setShowValidation] = useState(false);
   const [serverIssues, setServerIssues] = useState<FormBuilderIssue[]>([]);
   const [generalError, setGeneralError] = useState('');
+  const [deptSearch, setDeptSearch] = useState('');
+  const [isAccessDropdownOpen, setIsAccessDropdownOpen] = useState(false);
   const [dragSource, setDragSource] = useState<DragSource | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(
     null,
   );
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const accessDropdownRef = useRef<HTMLDivElement>(null);
+  const accessSearchInputRef = useRef<HTMLInputElement>(null);
+  const duplicateCodeInputRef = useRef<HTMLInputElement>(null);
+  const duplicateNameInputRef = useRef<HTMLInputElement>(null);
   const dragSourceRef = useRef<DragSource | null>(null);
   const dragFrameRef = useRef<number | null>(null);
 
@@ -257,6 +280,13 @@ export function FormBuilderEditorPage({
       })
       .catch(() => {
         if (current) setFormGroups([]);
+      });
+    void getFormBuilderReferenceData()
+      .then((data) => {
+        if (current) setReferenceData(data);
+      })
+      .catch(() => {
+        if (current) setReferenceData({ departments: [], positions: [] });
       });
     return () => {
       current = false;
@@ -274,6 +304,8 @@ export function FormBuilderEditorPage({
         setDraft(next);
         setOriginalFingerprint(fingerprint(next));
         setSelectedIndex(item.fields.length ? 0 : null);
+        setDeptSearch('');
+        setIsAccessDropdownOpen(false);
         setLoadError(false);
       })
       .catch(() => {
@@ -289,6 +321,10 @@ export function FormBuilderEditorPage({
 
   const isNew = !formDefinitionId && !definition;
   const isDraft = isNew || definition?.status === 'DRAFT';
+  const canRevertToDraft =
+    definition?.status === 'PUBLISHED' &&
+    definition.hasRequests === false &&
+    canUpdate;
   const isEditable = isDraft && (isNew ? canCreate : canUpdate);
   const isSaving = savingMode !== null;
   const isDirty = fingerprint(draft) !== originalFingerprint;
@@ -336,15 +372,184 @@ export function FormBuilderEditorPage({
     [draft.fields],
   );
 
-  const codeError = displayedIssues.find(
-    (issue) => issue.path === 'code',
+  const codeError =
+    displayedIssues.find((issue) => issue.path === 'code')?.message ??
+    (touchedFields.code
+      ? clientIssues.find((issue) => issue.path === 'code')?.message
+      : undefined);
+  const nameError =
+    displayedIssues.find((issue) => issue.path === 'name')?.message ??
+    (touchedFields.name
+      ? clientIssues.find((issue) => issue.path === 'name')?.message
+      : undefined);
+  const groupError =
+    displayedIssues.find((issue) => issue.path === 'groupId')?.message ??
+    (touchedFields.groupId
+      ? clientIssues.find((issue) => issue.path === 'groupId')?.message
+      : undefined);
+  useEffect(() => {
+    if (!isAccessDropdownOpen) return;
+    const frameId = window.requestAnimationFrame(() => {
+      accessSearchInputRef.current?.focus();
+    });
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        accessDropdownRef.current &&
+        !accessDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsAccessDropdownOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setIsAccessDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isAccessDropdownOpen]);
+
+  const accessScopeError = displayedIssues.find(
+    (issue) => issue.path === 'settings.accessScope',
   )?.message;
-  const nameError = displayedIssues.find(
-    (issue) => issue.path === 'name',
-  )?.message;
-  const groupError = displayedIssues.find(
-    (issue) => issue.path === 'groupId',
-  )?.message;
+  const selectedDeptIds = useMemo(
+    () => draft.settings.allowedDepartmentIds ?? [],
+    [draft.settings.allowedDepartmentIds],
+  );
+  const isAllEmployees =
+    draft.settings.accessScope !== 'RESTRICTED' || selectedDeptIds.length === 0;
+
+  const departmentTreeRows = useMemo(
+    () => buildDepartmentTreeRows(referenceData.departments),
+    [referenceData.departments],
+  );
+  const departmentById = useMemo(
+    () =>
+      new Map(
+        referenceData.departments.map((department) => [
+          department.id,
+          department,
+        ]),
+      ),
+    [referenceData.departments],
+  );
+  const topRootDepartmentIds = useMemo(() => {
+    const roots = departmentTreeRows.filter((row) => row.depth === 0);
+    return new Set(
+      roots
+        .filter(
+          (row) =>
+            roots.length === 1 || row.department.unitType === 'COMPANY',
+        )
+        .map((row) => row.department.id),
+    );
+  }, [departmentTreeRows]);
+
+  const normalizedDeptSearch = normalizeSearchText(deptSearch.trim());
+  const visibleDepartments = useMemo(() => {
+    if (!normalizedDeptSearch) return departmentTreeRows;
+    return departmentTreeRows.filter((row) =>
+      normalizeSearchText(
+        `${row.department.name} ${row.department.code} ${row.parentTrail}`,
+      ).includes(normalizedDeptSearch),
+    );
+  }, [departmentTreeRows, normalizedDeptSearch]);
+
+  const selectedDeptSet = useMemo(
+    () => new Set(selectedDeptIds),
+    [selectedDeptIds],
+  );
+  const selectedDepartments = useMemo(
+    () =>
+      selectedDeptIds
+        .map((id) => departmentById.get(id))
+        .filter(
+          (
+            department,
+          ): department is FormBuilderReferenceData['departments'][number] =>
+            Boolean(department),
+        ),
+    [departmentById, selectedDeptIds],
+  );
+
+  const applyDepartmentScope = (
+    candidateIds: string[],
+    newlyCheckedId?: string,
+  ) => {
+    if (
+      candidateIds.length === 0 ||
+      (newlyCheckedId && topRootDepartmentIds.has(newlyCheckedId))
+    ) {
+      changeDraft({
+        settings: {
+          ...draft.settings,
+          accessScope: 'ALL',
+          allowedDepartmentIds: [],
+        },
+      });
+      return;
+    }
+
+    const rawSet = new Set(candidateIds);
+    const dedupedIds = departmentTreeRows
+      .filter(
+        (row) =>
+          rawSet.has(row.department.id) &&
+          !row.ancestorIds.some((ancestorId) => rawSet.has(ancestorId)),
+      )
+      .map((row) => row.department.id);
+    const nextIds = dedupedIds.length > 0 ? dedupedIds : [...rawSet];
+    const nextSet = new Set(nextIds);
+    const coversAllDepartments =
+      departmentTreeRows.length > 0 &&
+      departmentTreeRows.every(
+        (row) =>
+          nextSet.has(row.department.id) ||
+          row.ancestorIds.some((ancestorId) => nextSet.has(ancestorId)),
+      );
+
+    if (coversAllDepartments) {
+      changeDraft({
+        settings: {
+          ...draft.settings,
+          accessScope: 'ALL',
+          allowedDepartmentIds: [],
+        },
+      });
+      return;
+    }
+
+    changeDraft({
+      settings: {
+        ...draft.settings,
+        accessScope: 'RESTRICTED',
+        allowedDepartmentIds: nextIds,
+      },
+    });
+  };
+
+  const toggleAllowedDepartmentId = (id: string) => {
+    const isRemoving = selectedDeptIds.includes(id);
+    const next = isRemoving
+      ? selectedDeptIds.filter((item) => item !== id)
+      : [...selectedDeptIds, id];
+    applyDepartmentScope(next, isRemoving ? undefined : id);
+  };
+
+  const clearAllowedDepartments = () => {
+    changeDraft({
+      settings: {
+        ...draft.settings,
+        accessScope: 'ALL',
+        allowedDepartmentIds: [],
+      },
+    });
+  };
 
   const previewDefinition = useMemo<FormDefinition>(
     () => ({
@@ -383,6 +588,24 @@ export function FormBuilderEditorPage({
       );
     };
   }, [isDirty]);
+
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setIsMoreMenuOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setIsMoreMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMoreMenuOpen]);
 
   function changeDraft(patch: Partial<FormDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
@@ -569,6 +792,9 @@ export function FormBuilderEditorPage({
     if (submitIssues.length) {
       setShowValidation(true);
       setTab('DESIGN');
+      if (isTopFormIssuePath(submitIssues[0].path)) {
+        setIsInfoCollapsed(false);
+      }
       focusIssue(submitIssues[0], setSelectedIndex);
       return;
     }
@@ -608,6 +834,7 @@ export function FormBuilderEditorPage({
       setDraft(next);
       setOriginalFingerprint(fingerprint(next));
       setShowValidation(false);
+      setTouchedFields({});
       window.dispatchEvent(
         new CustomEvent('workflow:unsaved-change', { detail: false }),
       );
@@ -636,6 +863,9 @@ export function FormBuilderEditorPage({
   }
 
   function handleSaveError(error: unknown) {
+    if (error instanceof ApiError && error.code === 'FORM_HAS_REQUESTS') {
+      setDefinition((current) => (current ? { ...current, hasRequests: true } : current));
+    }
     if (error instanceof ApiError && error.field) {
       const issue = {
         path: normalizeServerPath(error.field),
@@ -644,6 +874,9 @@ export function FormBuilderEditorPage({
       setServerIssues([issue]);
       setShowValidation(true);
       setTab('DESIGN');
+      if (isTopFormIssuePath(issue.path)) {
+        setIsInfoCollapsed(false);
+      }
       focusIssue(issue, setSelectedIndex);
       return;
     }
@@ -651,6 +884,34 @@ export function FormBuilderEditorPage({
       error instanceof Error ? error.message : 'Không thể lưu biểu mẫu.';
     setGeneralError(message);
     onNotify(message, 'error');
+  }
+
+  async function revertToDraft() {
+    if (!definition || isReverting) return;
+    setIsReverting(true);
+    try {
+      const reverted = await revertFormDefinitionToDraft(definition.id);
+      const next = toDraft(reverted);
+      setDefinition(reverted);
+      setDraft(next);
+      setOriginalFingerprint(fingerprint(next));
+      setConfirmation(null);
+      setGeneralError('');
+      onNotify('Đã thu hồi biểu mẫu về trạng thái nháp để chỉnh sửa.');
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'FORM_HAS_REQUESTS') {
+        setDefinition((current) => (current ? { ...current, hasRequests: true } : current));
+        setConfirmation(null);
+      }
+      onNotify(
+        error instanceof Error
+          ? error.message
+          : 'Không thể thu hồi biểu mẫu về nháp.',
+        'error',
+      );
+    } finally {
+      setIsReverting(false);
+    }
   }
 
   async function cloneVersion() {
@@ -673,6 +934,18 @@ export function FormBuilderEditorPage({
     }
   }
 
+  function validateDuplicateFields(nextDraft: DuplicateDraft): Partial<DuplicateDraft> {
+    const code = nextDraft.code.trim().toUpperCase();
+    const name = nextDraft.name.trim();
+    const errors: Partial<DuplicateDraft> = {};
+    if (!code) errors.code = 'Mã biểu mẫu là bắt buộc.';
+    else if (!/^[A-Z][A-Z0-9_]*$/.test(code)) {
+      errors.code = 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.';
+    }
+    if (!name) errors.name = 'Tên biểu mẫu là bắt buộc.';
+    return errors;
+  }
+
   function openDuplicateDialog() {
     if (!definition) return;
     setDuplicateDraft({
@@ -680,6 +953,7 @@ export function FormBuilderEditorPage({
       name: `${definition.name} - Bản sao`.slice(0, 160),
     });
     setDuplicateErrors({});
+    setDuplicateTouched({});
     setIsDuplicateDialogOpen(true);
   }
 
@@ -687,14 +961,15 @@ export function FormBuilderEditorPage({
     if (!definition || isDuplicating) return;
     const code = duplicateDraft.code.trim().toUpperCase();
     const name = duplicateDraft.name.trim();
-    const errors: Partial<DuplicateDraft> = {};
-    if (!code) errors.code = 'Mã biểu mẫu không được để trống.';
-    else if (!/^[A-Z][A-Z0-9_]*$/.test(code)) {
-      errors.code = 'Mã chỉ gồm chữ in hoa, số và dấu gạch dưới.';
-    }
-    if (!name) errors.name = 'Tên biểu mẫu không được để trống.';
+    const errors = validateDuplicateFields(duplicateDraft);
+    setDuplicateTouched({ code: true, name: true });
     if (Object.keys(errors).length) {
       setDuplicateErrors(errors);
+      window.requestAnimationFrame(() => {
+        const target = errors.code ? duplicateCodeInputRef.current : duplicateNameInputRef.current;
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target?.focus();
+      });
       return;
     }
 
@@ -773,13 +1048,10 @@ export function FormBuilderEditorPage({
     ? 'Tạo biểu mẫu'
     : (definition?.name ?? 'Chi tiết biểu mẫu');
   const definitionGroup = definition?.group;
-  const catalogGroupId =
-    initialGroupId && initialGroupId !== 'UNGROUPED'
-      ? initialGroupId
-      : definitionGroup?.id;
-  const catalogGroupName =
-    formGroups.find((group) => group.id === catalogGroupId)?.name
-    ?? (definitionGroup && definitionGroup.id === catalogGroupId
+  const currentGroupId = draft.groupId || definitionGroup?.id;
+  const currentGroupName =
+    formGroups.find((group) => group.id === currentGroupId)?.name
+    ?? (definitionGroup && definitionGroup.id === currentGroupId
       ? definitionGroup.name
       : undefined);
 
@@ -794,31 +1066,23 @@ export function FormBuilderEditorPage({
           Quản lý biểu mẫu
         </button>
         <span aria-hidden="true">/</span>
-        {catalogGroupId && catalogGroupName && (
-          <>
-            <button
-              className="breadcrumb-link"
-              type="button"
-              onClick={() => navigate(() => onNavigateCatalog(catalogGroupId))}
-            >
-              Nhóm: {catalogGroupName}
-            </button>
-            <span aria-hidden="true">/</span>
-          </>
-        )}
         <strong>{pageTitle}</strong>
       </nav>
 
       <section className="department-detail-summary form-builder-detail-summary">
         <div className="department-detail-summary-main form-builder-summary-main">
           <h1>{pageTitle}</h1>
-          {definition && (
-            <div className="form-builder-summary-badges">
+          <div className="form-builder-summary-badges">
+            {definition && (
               <span className="form-builder-version-pill">
                 Phiên bản {definition.version}
               </span>
-            </div>
-          )}
+            )}
+            <DefinitionStatusBadge status={definition?.status ?? 'DRAFT'} />
+            {currentGroupName && (
+              <span className="form-builder-version-pill">{currentGroupName}</span>
+            )}
+          </div>
         </div>
 
         <div className="department-detail-actions">
@@ -832,51 +1096,79 @@ export function FormBuilderEditorPage({
               >
                 {isNew ? 'Hủy' : '← Quay lại'}
               </button>
-              {!isNew && definition && canCreate && (
-                <button
-                  className="secondary-button compact-button form-builder-header-btn"
-                  type="button"
-                  onClick={openDuplicateDialog}
-                  disabled={isSaving || isDirty}
-                  title={isDirty ? 'Hãy lưu thay đổi trước khi tạo bản sao.' : undefined}
-                >
-                  <CopyPlus size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>Tạo bản sao</span>
-                </button>
-              )}
-              {!isNew && definition?.status === 'DRAFT' && canDeleteDraft && (
-                <button
-                  className="danger-outline-button compact-button form-builder-delete-draft-button"
-                  type="button"
-                  onClick={() => setConfirmation('DELETE')}
-                  disabled={isSaving}
-                >
-                  Xóa bản nháp
-                </button>
-              )}
+              {!isNew &&
+                definition &&
+                (canCreate || (definition.status === 'DRAFT' && canDeleteDraft)) && (
+                  <div className="user-action-menu" ref={moreMenuRef}>
+                    <button
+                      className="secondary-button compact-button form-builder-more-btn"
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={isMoreMenuOpen}
+                      aria-label="Thao tác khác"
+                      disabled={isSaving}
+                      onClick={() => setIsMoreMenuOpen((open) => !open)}
+                    >
+                      ⋯
+                    </button>
+                    {isMoreMenuOpen && (
+                      <div
+                        className="user-action-menu-popover form-builder-more-popover"
+                        role="menu"
+                      >
+                        {canCreate && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isSaving || isDirty}
+                            title={
+                              isDirty
+                                ? 'Hãy lưu thay đổi trước khi tạo bản sao.'
+                                : undefined
+                            }
+                            onClick={() => {
+                              setIsMoreMenuOpen(false);
+                              openDuplicateDialog();
+                            }}
+                          >
+                            Tạo bản sao
+                          </button>
+                        )}
+                        {definition.status === 'DRAFT' && canDeleteDraft && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="is-danger"
+                            disabled={isSaving}
+                            onClick={() => {
+                              setIsMoreMenuOpen(false);
+                              setConfirmation('DELETE');
+                            }}
+                          >
+                            Xóa bản nháp
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               <button
-                className="secondary-button compact-button form-builder-header-btn"
+                className="secondary-button compact-button"
                 type="button"
                 disabled={isSaving || (!isNew && !isDirty)}
                 onClick={() => void persistDraft('SAVE_ONLY')}
               >
-                <Save size={14} strokeWidth={2} aria-hidden="true" />
-                <span>
-                  {savingMode === 'SAVE_ONLY' ? 'Đang lưu...' : 'Lưu nháp'}
-                </span>
+                {savingMode === 'SAVE_ONLY' ? 'Đang lưu...' : 'Lưu'}
               </button>
               <button
-                className="primary-button compact-button form-builder-header-btn"
+                className="primary-button compact-button"
                 type="button"
                 disabled={isSaving}
                 onClick={() => void persistDraft('SAVE_AND_CONFIGURE')}
               >
-                <Workflow size={14} strokeWidth={2} aria-hidden="true" />
-                <span>
-                  {savingMode === 'SAVE_AND_CONFIGURE'
-                    ? 'Đang lưu...'
-                    : 'Lưu & cấu hình quy trình'}
-                </span>
+                {savingMode === 'SAVE_AND_CONFIGURE'
+                  ? 'Đang lưu...'
+                  : 'Lưu & cấu hình quy trình'}
               </button>
             </>
           ) : (
@@ -885,17 +1177,51 @@ export function FormBuilderEditorPage({
                 className="secondary-button compact-button"
                 type="button"
                 onClick={back}
+                disabled={isReverting || isCloning}
               >
                 ← Quay lại
               </button>
               {definition && canCreate && (
+                <div className="user-action-menu" ref={moreMenuRef}>
+                  <button
+                    className="secondary-button compact-button form-builder-more-btn"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={isMoreMenuOpen}
+                    aria-label="Thao tác khác"
+                    disabled={isReverting || isCloning}
+                    onClick={() => setIsMoreMenuOpen((open) => !open)}
+                  >
+                    ⋯
+                  </button>
+                  {isMoreMenuOpen && (
+                    <div
+                      className="user-action-menu-popover form-builder-more-popover"
+                      role="menu"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isReverting || isCloning}
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          openDuplicateDialog();
+                        }}
+                      >
+                        Tạo bản sao
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {canRevertToDraft && (
                 <button
-                  className="secondary-button compact-button form-builder-header-btn"
+                  className="secondary-button compact-button"
                   type="button"
-                  onClick={openDuplicateDialog}
+                  onClick={() => setConfirmation('REVERT')}
+                  disabled={isReverting || isCloning}
                 >
-                  <CopyPlus size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>Tạo bản sao</span>
+                  Thu hồi về nháp để sửa
                 </button>
               )}
               {!isDraft && canCreate && (
@@ -903,6 +1229,7 @@ export function FormBuilderEditorPage({
                   className="primary-button compact-button"
                   type="button"
                   onClick={() => setConfirmation('CLONE')}
+                  disabled={isReverting || isCloning}
                 >
                   Tạo phiên bản chỉnh sửa
                 </button>
@@ -915,12 +1242,6 @@ export function FormBuilderEditorPage({
       {!isEditable && isDraft && (
         <div className="form-builder-readonly-notice" role="status">
           Bạn có thể xem cấu hình nhưng chưa được cấp quyền chỉnh sửa biểu mẫu.
-        </div>
-      )}
-      {!isDraft && (
-        <div className="form-builder-readonly-notice" role="status">
-          Phiên bản đã phát hành hoặc ngưng hoạt động chỉ được xem. Hãy tạo
-          phiên bản chỉnh sửa để thay đổi.
         </div>
       )}
       {generalError && (
@@ -969,6 +1290,9 @@ export function FormBuilderEditorPage({
                 onChange={(event) =>
                   changeDraft({ code: event.target.value.toUpperCase() })
                 }
+                onBlur={() =>
+                  setTouchedFields((current) => ({ ...current, code: true }))
+                }
               />
               {codeError && <small className="field-error">{codeError}</small>}
             </label>
@@ -983,6 +1307,9 @@ export function FormBuilderEditorPage({
                 maxLength={160}
                 aria-invalid={Boolean(nameError)}
                 onChange={(event) => changeDraft({ name: event.target.value })}
+                onBlur={() =>
+                  setTouchedFields((current) => ({ ...current, name: true }))
+                }
               />
               {nameError && <small className="field-error">{nameError}</small>}
             </label>
@@ -993,31 +1320,35 @@ export function FormBuilderEditorPage({
               tabIndex={-1}
               data-invalid={groupError ? 'true' : undefined}
             >
-              <span className="required-field-label">Nhóm biểu mẫu</span>
+              <div className="form-builder-top-field-label-row">
+                <span className="required-field-label">Nhóm biểu mẫu</span>
+                {isEditable && canCreate && (
+                  <button
+                    className="text-action-button form-builder-quick-add-group"
+                    type="button"
+                    onClick={() => setIsManagingGroups(true)}
+                  >
+                    + Thêm nhóm
+                  </button>
+                )}
+              </div>
               <FilterSelect
                 ariaLabel="Nhóm biểu mẫu"
+                placeholder="Chọn nhóm biểu mẫu"
                 disabled={!isEditable}
+                invalid={Boolean(groupError)}
                 value={draft.groupId}
-                options={[
-                  ...(!draft.groupId
-                    ? [{ value: '', label: 'Chọn nhóm biểu mẫu' }]
-                    : []),
-                  ...formGroups
-                    .filter(
-                      (group) => group.isActive || group.id === draft.groupId,
-                    )
-                    .map((group) => ({ value: group.id, label: group.name })),
-                ]}
+                options={formGroups
+                  .filter(
+                    (group) => group.isActive || group.id === draft.groupId,
+                  )
+                  .map((group) => ({ value: group.id, label: group.name }))}
                 onChange={(value) => changeDraft({ groupId: value })}
+                onBlur={() =>
+                  setTouchedFields((current) => ({ ...current, groupId: true }))
+                }
               />
               {groupError && <small className="field-error">{groupError}</small>}
-            </div>
-
-            <div className="form-builder-top-field">
-              <span>Trạng thái</span>
-              <div className="form-builder-status-field" aria-label="Trạng thái biểu mẫu">
-                <DefinitionStatusBadge status={definition?.status ?? 'DRAFT'} />
-              </div>
             </div>
 
             <label className="form-builder-top-field form-builder-top-field-description">
@@ -1026,7 +1357,7 @@ export function FormBuilderEditorPage({
                 placeholder="Mục đích hoặc phạm vi áp dụng của biểu mẫu"
                 value={draft.description}
                 disabled={!isEditable}
-                rows={1}
+                rows={2}
                 maxLength={2000}
                 onChange={(event) =>
                   changeDraft({ description: event.target.value })
@@ -1034,6 +1365,220 @@ export function FormBuilderEditorPage({
               />
             </label>
           </div>
+        )}
+      </SurfaceCard>
+
+      <SurfaceCard
+        className={`form-builder-info-card form-builder-access-card${isAccessDropdownOpen ? ' is-open' : ''}`}
+      >
+        <div
+          className="form-builder-access-bar"
+          data-form-property="settings.accessScope"
+          data-invalid={accessScopeError ? 'true' : undefined}
+          tabIndex={-1}
+        >
+          <div className="form-builder-access-label">
+            <h2>Phạm vi sử dụng biểu mẫu</h2>
+          </div>
+
+          <div
+            ref={accessDropdownRef}
+            className="form-builder-access-dropdown"
+          >
+            <div
+              role="combobox"
+              tabIndex={isEditable ? 0 : -1}
+              aria-expanded={isEditable ? isAccessDropdownOpen : false}
+              aria-haspopup="dialog"
+              aria-controls="form-builder-access-popover"
+              aria-disabled={!isEditable}
+              aria-label="Phạm vi sử dụng biểu mẫu"
+              className={`form-builder-access-trigger${isAccessDropdownOpen ? ' is-open' : ''}${!isEditable ? ' is-disabled' : ''}${accessScopeError ? ' is-invalid' : ''}`}
+              onClick={() => {
+                if (!isEditable) return;
+                setIsAccessDropdownOpen((open) => !open);
+              }}
+              onKeyDown={(event) => {
+                if (!isEditable) return;
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  setIsAccessDropdownOpen((open) => !open);
+                } else if (
+                  event.key === 'ArrowDown' &&
+                  !isAccessDropdownOpen
+                ) {
+                  event.preventDefault();
+                  setIsAccessDropdownOpen(true);
+                }
+              }}
+            >
+              <div className="form-builder-access-trigger-values">
+                {isAllEmployees ? (
+                  <span className="form-builder-access-all-summary">
+                    <strong>Tất cả nhân viên</strong>
+                    <small>Áp dụng cho toàn công ty</small>
+                  </span>
+                ) : (
+                  <div className="form-builder-access-tags">
+                    {selectedDepartments.map((department) => (
+                      <span
+                        key={department.id}
+                        className="form-builder-access-tag"
+                      >
+                        <span className="form-builder-access-tag-label">
+                          {department.name}
+                        </span>
+                        {isEditable && (
+                          <button
+                            type="button"
+                            className="form-builder-access-tag-remove"
+                            aria-label={`Bỏ ${department.name}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleAllowedDepartmentId(department.id);
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="form-builder-access-trigger-actions">
+                {isEditable && !isAllEmployees && (
+                  <button
+                    type="button"
+                    className="form-builder-access-clear-all"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      clearAllowedDepartments();
+                    }}
+                  >
+                    Xóa tất cả
+                  </button>
+                )}
+                {isEditable && (
+                  <ChevronDown
+                    size={16}
+                    strokeWidth={1.9}
+                    className={`form-builder-access-chevron${isAccessDropdownOpen ? ' is-open' : ''}`}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
+            </div>
+
+            {isEditable && isAccessDropdownOpen && (
+              <div
+                id="form-builder-access-popover"
+                className="form-builder-access-popover"
+                role="dialog"
+                aria-label="Chọn phòng ban sử dụng biểu mẫu"
+              >
+                <div className="form-builder-access-search">
+                  <Search size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <input
+                    ref={accessSearchInputRef}
+                    type="text"
+                    value={deptSearch}
+                    placeholder="Tìm phòng ban..."
+                    aria-label="Tìm phòng ban hoặc đơn vị"
+                    onChange={(event) => setDeptSearch(event.target.value)}
+                  />
+                  {deptSearch && (
+                    <button
+                      type="button"
+                      className="form-builder-access-search-clear"
+                      aria-label="Xóa tìm kiếm phòng ban"
+                      onClick={() => setDeptSearch('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div className="form-builder-access-checklist">
+                  {referenceData.departments.length === 0 ? (
+                    <p className="form-builder-access-empty">
+                      Chưa có danh sách đơn vị.
+                    </p>
+                  ) : visibleDepartments.length === 0 ? (
+                    <p className="form-builder-access-empty">
+                      Không tìm thấy phòng ban/đơn vị phù hợp.
+                    </p>
+                  ) : (
+                    visibleDepartments.map(
+                      ({ department, depth, ancestorIds, parentTrail }) => {
+                        const checked = selectedDeptSet.has(department.id);
+                        const inheritedFromParent =
+                          !checked &&
+                          ancestorIds.some((ancestorId) =>
+                            selectedDeptSet.has(ancestorId),
+                          );
+                        const indentPx = normalizedDeptSearch
+                          ? 8
+                          : 8 + depth * 18;
+                        return (
+                          <label
+                            key={department.id}
+                            className="form-builder-access-option"
+                            style={
+                              indentPx > 8
+                                ? { paddingLeft: `${indentPx}px` }
+                                : undefined
+                            }
+                            title={
+                              parentTrail
+                                ? `${department.name} (${parentTrail})`
+                                : department.name
+                            }
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                toggleAllowedDepartmentId(department.id)
+                              }
+                            />
+                            <span className="form-builder-access-option-label">
+                              {!normalizedDeptSearch && depth > 0 && (
+                                <span
+                                  className="form-builder-access-branch"
+                                  aria-hidden="true"
+                                >
+                                  ↳
+                                </span>
+                              )}
+                              <span className="form-builder-access-option-name">
+                                {department.name}
+                              </span>
+                              {normalizedDeptSearch && parentTrail && (
+                                <small className="form-builder-access-parent-hint">
+                                  ({parentTrail})
+                                </small>
+                              )}
+                            </span>
+                            {inheritedFromParent && (
+                              <em className="form-builder-access-inherited">
+                                Theo đơn vị cha
+                              </em>
+                            )}
+                          </label>
+                        );
+                      },
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        {accessScopeError && (
+          <small className="field-error form-builder-access-error">
+            {accessScopeError}
+          </small>
         )}
       </SurfaceCard>
 
@@ -1159,9 +1704,6 @@ export function FormBuilderEditorPage({
             <main className="form-builder-canvas">
               <div className="form-builder-pane-heading is-compact">
                 <h2>Bố cục biểu mẫu</h2>
-                <span className="form-builder-canvas-grid-meta">
-                  Kéo thả để sắp xếp · Thả cạnh trường để chia cột
-                </span>
               </div>
 
               <div className="form-builder-canvas-content">
@@ -1406,40 +1948,39 @@ export function FormBuilderEditorPage({
                                   <GripVertical size={13} strokeWidth={2} />
                                 </span>
                               )}
-                              {isEditable &&
-                              field.type !== 'TABLE' &&
-                              field.type !== 'SECTION' ? (
-                                <button
-                                  className={`form-builder-span-toggle${span < 12 ? ' is-compact' : ''}`}
-                                  type="button"
-                                  draggable={false}
-                                  title={
-                                    span === 12
-                                      ? 'Chuyển sang 1/2 hàng (2 cột)'
-                                      : 'Chuyển sang toàn hàng (1 cột)'
-                                  }
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    toggleFieldWidth(index);
-                                  }}
-                                >
-                                  <SpanIcon
-                                    size={12}
-                                    strokeWidth={2}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{spanShortLabels[span]}</span>
-                                </button>
-                              ) : (
-                                <span className="form-builder-span-badge">
-                                  <SpanIcon
-                                    size={12}
-                                    strokeWidth={2}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{spanShortLabels[span]}</span>
-                                </span>
-                              )}
+                              {field.type !== 'SECTION' &&
+                                (isEditable && field.type !== 'TABLE' ? (
+                                  <button
+                                    className={`form-builder-span-toggle${span < 12 ? ' is-compact' : ''}`}
+                                    type="button"
+                                    draggable={false}
+                                    title={
+                                      span === 12
+                                        ? 'Chuyển sang 1/2 hàng (2 cột)'
+                                        : 'Chuyển sang toàn hàng (1 cột)'
+                                    }
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      toggleFieldWidth(index);
+                                    }}
+                                  >
+                                    <SpanIcon
+                                      size={12}
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{spanShortLabels[span]}</span>
+                                  </button>
+                                ) : (
+                                  <span className="form-builder-span-badge">
+                                    <SpanIcon
+                                      size={12}
+                                      strokeWidth={2}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{spanShortLabels[span]}</span>
+                                  </span>
+                                ))}
                               {isEditable && (
                                 <>
                                   <button
@@ -1626,12 +2167,10 @@ export function FormBuilderEditorPage({
                 <div className="form-builder-pane-heading is-compact">
                   <div className="form-builder-inspector-heading-title">
                     <h2>Thuộc tính trường</h2>
-                    {selectedIndex !== null && selectedField && (
-                      <span className="form-builder-tab-index">
-                        #{selectedIndex + 1}
-                      </span>
-                    )}
                   </div>
+                  {selectedField && isSystemRequestField(selectedField) && (
+                    <span className="form-builder-system-badge">Hệ thống</span>
+                  )}
                 </div>
 
                 {selectedField && selectedIndex !== null ? (
@@ -1680,6 +2219,19 @@ export function FormBuilderEditorPage({
           confirmingLabel="Đang tạo..."
         />
       )}
+      {confirmation === 'REVERT' && (
+        <ConfirmDialog
+          title="Thu hồi về nháp để sửa?"
+          description={`Biểu mẫu v${definition?.version} (và quy trình liên kết) sẽ chuyển về trạng thái Nháp. Trong lúc chỉnh sửa, nhân viên sẽ tạm thời không thấy biểu mẫu này để tạo phiếu cho tới khi bạn công bố lại.`}
+          confirmLabel="Thu hồi về nháp"
+          onCancel={() => {
+            if (!isReverting) setConfirmation(null);
+          }}
+          onConfirm={() => void revertToDraft()}
+          isConfirming={isReverting}
+          confirmingLabel="Đang thu hồi..."
+        />
+      )}
       {isDuplicateDialogOpen && (
         <ConfirmDialog
           title="Tạo bản sao biểu mẫu"
@@ -1696,15 +2248,29 @@ export function FormBuilderEditorPage({
             <label className="form-builder-top-field">
               <span className="required-field-label">Mã biểu mẫu mới</span>
               <input
+                ref={duplicateCodeInputRef}
                 value={duplicateDraft.code}
                 maxLength={80}
                 aria-invalid={Boolean(duplicateErrors.code)}
                 onChange={(event) => {
-                  setDuplicateDraft((current) => ({
-                    ...current,
+                  const nextDraft = {
+                    ...duplicateDraft,
                     code: event.target.value.toUpperCase(),
+                  };
+                  setDuplicateDraft(nextDraft);
+                  if (duplicateTouched.code || duplicateErrors.code) {
+                    setDuplicateErrors((current) => ({
+                      ...current,
+                      code: validateDuplicateFields(nextDraft).code,
+                    }));
+                  }
+                }}
+                onBlur={() => {
+                  setDuplicateTouched((current) => ({ ...current, code: true }));
+                  setDuplicateErrors((current) => ({
+                    ...current,
+                    code: validateDuplicateFields(duplicateDraft).code,
                   }));
-                  setDuplicateErrors((current) => ({ ...current, code: undefined }));
                 }}
               />
               {duplicateErrors.code && <small className="field-error">{duplicateErrors.code}</small>}
@@ -1712,18 +2278,53 @@ export function FormBuilderEditorPage({
             <label className="form-builder-top-field">
               <span className="required-field-label">Tên biểu mẫu mới</span>
               <input
+                ref={duplicateNameInputRef}
                 value={duplicateDraft.name}
                 maxLength={160}
                 aria-invalid={Boolean(duplicateErrors.name)}
                 onChange={(event) => {
-                  setDuplicateDraft((current) => ({ ...current, name: event.target.value }));
-                  setDuplicateErrors((current) => ({ ...current, name: undefined }));
+                  const nextDraft = { ...duplicateDraft, name: event.target.value };
+                  setDuplicateDraft(nextDraft);
+                  if (duplicateTouched.name || duplicateErrors.name) {
+                    setDuplicateErrors((current) => ({
+                      ...current,
+                      name: validateDuplicateFields(nextDraft).name,
+                    }));
+                  }
+                }}
+                onBlur={() => {
+                  setDuplicateTouched((current) => ({ ...current, name: true }));
+                  setDuplicateErrors((current) => ({
+                    ...current,
+                    name: validateDuplicateFields(duplicateDraft).name,
+                  }));
                 }}
               />
               {duplicateErrors.name && <small className="field-error">{duplicateErrors.name}</small>}
             </label>
           </div>
         </ConfirmDialog>
+      )}
+      {isManagingGroups && (
+        <FormGroupFormModal
+          onClose={() => setIsManagingGroups(false)}
+          onSaved={async (createdGroup) => {
+            setFormGroups((current) => (
+              current.some((item) => item.id === createdGroup.id)
+                ? current.map((item) => (item.id === createdGroup.id ? createdGroup : item))
+                : [...current, createdGroup]
+            ));
+            changeDraft({ groupId: createdGroup.id });
+            setIsManagingGroups(false);
+            try {
+              const nextGroups = await listFormGroups();
+              setFormGroups(nextGroups);
+            } catch {
+              // Keep optimistic created group in dropdown if refresh fails
+            }
+          }}
+          onNotify={onNotify}
+        />
       )}
     </>
   );
@@ -1733,12 +2334,27 @@ function suggestDuplicateCode(code: string): string {
   return `${code.slice(0, 75)}_COPY`;
 }
 
+function canvasPreviewPlaceholder(field: FormField): string {
+  if (field.formula?.trim()) return 'Tự động tính theo công thức';
+  switch (field.autoFill?.source) {
+    case 'REQUEST_CODE':
+      return 'Cấp mã tự động';
+    case 'REQUEST_STATUS':
+      return 'Tự động cập nhật';
+    case 'CURRENT_DATE':
+      return 'Tự điền ngày hiện tại';
+    default:
+      if (field.autoFill?.source) {
+        return 'Tự điền từ hồ sơ';
+      }
+      return defaultFieldPlaceholder(field.type) ?? '';
+  }
+}
+
 function CanvasFieldPreview({ field }: { field: FormField }) {
   const isFormulaLocked = Boolean(field.formula?.trim());
   const isReadonlyLocked = Boolean(field.autoFill?.readOnly || isFormulaLocked);
-  const placeholder = isFormulaLocked
-    ? 'Tự động tính theo công thức'
-    : defaultFieldPlaceholder(field.type);
+  const placeholder = canvasPreviewPlaceholder(field);
   const mockInputClass = `form-builder-mock-input${
     isReadonlyLocked ? ' is-readonly' : ''
   }`;
@@ -2107,11 +2723,21 @@ function emptyDraft(initialGroupId = ''): FormDraft {
     category: '',
     description: '',
     fields,
-    settings: { allowSaveDraft: true, allowCancelAfterSubmit: false },
+    settings: {
+      allowSaveDraft: true,
+      allowCancelAfterSubmit: false,
+      accessScope: 'ALL',
+      allowedDepartmentIds: [],
+    },
   };
 }
 
 function toDraft(definition: FormDefinition): FormDraft {
+  const settings = structuredClone(definition.settings) as FormDefinition['settings'] & {
+    allowedPositionIds?: string[];
+  };
+  delete settings.allowedPositionIds;
+  const normalizedAllowedDepartmentIds = settings.allowedDepartmentIds ?? [];
   return {
     code: definition.code,
     name: definition.name,
@@ -2119,7 +2745,15 @@ function toDraft(definition: FormDefinition): FormDraft {
     category: definition.category ?? '',
     description: definition.description ?? '',
     fields: ensureSystemRequestFields(definition.fields),
-    settings: structuredClone(definition.settings),
+    settings: {
+      ...settings,
+      accessScope:
+        settings.accessScope === 'RESTRICTED' &&
+        normalizedAllowedDepartmentIds.length > 0
+          ? 'RESTRICTED'
+          : 'ALL',
+      allowedDepartmentIds: normalizedAllowedDepartmentIds,
+    },
   };
 }
 
@@ -2151,7 +2785,11 @@ function focusIssue(
       `[data-form-property="${issue.path}"]`,
     );
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    target?.focus();
+    const focusable =
+      target?.matches('input, textarea, button, select')
+        ? target
+        : target?.querySelector<HTMLElement>('input, textarea, button, select') ?? target;
+    focusable?.focus();
   });
 }
 
@@ -2176,4 +2814,67 @@ function findEmptyFormulaIssues(fields: readonly FormField[]): FormBuilderIssue[
     }
   });
   return issues;
+}
+
+interface DepartmentTreeRow {
+  department: FormBuilderReferenceData['departments'][number];
+  depth: number;
+  ancestorIds: string[];
+  parentTrail: string;
+}
+
+function isTopFormIssuePath(path: string): boolean {
+  return path === 'code' || path === 'name' || path === 'groupId';
+}
+
+function buildDepartmentTreeRows(
+  departments: FormBuilderReferenceData['departments'],
+): DepartmentTreeRow[] {
+  const byId = new Map(departments.map((department) => [department.id, department]));
+  const childrenByParent = new Map<string, FormBuilderReferenceData['departments']>();
+  const roots: FormBuilderReferenceData['departments'] = [];
+
+  for (const department of departments) {
+    if (department.parentId && department.parentId !== department.id && byId.has(department.parentId)) {
+      const existing = childrenByParent.get(department.parentId) ?? [];
+      existing.push(department);
+      childrenByParent.set(department.parentId, existing);
+    } else {
+      roots.push(department);
+    }
+  }
+
+  const rows: DepartmentTreeRow[] = [];
+  const visited = new Set<string>();
+
+  function visit(
+    department: FormBuilderReferenceData['departments'][number],
+    depth: number,
+    ancestorIds: string[],
+    ancestorNames: string[],
+  ) {
+    if (visited.has(department.id)) return;
+    visited.add(department.id);
+    rows.push({
+      department,
+      depth,
+      ancestorIds,
+      parentTrail: ancestorNames.join(' › '),
+    });
+    const nextAncestors = [...ancestorIds, department.id];
+    const nextNames = [...ancestorNames, department.name];
+    for (const child of childrenByParent.get(department.id) ?? []) {
+      visit(child, depth + 1, nextAncestors, nextNames);
+    }
+  }
+
+  for (const root of roots) {
+    visit(root, 0, [], []);
+  }
+  for (const department of departments) {
+    if (!visited.has(department.id)) {
+      visit(department, 0, [], []);
+    }
+  }
+  return rows;
 }

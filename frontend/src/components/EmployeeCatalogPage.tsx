@@ -7,7 +7,7 @@ import {
   type EmployeeFilterOptions,
   type EmployeeSortField,
 } from "../services/employees.service";
-import type { Employee, EmploymentType } from "../types/employees";
+import type { Employee } from "../types/employees";
 import { EmployeeStatusBadge } from "./StatusBadge";
 import { ErrorState, LoadingState } from "./DataStates";
 import { AdvancedFilterPanel } from "./ui/AdvancedFilterPanel";
@@ -28,17 +28,10 @@ interface EmployeeCatalogPageProps {
   onViewModeChange?: (viewMode: ViewMode) => void;
 }
 
-type FilterKey = "workUnit" | "department" | "employmentType" | "status";
+type FilterKey = "workUnit" | "department" | "status" | "accountLink";
 type ViewMode = "LIST" | "TREE";
 type PageSize = 10 | 20 | 50;
 const pageSizes: PageSize[] = [10, 20, 50];
-const employmentTypeLabels: Record<EmploymentType, string> = {
-  OFFICIAL: "Chính thức",
-  FULL_TIME: "Full-time",
-  PART_TIME: "Part-time",
-  CONTRACT: "Thử việc",
-  INTERN: "Thực tập",
-};
 
 export function EmployeeCatalogPage({
   onOpenEmployee,
@@ -62,15 +55,31 @@ export function EmployeeCatalogPage({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [searchInput, setSearchInput] = useState("");
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialStatus =
+    initialParams.get("isActive") === "true"
+      ? "ACTIVE"
+      : initialParams.get("isActive") === "false"
+        ? "INACTIVE"
+        : "ALL";
+  const initialAccountLink =
+    initialParams.get("hasAccount") === "false"
+      ? "UNLINKED"
+      : initialParams.get("hasAccount") === "true"
+        ? "LINKED"
+        : "ALL";
+
   const [searchQuery, setSearchQuery] = useState("");
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [isFilterOpen, setIsFilterOpen] = useState(
+    initialStatus !== "ALL" || initialAccountLink !== "ALL",
+  );
   const [openSelect, setOpenSelect] = useState<FilterKey | null>(null);
   const [workUnitId, setWorkUnitId] = useState("ALL");
   const [departmentId, setDepartmentId] = useState("ALL");
-  const [employmentType, setEmploymentType] = useState<"ALL" | EmploymentType>(
-    "ALL",
+  const [status, setStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">(initialStatus);
+  const [accountLink, setAccountLink] = useState<"ALL" | "LINKED" | "UNLINKED">(
+    initialAccountLink,
   );
-  const [status, setStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [sortBy, setSortBy] = useState<EmployeeSortField>("createdAt");
@@ -104,8 +113,9 @@ export function EmployeeCatalogPage({
       search: searchQuery || undefined,
       workUnitId: workUnitId === "ALL" ? undefined : workUnitId,
       departmentId: departmentId === "ALL" ? undefined : departmentId,
-      employmentType: employmentType === "ALL" ? undefined : employmentType,
       isActive: status === "ALL" ? undefined : status === "ACTIVE",
+      hasAccount:
+        accountLink === "ALL" ? undefined : accountLink === "LINKED",
       sortBy,
       sortOrder,
       page,
@@ -132,8 +142,8 @@ export function EmployeeCatalogPage({
         setIsRefreshing(false);
       });
   }, [
+    accountLink,
     departmentId,
-    employmentType,
     page,
     pageSize,
     refreshVersion,
@@ -156,8 +166,7 @@ export function EmployeeCatalogPage({
     void getEmployeeHierarchy({
       workUnitId: workUnitId === "ALL" ? undefined : workUnitId,
       departmentId: departmentId === "ALL" ? undefined : departmentId,
-      employmentType: employmentType === "ALL" ? undefined : employmentType,
-      isActive: status === "ALL" ? undefined : status === "ACTIVE",
+      isActive: true,
     })
       .then((result) => {
         if (currentRequest !== hierarchyRequestVersion.current) return;
@@ -174,9 +183,7 @@ export function EmployeeCatalogPage({
       });
   }, [
     departmentId,
-    employmentType,
     refreshVersion,
-    status,
     viewMode,
     workUnitId,
   ]);
@@ -184,21 +191,23 @@ export function EmployeeCatalogPage({
   const currentPage = Math.min(page, totalPages);
   const rangeStart = total ? (currentPage - 1) * pageSize + 1 : 0;
   const rangeEnd = Math.min(currentPage * pageSize, total);
+  const activeFilterCount = viewMode === "TREE"
+    ? Number(workUnitId !== "ALL") + Number(departmentId !== "ALL")
+    : Number(workUnitId !== "ALL") + Number(departmentId !== "ALL") + Number(status !== "ALL") + Number(accountLink !== "ALL");
 
-  function resetAndRefresh() {
-    setIsRefreshing(true);
-    setSearchInput("");
-    setSearchQuery("");
+  function resetFilters() {
     setWorkUnitId("ALL");
     setDepartmentId("ALL");
-    setEmploymentType("ALL");
-    setStatus("ALL");
+    if (viewMode === "LIST") {
+      setStatus("ALL");
+      setAccountLink("ALL");
+    }
+    setOpenSelect(null);
     setPage(1);
-    setPageSize(10);
-    setSortBy("createdAt");
-    setSortOrder("desc");
-    setHasUserSorted(false);
-    setIsFilterOpen(false);
+  }
+
+  function refreshData() {
+    setIsRefreshing(true);
     setOpenSelect(null);
     setRefreshVersion((value) => value + 1);
   }
@@ -303,11 +312,14 @@ export function EmployeeCatalogPage({
                   />
                 </svg>
                 <span>{isFilterOpen ? "Ẩn bộ lọc" : "Bộ lọc"}</span>
+                {activeFilterCount > 0 && (
+                  <span className="filter-count-badge">{activeFilterCount}</span>
+                )}
               </button>
               <button
                 className="secondary-button catalog-refresh-button"
                 type="button"
-                onClick={resetAndRefresh}
+                onClick={refreshData}
                 disabled={isRefreshing}
               >
                 <span
@@ -347,7 +359,7 @@ export function EmployeeCatalogPage({
               label="Bộ lọc nhân viên"
               isOpen={isFilterOpen}
             >
-              <div className="advanced-filter-content">
+              <div className={viewMode === "LIST" ? "advanced-filter-content employee-filter-content" : "advanced-filter-content"}>
                 <div className="advanced-filter-fields">
                   <label>
                     <span>Đơn vị làm việc</span>
@@ -393,48 +405,62 @@ export function EmployeeCatalogPage({
                       }
                     />
                   </label>
-                  <label>
-                    <span>Loại hợp đồng</span>
-                    <FilterSelect
-                      ariaLabel="Lọc theo loại hợp đồng"
-                      value={employmentType}
-                      options={[
-                        { value: "ALL", label: "Tất cả loại hợp đồng" },
-                        ...Object.entries(employmentTypeLabels).map(
-                          ([value, label]) => ({ value, label }),
-                        ),
-                      ]}
-                      onChange={(value) => {
-                        setEmploymentType(value as "ALL" | EmploymentType);
-                        setPage(1);
-                      }}
-                      isOpen={openSelect === "employmentType"}
-                      onOpenChange={(open) =>
-                        setOpenSelect(open ? "employmentType" : null)
-                      }
-                    />
-                  </label>
-                  <label>
-                    <span>Trạng thái</span>
-                    <FilterSelect
-                      ariaLabel="Lọc theo trạng thái nhân viên"
-                      value={status}
-                      options={[
-                        { value: "ALL", label: "Tất cả trạng thái" },
-                        { value: "ACTIVE", label: "Hoạt động" },
-                        { value: "INACTIVE", label: "Ngưng hoạt động" },
-                      ]}
-                      onChange={(value) => {
-                        setStatus(value as typeof status);
-                        setPage(1);
-                      }}
-                      isOpen={openSelect === "status"}
-                      onOpenChange={(open) =>
-                        setOpenSelect(open ? "status" : null)
-                      }
-                    />
-                  </label>
+                  {viewMode === "LIST" && (
+                    <>
+                      <label>
+                        <span>Trạng thái</span>
+                        <FilterSelect
+                          ariaLabel="Lọc theo trạng thái nhân viên"
+                          value={status}
+                          options={[
+                            { value: "ALL", label: "Tất cả trạng thái" },
+                            { value: "ACTIVE", label: "Hoạt động" },
+                            { value: "INACTIVE", label: "Ngưng hoạt động" },
+                          ]}
+                          onChange={(value) => {
+                            setStatus(value as typeof status);
+                            setPage(1);
+                          }}
+                          isOpen={openSelect === "status"}
+                          onOpenChange={(open) =>
+                            setOpenSelect(open ? "status" : null)
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>Tài khoản hệ thống</span>
+                        <FilterSelect
+                          ariaLabel="Lọc theo liên kết tài khoản"
+                          value={accountLink}
+                          options={[
+                            { value: "ALL", label: "Tất cả" },
+                            { value: "LINKED", label: "Đã cấp tài khoản" },
+                            { value: "UNLINKED", label: "Chưa cấp tài khoản" },
+                          ]}
+                          onChange={(value) => {
+                            setAccountLink(value as typeof accountLink);
+                            setPage(1);
+                          }}
+                          isOpen={openSelect === "accountLink"}
+                          onOpenChange={(open) =>
+                            setOpenSelect(open ? "accountLink" : null)
+                          }
+                        />
+                      </label>
+                    </>
+                  )}
                 </div>
+                {activeFilterCount > 0 && (
+                  <div className="advanced-filter-actions">
+                    <button
+                      className="secondary-button compact-button"
+                      type="button"
+                      onClick={resetFilters}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </div>
+                )}
               </div>
             </AdvancedFilterPanel>
           </div>
@@ -505,6 +531,7 @@ export function EmployeeCatalogPage({
           }}
         /></> : <EmployeeHierarchyView
           employees={hierarchyEmployees}
+          workUnits={filterOptions.workUnits}
           search={searchInput}
           isLoading={isHierarchyLoading}
           hasError={hasHierarchyError}

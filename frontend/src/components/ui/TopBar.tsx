@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { ChevronDown, LogOut, Settings, UserRound } from 'lucide-react'
 import { useMotionTokens, useShouldReduceMotion } from '@animate-ui/react/utils/motion'
 import { AnimatePresence, motion } from 'motion/react'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
@@ -8,12 +9,20 @@ import { getNotificationSummary, markAllNotificationsRead, updateNotificationRea
 import type { AuthUser } from '../../types/auth'
 import type { NavigationItem } from '../../types/erp'
 import type { SystemNotification } from '../../types/notifications'
+import { formatRole } from '../../utils/formatters'
+import {
+  emitNotificationUnreadDelta,
+  emitNotificationUnreadExact,
+  type NotificationUnreadSyncDetail,
+} from '../../utils/notification-events'
+import { notificationSemanticTone, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 
 interface TopBarProps {
   user: AuthUser
   isLoggingOut: boolean
   onLogout: () => Promise<void>
   onOpenMyAccount: () => void
+  onOpenSettings: () => void
   canViewNotifications: boolean
   onOpenNotifications: () => void
   onOpenNotification: (notification: SystemNotification) => void
@@ -36,6 +45,7 @@ export function TopBar({
   isLoggingOut,
   onLogout,
   onOpenMyAccount,
+  onOpenSettings,
   canViewNotifications,
   onOpenNotifications,
   onOpenNotification,
@@ -65,6 +75,7 @@ export function TopBar({
   const showSearchResults = isSearchFocused && Boolean(searchQuery.trim())
   const shouldReduceMotion = useShouldReduceMotion()
   const { transition } = useMotionTokens()
+  const accountSubtitle = user.position?.trim() || formatRole(user.role)
 
   const loadNotifications = useCallback(async () => {
     if (!canViewNotifications) return
@@ -86,8 +97,30 @@ export function TopBar({
   useVisiblePolling(loadNotifications, 45_000, canViewNotifications)
 
   useEffect(() => {
+    function handleUnreadSync(event: Event) {
+      const detail = (event as CustomEvent<NotificationUnreadSyncDetail>).detail
+      if (!detail) return
+      if ('exact' in detail) {
+        setUnreadNotificationCount(Math.max(0, detail.exact))
+        if (detail.markReadAll) {
+          setNotifications((items) => items.map((item) => ({ ...item, isRead: true })))
+        }
+        return
+      }
+      setUnreadNotificationCount((count) => Math.max(0, count + detail.delta))
+      if (detail.markReadIds?.length) {
+        const markSet = new Set(detail.markReadIds)
+        setNotifications((items) =>
+          items.map((item) => (markSet.has(item.id) ? { ...item, isRead: true } : item)),
+        )
+      }
+    }
+    window.addEventListener('workflow:notifications-unread', handleUnreadSync)
     window.addEventListener('workflow:notifications-refresh', loadNotifications)
-    return () => window.removeEventListener('workflow:notifications-refresh', loadNotifications)
+    return () => {
+      window.removeEventListener('workflow:notifications-unread', handleUnreadSync)
+      window.removeEventListener('workflow:notifications-refresh', loadNotifications)
+    }
   }, [loadNotifications])
 
   useEffect(() => {
@@ -147,9 +180,12 @@ export function TopBar({
       if (!notification.isRead) {
         setNotifications((items) => items.map((item) => item.id === current.id ? current : item))
         setUnreadNotificationCount((count) => Math.max(0, count - 1))
+        emitNotificationUnreadDelta(-1, [current.id])
       }
-      setIsNotificationsOpen(false)
-      onOpenNotification(current)
+      if (resolveNotificationTarget(current)) {
+        setIsNotificationsOpen(false)
+        onOpenNotification(current)
+      }
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể mở thông báo.', 'error')
     } finally {
@@ -164,7 +200,7 @@ export function TopBar({
       await markAllNotificationsRead()
       setNotifications((items) => items.map((item) => ({ ...item, isRead: true })))
       setUnreadNotificationCount(0)
-      window.dispatchEvent(new Event('workflow:notifications-refresh'))
+      emitNotificationUnreadExact(0, true)
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
     } finally {
@@ -202,21 +238,100 @@ export function TopBar({
     <header className={isMobileSearchActive ? 'topbar search-active' : 'topbar'}>
       <div className="search-container" ref={searchContainerRef}>
         <div className="header-search"><span className="search-icon" aria-hidden="true" /><input ref={searchInputRef} aria-label="Tìm chức năng" value={searchQuery} onChange={(event) => { setActiveResultIndex(0); onSearchChange(event.target.value) }} onFocus={() => setIsSearchFocused(true)} onKeyDown={handleSearchKeyDown} placeholder="Tìm chức năng..." /></div>
-        {showSearchResults && <div className="search-suggestions" role="listbox" aria-label="Màn hình phù hợp">{searchResults.length > 0 ? searchResults.map((item, index) => <button className={index === activeResultIndex ? 'search-suggestion active' : 'search-suggestion'} type="button" role="option" aria-selected={index === activeResultIndex} key={item.key} onClick={() => selectSearchResult(item)}><span>{item.label}</span><small>{item.section === 'administration' ? 'Quản trị' : 'Không gian làm việc'}</small></button>) : <p className="search-no-results">Không tìm thấy màn hình phù hợp.</p>}</div>}
+        {showSearchResults && <div className="search-suggestions" role="listbox" aria-label="Màn hình phù hợp">{searchResults.length > 0 ? searchResults.map((item, index) => <button className={index === activeResultIndex ? 'search-suggestion active' : 'search-suggestion'} type="button" role="option" aria-selected={index === activeResultIndex} key={item.key} onClick={() => selectSearchResult(item)}><span>{item.label}</span><small>{item.section === 'administration' ? 'Quản trị' : item.section === 'design' ? 'Biểu mẫu & quy trình' : 'Không gian làm việc'}</small></button>) : <p className="search-no-results">Không tìm thấy màn hình phù hợp.</p>}</div>}
       </div>
       <button className="search-trigger" type="button" onClick={() => { onMobileSearchOpen(); window.requestAnimationFrame(() => searchInputRef.current?.focus()) }} aria-label="Tìm màn hình hoặc chức năng" title="Tìm màn hình hoặc chức năng"><span className="search-icon" aria-hidden="true" /></button>
       <div className="topbar-actions">
         {canViewNotifications && <div className="notification-menu" ref={notificationMenuRef}>
           <button className="notification-trigger" type="button" aria-label="Thông báo" aria-haspopup="menu" aria-expanded={isNotificationsOpen} aria-controls="notification-popover" onClick={() => setIsNotificationsOpen((current) => !current)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></svg>{unreadNotificationCount > 0 && <span className="notification-badge" aria-label={`${unreadNotificationCount} thông báo chưa đọc`}>{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}</button>
           <AnimatePresence initial={false}>{isNotificationsOpen && <motion.section className="notification-popover" id="notification-popover" role="menu" aria-label="Thông báo" initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.98, y: -6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.98, y: shouldReduceMotion ? 0 : -4 }} transition={shouldReduceMotion ? { duration: 0 } : transition.menu} style={{ transformOrigin: 'top right' }}>
-            <header className="notification-popover-header"><div><h2>Thông báo</h2><span>{unreadNotificationCount} chưa đọc</span></div>{unreadNotificationCount > 0 && <button className="text-action-button" type="button" disabled={isMarkingAll} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đọc tất cả'}</button>}</header>
-            <div className="notification-list">{isNotificationsLoading ? <p className="search-no-results">Đang tải thông báo...</p> : hasNotificationError ? <button className="notification-retry" type="button" onClick={() => { setIsNotificationsLoading(true); void loadNotifications() }}>Không thể tải thông báo. Thử lại</button> : notifications.length === 0 ? <p className="search-no-results">Chưa có thông báo.</p> : notifications.map((notification) => <button className={notification.isRead ? `notification-item notification-${notification.type.toLowerCase()}` : `notification-item notification-${notification.type.toLowerCase()} is-unread`} type="button" role="menuitem" disabled={busyNotificationId === notification.id} key={notification.id} onClick={() => void openNotification(notification)}><span className="notification-dot" aria-hidden="true" /><span className="notification-content"><strong>{notification.title}</strong><span>{notification.description}</span><time dateTime={notification.createdAt}>{notification.relativeTime}</time></span></button>)}</div>
+            <header className="notification-popover-header"><div><h2>Thông báo</h2><span>{unreadNotificationCount} chưa đọc</span></div>{unreadNotificationCount > 0 && <button className="text-action-button" type="button" disabled={isMarkingAll} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đánh dấu tất cả đã đọc'}</button>}</header>
+            <div className="notification-list">{isNotificationsLoading ? <p className="search-no-results">Đang tải thông báo...</p> : hasNotificationError ? <button className="notification-retry" type="button" onClick={() => { setIsNotificationsLoading(true); void loadNotifications() }}>Không thể tải thông báo. Thử lại</button> : notifications.length === 0 ? <p className="search-no-results">Bạn chưa có thông báo nào.</p> : notifications.map((notification) => {
+              const tone = notificationSemanticTone(notification)
+              return <button className={notification.isRead ? `notification-item notification-tone-${tone}` : `notification-item notification-tone-${tone} is-unread`} type="button" role="menuitem" disabled={busyNotificationId === notification.id} key={notification.id} onClick={() => void openNotification(notification)}><span className="notification-dot" aria-hidden="true" /><span className="notification-content"><span className="notification-item-head"><strong>{notification.title}</strong><span className={`notification-kind notification-kind-compact notification-tone-${tone}`}>{notificationTypeLabel(notification.type)}</span></span><span>{notification.description}</span><time dateTime={notification.createdAt}>{notification.relativeTime}</time></span></button>
+            })}</div>
             <footer className="notification-popover-footer"><button type="button" onClick={() => { setIsNotificationsOpen(false); onOpenNotifications() }}>Xem tất cả thông báo</button></footer>
           </motion.section>}</AnimatePresence>
         </div>}
         <div className="account-menu" ref={accountMenuRef}>
-          <button className="account-trigger" type="button" aria-haspopup="menu" aria-expanded={isAccountOpen} aria-controls="account-popover" onClick={() => setIsAccountOpen((current) => !current)}><span className="header-avatar" aria-hidden="true">{user.avatarUrl ? <img src={resolveApiAssetUrl(user.avatarUrl)} alt="" /> : firstInitial(user.fullName)}</span><span className="account-summary"><strong>{user.fullName}</strong></span><span className="account-chevron" aria-hidden="true" /></button>
-          <AnimatePresence initial={false}>{isAccountOpen && <motion.section className="account-popover" id="account-popover" role="menu" aria-label="Tài khoản đang đăng nhập" initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.98, y: -6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.98, y: shouldReduceMotion ? 0 : -4 }} transition={shouldReduceMotion ? { duration: 0 } : transition.menu} style={{ transformOrigin: 'top right' }}><div className="account-popover-info"><strong>{user.fullName}</strong><span>{user.email}</span></div><div className="account-divider" /><button className="account-menu-action" type="button" role="menuitem" onClick={() => { setIsAccountOpen(false); onOpenMyAccount() }}>Tài khoản của tôi</button><button className="account-logout" type="button" role="menuitem" disabled={isLoggingOut} onClick={() => void onLogout()}>{isLoggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}</button></motion.section>}</AnimatePresence>
+          <button
+            className="account-trigger"
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={isAccountOpen}
+            aria-controls="account-popover"
+            onClick={() => setIsAccountOpen((current) => !current)}
+          >
+            <span className="header-avatar" aria-hidden="true">
+              {user.avatarUrl ? <img src={resolveApiAssetUrl(user.avatarUrl)} alt="" /> : firstInitial(user.fullName)}
+            </span>
+            <span className="account-summary">
+              <strong>{user.fullName}</strong>
+              {accountSubtitle && <span>{accountSubtitle}</span>}
+            </span>
+            <ChevronDown size={15} strokeWidth={2} className="account-chevron" aria-hidden="true" />
+          </button>
+          <AnimatePresence initial={false}>
+            {isAccountOpen && (
+              <motion.section
+                className="account-popover"
+                id="account-popover"
+                role="menu"
+                aria-label="Tài khoản đang đăng nhập"
+                initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.98, y: -6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.98, y: shouldReduceMotion ? 0 : -4 }}
+                transition={shouldReduceMotion ? { duration: 0 } : transition.menu}
+                style={{ transformOrigin: 'top right' }}
+              >
+                <div className="account-popover-info">
+                  <strong>{user.fullName}</strong>
+                  {accountSubtitle && <span className="account-popover-subtitle">{accountSubtitle}</span>}
+                  <span className="account-popover-email">{user.email}</span>
+                </div>
+                <div className="account-divider" />
+                <div className="account-menu-group">
+                  <button
+                    className="account-menu-action"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsAccountOpen(false)
+                      onOpenMyAccount()
+                    }}
+                  >
+                    <UserRound size={16} strokeWidth={1.85} aria-hidden="true" />
+                    <span>Tài khoản của tôi</span>
+                  </button>
+                  <button
+                    className="account-menu-action"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsAccountOpen(false)
+                      onOpenSettings()
+                    }}
+                  >
+                    <Settings size={16} strokeWidth={1.85} aria-hidden="true" />
+                    <span>Cài đặt</span>
+                  </button>
+                </div>
+                <div className="account-divider" />
+                <div className="account-menu-group">
+                  <button
+                    className="account-logout"
+                    type="button"
+                    role="menuitem"
+                    disabled={isLoggingOut}
+                    onClick={() => void onLogout()}
+                  >
+                    <LogOut size={16} strokeWidth={1.85} aria-hidden="true" />
+                    <span>{isLoggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}</span>
+                  </button>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </header>

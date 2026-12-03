@@ -17,7 +17,7 @@ export class UpdateManagedUserDto {
   @IsBoolean()
   isActive?: boolean;
 
-  @ApiPropertyOptional({ example: 'NewPassword123!', minLength: 8, maxLength: 128, writeOnly: true })
+  @ApiPropertyOptional({ example: 'NewPassword123', minLength: 8, maxLength: 128, writeOnly: true })
   @IsOptional()
   @IsString()
   @MinLength(8)

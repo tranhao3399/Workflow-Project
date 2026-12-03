@@ -29,7 +29,6 @@ export interface RuntimeCondition {
 export interface RuntimeActionConfig {
   actionType: WorkflowActionType;
   fieldKey?: string;
-  allowNegative?: boolean;
   assigneeRule?: RuntimeAssigneeRule;
   notificationTitle?: string;
   notificationMessage?: string;
@@ -41,7 +40,7 @@ export interface RuntimeWorkflowStep {
   type: WorkflowStepType;
   assigneeRule?: RuntimeAssigneeRule;
   approvalMode?: ApprovalMode;
-  allowSelfApproval: boolean;
+  allowSelfApproval?: boolean;
   dueInHours?: number;
   condition?: RuntimeCondition;
   actionConfig?: RuntimeActionConfig;
@@ -74,6 +73,12 @@ export interface ResolvedAssignee {
 
 export type ApprovalTransitionOutcome = 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED';
 export type WorkflowRuntimeState = 'AWAITING_APPROVAL' | 'REVISION_REQUESTED' | 'COMPLETED';
+
+export interface ApprovalDecisionContext {
+  comment?: string;
+  actorName?: string;
+  decisionStepKey?: string;
+}
 
 export interface WorkflowRuntimeResult {
   state: WorkflowRuntimeState;

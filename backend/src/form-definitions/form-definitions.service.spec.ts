@@ -17,7 +17,16 @@ function listQuery<T>(value: T) {
   return chain;
 }
 
-function createService(forms: Record<string, unknown>, validator: Record<string, unknown>) {
+function createService(
+  forms: Record<string, unknown>,
+  validator: Record<string, unknown>,
+  options?: {
+    requests?: Record<string, unknown>;
+    workflows?: Record<string, unknown>;
+    bpmnCompiler?: Record<string, unknown>;
+    workflowValidator?: Record<string, unknown>;
+  },
+) {
   return new FormDefinitionsService(
     forms as never,
     {
@@ -27,8 +36,8 @@ function createService(forms: Record<string, unknown>, validator: Record<string,
         }),
       }),
     } as never,
-    {} as never,
-    {} as never,
+    (options?.workflows ?? {}) as never,
+    (options?.requests ?? {}) as never,
     { find: vi.fn() } as never,
     { find: vi.fn() } as never,
     validator as never,
@@ -36,6 +45,9 @@ function createService(forms: Record<string, unknown>, validator: Record<string,
       requireAssignable: vi.fn((groupId: string) => Promise.resolve(new Types.ObjectId(groupId))),
     } as never,
     { record: vi.fn().mockResolvedValue(undefined) } as never,
+    undefined,
+    options?.bpmnCompiler as never,
+    options?.workflowValidator as never,
   );
 }
 
@@ -206,5 +218,84 @@ describe('FormDefinitionsService system fields and grouping', () => {
       { groupId: null } as never,
     )).rejects.toThrow('Biểu mẫu bắt buộc phải thuộc một nhóm biểu mẫu.');
     expect(findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('given a published form with zero requests, when reverted to draft, then the form and paired workflow return to DRAFT status', async () => {
+    const id = new Types.ObjectId();
+    const fields = [{ key: 'request_code', type: 'TEXT' }];
+    const form = {
+      _id: id,
+      code: 'LEAVE',
+      version: 1,
+      name: 'Đơn nghỉ phép',
+      status: 'PUBLISHED',
+      fields,
+      settings: {},
+      publishedAt: new Date(),
+      publishedBy: new Types.ObjectId(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    const workflow = {
+      _id: new Types.ObjectId(),
+      code: 'LEAVE_WORKFLOW',
+      formDefinitionId: id,
+      status: 'PUBLISHED',
+      publishedAt: new Date(),
+      publishedBy: new Types.ObjectId(),
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    const forms = {
+      findById: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(form) }) }),
+      exists: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
+    };
+    const requests = {
+      exists: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
+    };
+    const workflows = {
+      findOne: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(workflow) }) }),
+      exists: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
+    };
+    const validator = { ensureSystemRequestFields: vi.fn().mockImplementation((value) => value) };
+    const service = createService(forms, validator, { requests, workflows });
+
+    const result = await service.revertToDraft(
+      { user: { id: new Types.ObjectId().toString() } } as never,
+      id.toString(),
+    );
+
+    expect(form.status).toBe('DRAFT');
+    expect(workflow.status).toBe('DRAFT');
+    expect(form.save).toHaveBeenCalledTimes(1);
+    expect(workflow.save).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe('DRAFT');
+  });
+
+  it('given a published form that already has a draft request, when revertToDraft is attempted, then ConflictException is thrown', async () => {
+    const id = new Types.ObjectId();
+    const form = {
+      _id: id,
+      code: 'LEAVE',
+      version: 1,
+      name: 'Đơn nghỉ phép',
+      status: 'PUBLISHED',
+      save: vi.fn(),
+    };
+    const forms = {
+      findById: vi.fn().mockReturnValue({ session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(form) }) }),
+    };
+    const requests = {
+      exists: vi.fn().mockReturnValue({
+        session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: new Types.ObjectId() }) }),
+      }),
+    };
+    const service = createService(forms, {}, { requests });
+
+    await expect(service.revertToDraft(
+      { user: { id: new Types.ObjectId().toString() } } as never,
+      id.toString(),
+    )).rejects.toThrow('Biểu mẫu đã phát sinh phiếu (bao gồm bản nháp), không thể thu hồi về nháp. Hãy tạo phiên bản chỉnh sửa mới.');
+    expect(form.save).not.toHaveBeenCalled();
   });
 });

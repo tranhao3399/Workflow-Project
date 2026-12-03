@@ -299,4 +299,98 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     });
     expect(departments.findOne).toHaveBeenCalledTimes(2);
   });
+
+  it('given multiple active users in a selected role including requester, when resolving with allowSelfApproval=false, then excludes requester and returns remaining assignees', async () => {
+    const roleId = new Types.ObjectId();
+    const deptId = new Types.ObjectId();
+    const posId = new Types.ObjectId();
+    const requesterUserId = new Types.ObjectId();
+    const requesterEmployeeId = new Types.ObjectId();
+    const accountantUser1Id = new Types.ObjectId();
+    const accountantEmployee1Id = new Types.ObjectId();
+    const accountantUser2Id = new Types.ObjectId();
+    const accountantEmployee2Id = new Types.ObjectId();
+
+    const roles = {
+      find: vi.fn().mockReturnValue(query([{ _id: roleId }])),
+    };
+    const users = {
+      find: vi.fn().mockReturnValue(
+        query([
+          { _id: requesterUserId, employeeId: requesterEmployeeId, roleIds: [roleId], isActive: true },
+          { _id: accountantUser1Id, employeeId: accountantEmployee1Id, roleIds: [roleId], isActive: true },
+          { _id: accountantUser2Id, employeeId: accountantEmployee2Id, roleIds: [roleId], isActive: true },
+        ]),
+      ),
+    };
+    const employees = {
+      find: vi.fn().mockReturnValue(
+        query([
+          { _id: requesterEmployeeId, fullName: 'Kế toán tạo phiếu', employeeCode: 'EMP0001', departmentId: deptId, positionId: posId, isActive: true },
+          { _id: accountantEmployee1Id, fullName: 'Kế toán 1', employeeCode: 'EMP0002', departmentId: deptId, positionId: posId, isActive: true },
+          { _id: accountantEmployee2Id, fullName: 'Kế toán 2', employeeCode: 'EMP0003', departmentId: deptId, positionId: posId, isActive: true },
+        ]),
+      ),
+    };
+    const departments = {
+      find: vi.fn().mockReturnValue(query([{ _id: deptId, name: 'Kế toán' }])),
+    };
+    const positions = {
+      find: vi.fn().mockReturnValue(query([{ _id: posId, name: 'Kế toán viên' }])),
+    };
+
+    const service = new AssigneeResolverService(
+      users as never,
+      employees as never,
+      roles as never,
+      departments as never,
+      positions as never,
+    );
+
+    const resolved = await service.resolve(
+      {
+        requesterUserId,
+        requesterSnapshot: { departmentId: deptId },
+      } as never,
+      { type: 'ROLE', roleIds: [roleId], includeInactive: false },
+      {} as never,
+      { allowSelfApproval: false },
+    );
+
+    expect(resolved.map((item) => item.userId.toString())).toEqual(
+      [accountantUser1Id.toString(), accountantUser2Id.toString()].sort(),
+    );
+  });
+
+  it('given ROLE_IN_REQUESTER_DEPARTMENT with no eligible employee in requester department, when resolving, then throws NO_APPROVER_FOUND with clear department message', async () => {
+    const roleId = new Types.ObjectId();
+    const deptId = new Types.ObjectId();
+
+    const roles = { find: vi.fn().mockReturnValue(query([{ _id: roleId }])) };
+    const employees = { find: vi.fn().mockReturnValue(query([])) };
+    const service = new AssigneeResolverService(
+      {} as never,
+      employees as never,
+      roles as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.resolve(
+        {
+          requesterUserId: new Types.ObjectId(),
+          requesterSnapshot: { departmentId: deptId },
+        } as never,
+        { type: 'ROLE_IN_REQUESTER_DEPARTMENT', roleIds: [roleId], includeInactive: false },
+        {} as never,
+        { allowSelfApproval: false },
+      ),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'NO_APPROVER_FOUND',
+        message: 'Không tìm thấy người phê duyệt phù hợp trong phòng ban của người gửi cho vai trò đã chọn (đã loại trừ người tạo phiếu).',
+      },
+    });
+  });
 });

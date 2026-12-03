@@ -325,6 +325,9 @@ export function OrganizationParentSelect({
         aria-invalid={invalid}
         disabled={isControlDisabled}
         onClick={togglePopover}
+        onBlur={() => {
+          if (!isOpen) onBlur?.();
+        }}
       >
         {selectedUnit ? (
           <span className="org-parent-select-value" title={selectedUnit.name}>

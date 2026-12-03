@@ -17,7 +17,12 @@ import {
   type WorkflowStep,
   type WorkflowUiPosition,
 } from './schemas/workflow-definition.schema.js';
-import { WorkflowGraphValidatorService, type WorkflowGraphValidationError } from './workflow-graph-validator.service.js';
+import {
+  WorkflowGraphValidatorService,
+  type WorkflowGraphValidationError,
+  type WorkflowGraphValidationOptions,
+  type WorkflowValidationMode,
+} from './workflow-graph-validator.service.js';
 
 const BPMN_MODEL_NAMESPACE = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
 const BPMN_DI_NAMESPACE = 'http://www.omg.org/spec/BPMN/20100524/DI';
@@ -89,7 +94,12 @@ export class BpmnWorkflowCompilerService {
 
   constructor(private readonly graphValidator: WorkflowGraphValidatorService) {}
 
-  compile(bpmnXml: string, formFields: readonly FormField[]): BpmnWorkflowCompilationResult {
+  compile(
+    bpmnXml: string,
+    formFields: readonly FormField[],
+    options?: WorkflowGraphValidationOptions,
+  ): BpmnWorkflowCompilationResult {
+    const mode: WorkflowValidationMode = options?.mode ?? 'publish';
     const errors: BpmnWorkflowValidationError[] = [];
     if (!bpmnXml.trim()) {
       this.add(errors, 'BPMN_XML_REQUIRED', 'bpmnXml', undefined, 'BPMN XML là bắt buộc.');
@@ -261,7 +271,7 @@ export class BpmnWorkflowCompilerService {
         const step = this.compileCondition(node, stepKey, metadata, uiPosition, flows, flowsById, stepKeyByNodeId, errors);
         if (step) compiledSteps.push(step);
       } else if (node.type === 'ACTION') {
-        const step = this.compileAction(node, stepKey, metadata, uiPosition, flows, flowsById, stepKeyByNodeId, errors);
+        const step = this.compileAction(node, stepKey, metadata, uiPosition, flows, flowsById, stepKeyByNodeId, mode, errors);
         if (step) compiledSteps.push(step);
       } else {
         const step = this.compileEnd(node, stepKey, metadata, uiPosition, flows, errors);
@@ -282,7 +292,7 @@ export class BpmnWorkflowCompilerService {
     }
 
     if (errors.length === 0) {
-      const graphValidation = this.graphValidator.validate(startStepKey, compiledSteps, formFields);
+      const graphValidation = this.graphValidator.validate(startStepKey, compiledSteps, formFields, { mode });
       errors.push(...graphValidation.errors.map((error) => ({
         ...error,
         ...(error.stepKey && nodeIdByStepKey.has(error.stepKey) ? { elementId: nodeIdByStepKey.get(error.stepKey) } : {}),
@@ -292,8 +302,12 @@ export class BpmnWorkflowCompilerService {
     return { valid: true, errors: [], compiled: { startStepKey, steps: compiledSteps } };
   }
 
-  compileOrThrow(bpmnXml: string, formFields: readonly FormField[]): CompiledBpmnWorkflow {
-    const result = this.compile(bpmnXml, formFields);
+  compileOrThrow(
+    bpmnXml: string,
+    formFields: readonly FormField[],
+    options?: WorkflowGraphValidationOptions,
+  ): CompiledBpmnWorkflow {
+    const result = this.compile(bpmnXml, formFields, options);
     if (result.valid && result.compiled) return result.compiled;
     const first = result.errors[0];
     throw new BadRequestException({
@@ -315,13 +329,16 @@ export class BpmnWorkflowCompilerService {
     errors: BpmnWorkflowValidationError[],
   ): WorkflowStep | undefined {
     const approvalMode = this.enumMetadata(metadata, 'approvalMode', approvalModes, node.id, errors);
-    const allowSelfApproval = this.booleanMetadata(metadata, 'allowSelfApproval', node.id, errors, true);
     const allowReassign = this.booleanMetadata(metadata, 'allowReassign', node.id, errors, false) ?? true;
+    const allowRevision = this.booleanMetadata(metadata, 'allowRevision', node.id, errors, false) ?? true;
     const assigneeRule = this.assigneeRule(metadata, node.id, errors);
     const nextFlow = this.attribute(metadata, 'nextFlow');
     const approveFlow = this.attribute(metadata, 'approveFlow');
     const rejectFlow = this.attribute(metadata, 'rejectFlow');
     const revisionFlow = this.attribute(metadata, 'revisionFlow');
+    if (!allowRevision && revisionFlow) {
+      this.add(errors, 'BPMN_REVISION_FLOW_NOT_ALLOWED', 'bpmnXml', node.id, 'Bước đã tắt Cho phép yêu cầu bổ sung thì không được gán đường nối revisionFlow.');
+    }
     const hasLegacyFlows = Boolean(approveFlow || rejectFlow);
 
     let onNextStepKey: string | undefined;
@@ -358,8 +375,8 @@ export class BpmnWorkflowCompilerService {
     }
 
     const onRevisionStepKey = revisionFlow ? this.flowTargetStepKey(revisionFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
-    const dueInHours = this.optionalPositiveIntegerMetadata(metadata, 'dueInHours', node.id, errors, 87_600);
-    if (!approvalMode || allowSelfApproval === undefined || !assigneeRule) return undefined;
+    const dueInHours = this.optionalPositiveIntegerMetadata(metadata, 'dueInHours', node.id, errors, 720);
+    if (!approvalMode || !assigneeRule) return undefined;
     if (!onNextStepKey && (!onApproveStepKey || !onRejectStepKey)) return undefined;
     return {
       stepKey,
@@ -368,8 +385,8 @@ export class BpmnWorkflowCompilerService {
       ...(uiPosition ? { uiPosition } : {}),
       assigneeRule,
       approvalMode,
-      allowSelfApproval,
       allowReassign,
+      allowRevision,
       ...(dueInHours ? { dueInHours } : {}),
       ...(onNextStepKey ? { onNextStepKey } : { onApproveStepKey, onRejectStepKey }),
       ...(onRevisionStepKey ? { onRevisionStepKey } : {}),
@@ -434,6 +451,7 @@ export class BpmnWorkflowCompilerService {
     flows: readonly ParsedSequenceFlow[],
     flowsById: ReadonlyMap<string, ParsedSequenceFlow>,
     stepKeyByNodeId: ReadonlyMap<string, string>,
+    mode: WorkflowValidationMode,
     errors: BpmnWorkflowValidationError[],
   ): WorkflowStep | undefined {
     const actionType = this.enumMetadata(metadata, 'actionType', workflowActionTypes, node.id, errors);
@@ -444,14 +462,16 @@ export class BpmnWorkflowCompilerService {
     if (!actionType || !onNextStepKey) return undefined;
 
     let actionConfig: WorkflowActionConfig | undefined;
-    if (actionType === 'BALANCE_DEDUCT' || actionType === 'BALANCE_ADD') {
-      const fieldKey = this.requiredMetadataAttribute(metadata, 'fieldKey', node.id, errors);
-      const allowNegative = this.booleanMetadata(metadata, 'allowNegative', node.id, errors, false) ?? false;
-      if (!fieldKey) return undefined;
+    if (actionType === 'BALANCE_DEDUCT') {
+      const rawFieldKey = this.attribute(metadata, 'fieldKey')?.trim();
+      const fieldKey = rawFieldKey || undefined;
+      if (!fieldKey && mode === 'publish') {
+        this.add(errors, 'ACTION_FIELD_REQUIRED', 'bpmnXml', node.id, 'Cần chọn trường dữ liệu số ngày phép trên Form.');
+        return undefined;
+      }
       actionConfig = {
         actionType,
-        fieldKey,
-        ...(actionType === 'BALANCE_DEDUCT' ? { allowNegative } : {}),
+        ...(fieldKey ? { fieldKey } : {}),
       };
     } else {
       const assigneeRule = this.assigneeRule(metadata, node.id, errors);
@@ -595,7 +615,7 @@ export class BpmnWorkflowCompilerService {
     errors: BpmnWorkflowValidationError[],
   ): void {
     const approvalAttributes = new Set([
-      'stepKey', 'approvalMode', 'allowSelfApproval', 'allowReassign', 'assigneeRuleType', 'roleIds', 'positionIds',
+      'stepKey', 'approvalMode', 'allowSelfApproval', 'allowReassign', 'allowRevision', 'statusLabel', 'assigneeRuleType', 'roleIds', 'positionIds',
       'userIds', 'departmentId', 'includeInactive', 'dueInHours', 'nextFlow', 'approveFlow', 'rejectFlow', 'revisionFlow',
     ]);
     const conditionAttributes = new Set(['stepKey', 'source', 'fieldKey', 'operator', 'valueJson', 'trueFlow', 'falseFlow']);

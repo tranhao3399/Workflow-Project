@@ -1,6 +1,5 @@
 import {
   formAutoFillSources,
-  formCategories,
   type FormAutoFillSource,
   type FormCategory,
   type FormField,
@@ -12,7 +11,7 @@ import {
 } from '../types/workflow'
 import { validateFormCalculationsAndCycles } from './form-calculation'
 
-export const formCategoryLabels: Record<FormCategory, string> = {
+const formCategoryLabels: Record<FormCategory, string> = {
   HR: 'Nhân sự',
   ADMIN: 'Hành chính',
   FINANCE: 'Tài chính',
@@ -20,14 +19,6 @@ export const formCategoryLabels: Record<FormCategory, string> = {
   IT: 'CNTT',
   OTHER: 'Khác',
 }
-
-export const formCategorySelectOptions = [
-  { value: '', label: 'Chưa phân nhóm' },
-  ...formCategories.map((category) => ({
-    value: category,
-    label: formCategoryLabels[category],
-  })),
-]
 
 export function formatFormCategory(category?: string | null): string | undefined {
   if (!category) return undefined
@@ -86,77 +77,50 @@ const requestSystemFieldSources = new Set<FormAutoFillSource>([
   'REQUEST_STATUS',
 ])
 
-const requestSystemFieldTemplates: readonly FormField[] = [
-  {
-    key: 'request_code',
-    label: 'Mã phiếu',
-    type: 'TEXT',
-    required: false,
-    order: 10,
-    placeholder: autoFillFieldPlaceholder,
-    layout: { columnSpan: 6 },
-    autoFill: { source: 'REQUEST_CODE', readOnly: true },
-  },
-  {
-    key: 'request_status',
-    label: 'Trạng thái',
-    type: 'TEXT',
-    required: false,
-    order: 20,
-    placeholder: autoFillFieldPlaceholder,
-    layout: { columnSpan: 6 },
-    autoFill: { source: 'REQUEST_STATUS', readOnly: true },
-  },
-]
+const legacySystemRequestKeys = new Set(['request_code', 'request_status'])
 
-export function isSystemRequestField(field: Pick<FormField, 'autoFill'>): boolean {
-  return Boolean(field.autoFill && requestSystemFieldSources.has(field.autoFill.source))
+export function isSystemRequestField(
+  field: Pick<FormField, 'autoFill'> & Partial<Pick<FormField, 'key' | 'type'>>,
+): boolean {
+  const source = field.autoFill?.source
+  if (source && requestSystemFieldSources.has(source)) return true
+  return Boolean(
+    field.key &&
+    legacySystemRequestKeys.has(field.key) &&
+    field.type === 'TEXT' &&
+    !source,
+  )
 }
 
 export function ensureSystemRequestFields(fields: readonly FormField[]): FormField[] {
-  const seen = new Set<FormAutoFillSource>()
   const normalized = fields.flatMap((field) => {
-    const source = field.autoFill?.source
-    if (!source || !requestSystemFieldSources.has(source)) {
-      const copy = structuredClone(field)
-      if (copy.autoFill?.readOnly) copy.required = false
-      if (copy.formula && copy.formula.trim()) {
-        copy.formula = copy.formula.trim()
-        copy.required = false
-        delete copy.defaultValue
-        delete copy.validation
-      } else if (copy.formula === '') {
-        delete copy.formula
-      }
-      if (copy.tableConfig?.columns) {
-        copy.tableConfig.columns = copy.tableConfig.columns.map((col) => {
-          const nextCol = { ...col }
-          if (nextCol.formula && nextCol.formula.trim()) {
-            nextCol.formula = nextCol.formula.trim()
-            nextCol.required = false
-            delete nextCol.validation
-          } else if (nextCol.formula === '') {
-            delete nextCol.formula
-          }
-          return nextCol
-        })
-      }
-      return [copy]
+    if (isSystemRequestField(field)) return []
+    const copy = structuredClone(field)
+    if (copy.autoFill?.readOnly) copy.required = false
+    if (copy.formula && copy.formula.trim()) {
+      copy.formula = copy.formula.trim()
+      copy.required = false
+      delete copy.defaultValue
+      delete copy.validation
+    } else if (copy.formula === '') {
+      delete copy.formula
     }
-    if (seen.has(source)) return []
-    seen.add(source)
-    const template = requestSystemFieldTemplates.find((item) => item.autoFill?.source === source)
-    if (!template) return [structuredClone(field)]
-    return [{
-      ...structuredClone(template),
-      order: field.order,
-      layout: structuredClone(field.layout ?? template.layout),
-    }]
+    if (copy.tableConfig?.columns) {
+      copy.tableConfig.columns = copy.tableConfig.columns.map((col) => {
+        const nextCol = { ...col }
+        if (nextCol.formula && nextCol.formula.trim()) {
+          nextCol.formula = nextCol.formula.trim()
+          nextCol.required = false
+          delete nextCol.validation
+        } else if (nextCol.formula === '') {
+          delete nextCol.formula
+        }
+        return nextCol
+      })
+    }
+    return [copy]
   })
-  const missing = requestSystemFieldTemplates
-    .filter((field) => field.autoFill && !seen.has(field.autoFill.source))
-    .map((field) => structuredClone(field))
-  return reindexFields([...missing, ...normalized])
+  return reindexFields(normalized)
 }
 
 export const requesterFieldPresets: readonly RequesterFieldPreset[] = [
@@ -185,15 +149,6 @@ export const requesterFieldPresets: readonly RequesterFieldPreset[] = [
     type: 'TEXT',
     required: false,
     source: 'REQUESTER_DEPARTMENT_NAME',
-    readOnly: true,
-  },
-  {
-    presetKey: 'WORK_UNIT_NAME',
-    baseFieldKey: 'work_unit_name',
-    label: 'Đơn vị làm việc',
-    type: 'TEXT',
-    required: false,
-    source: 'REQUESTER_WORK_UNIT_NAME',
     readOnly: true,
   },
   {
@@ -254,7 +209,10 @@ export const requesterFieldPresets: readonly RequesterFieldPreset[] = [
 
 export function compatibleAutoFillSourcesForType(type: FormFieldType): FormAutoFillSource[] {
   return formAutoFillSources.filter(
-    (source) => !requestSystemFieldSources.has(source) && autoFillAllowedFieldTypes[source].has(type),
+    (source) =>
+      !requestSystemFieldSources.has(source) &&
+      source !== 'REQUESTER_WORK_UNIT_NAME' &&
+      autoFillAllowedFieldTypes[source].has(type),
   )
 }
 
@@ -302,7 +260,7 @@ export type CanvasDropPayload =
   | { kind: 'NEW_FIELD'; field: FormField }
   | { kind: 'MOVE_FIELD'; fromIndex: number }
 
-export function defaultColumnSpanForType(_type: FormFieldType): 12 {
+function defaultColumnSpanForType(_type: FormFieldType): 12 {
   return 12
 }
 
@@ -593,6 +551,7 @@ export function validateFormBuilderDefinition(
     for (const index of indexes) issues.push({ path: `fields.${index}.key`, message: 'Mã trường không được trùng trong cùng biểu mẫu.' })
   }
   validateVisibility(fields, issues)
+  validateDateReferences(fields, issues)
   for (const calcIssue of validateFormCalculationsAndCycles(fields)) {
     issues.push(calcIssue)
   }
@@ -616,6 +575,15 @@ export function validateFormBuilderDefinition(
           message: 'Trường trừ ngày phép năm phải là trường kiểu Số (không phải trường tự động điền).',
         })
       }
+    }
+  }
+  if (settings?.accessScope === 'RESTRICTED') {
+    const deptCount = settings.allowedDepartmentIds?.length ?? 0
+    if (deptCount === 0) {
+      issues.push({
+        path: 'settings.accessScope',
+        message: 'Vui lòng chọn ít nhất một phòng ban/đơn vị.',
+      })
     }
   }
   return issues
@@ -692,29 +660,6 @@ export function insertFieldAtIndex(
   }
 }
 
-export function moveFieldToSlot(
-  fields: readonly FormField[],
-  fromIndex: number,
-  rawInsertIndex: number,
-): { fields: FormField[]; selectedIndex: number; changed: boolean } {
-  if (fromIndex < 0 || fromIndex >= fields.length) {
-    return { fields: reindexFields(fields), selectedIndex: 0, changed: false }
-  }
-  const clampedInsert = Math.max(0, Math.min(fields.length, rawInsertIndex))
-  if (clampedInsert === fromIndex || clampedInsert === fromIndex + 1) {
-    return { fields: reindexFields(fields), selectedIndex: fromIndex, changed: false }
-  }
-  const next = [...fields]
-  const [moved] = next.splice(fromIndex, 1)
-  const finalIndex = fromIndex < clampedInsert ? clampedInsert - 1 : clampedInsert
-  next.splice(finalIndex, 0, moved)
-  return {
-    fields: reindexFields(next),
-    selectedIndex: finalIndex,
-    changed: true,
-  }
-}
-
 export function cloneField(field: FormField, fields: readonly FormField[]): FormField {
   const clone = structuredClone(field)
   const root = `${field.key || 'field'}_copy`
@@ -788,6 +733,18 @@ export function normalizeFieldForType(field: FormField, type: FormFieldType): Fo
       next.validation = rest
     }
   }
+  if (type !== 'DATE' && type !== 'DATETIME') {
+    if (next.validation) {
+      const {
+        minDateFieldKey: _minDateFieldKey,
+        maxDateFieldKey: _maxDateFieldKey,
+        minDateStrict: _minDateStrict,
+        maxDateStrict: _maxDateStrict,
+        ...rest
+      } = next.validation
+      next.validation = rest
+    }
+  }
   if (next.autoFill && !autoFillAllowedFieldTypes[next.autoFill.source]?.has(type)) {
     delete next.autoFill
   }
@@ -795,7 +752,7 @@ export function normalizeFieldForType(field: FormField, type: FormFieldType): Fo
   return next
 }
 
-export function createDefaultTableConfig(): FormTableConfig {
+function createDefaultTableConfig(): FormTableConfig {
   return {
     columns: [createTableColumn([])],
     minRows: 1,
@@ -867,7 +824,7 @@ export function updateTableColumnLabelAndGeneratedKey(
   return { ...column, label, key }
 }
 
-export function fieldKeyFromLabel(label: string): string {
+function fieldKeyFromLabel(label: string): string {
   const normalized = label
     .trim()
     .normalize('NFD')
@@ -1176,6 +1133,53 @@ function validateVisibility(fields: readonly FormField[], issues: FormBuilderIss
       current = dependencies.get(current)
     }
   }
+}
+
+function validateDateReferences(fields: readonly FormField[], issues: FormBuilderIssue[]): void {
+  const byKey = new Map(fields.map((field) => [field.key, field]))
+  const isTemporal = (type: FormFieldType) => type === 'DATE' || type === 'DATETIME'
+  fields.forEach((field, index) => {
+    if (!isTemporal(field.type)) return
+    for (const prop of ['minDateFieldKey', 'maxDateFieldKey'] as const) {
+      const targetKey = field.validation?.[prop]?.trim()
+      if (!targetKey) continue
+      const target = byKey.get(targetKey)
+      if (!target || targetKey === field.key || !isTemporal(target.type)) {
+        issues.push({
+          path: `fields.${index}.validation.${prop}`,
+          message: 'Mốc thời gian phải tham chiếu một trường Ngày / Ngày và giờ khác đang tồn tại.',
+        })
+      }
+    }
+  })
+
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  fields.forEach((startField, index) => {
+    if (!isTemporal(startField.type)) return
+    const visit = (key: string): boolean => {
+      if (visiting.has(key)) return true
+      if (visited.has(key)) return false
+      visiting.add(key)
+      const current = byKey.get(key)
+      for (const prop of ['minDateFieldKey', 'maxDateFieldKey'] as const) {
+        const nextKey = current?.validation?.[prop]?.trim()
+        if (nextKey && nextKey !== key && byKey.has(nextKey) && visit(nextKey)) {
+          visiting.delete(key)
+          return true
+        }
+      }
+      visiting.delete(key)
+      visited.add(key)
+      return false
+    }
+    if (visit(startField.key)) {
+      issues.push({
+        path: `fields.${index}.validation.minDateFieldKey`,
+        message: 'Ràng buộc khoảng thời gian đang tạo vòng lặp tham chiếu.',
+      })
+    }
+  })
 }
 
 function equalSpanForRowCount(count: number): FieldColumnSpan {

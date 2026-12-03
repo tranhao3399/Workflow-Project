@@ -22,6 +22,13 @@ export class FormGroupsController {
     return dataResponse(await this.service.findAll());
   }
 
+  @Get(':id')
+  @RequirePermissions('FORM_BUILDER.VIEW')
+  @ApiOperation({ summary: 'Chi tiết nhóm biểu mẫu' })
+  async findOne(@Param() params: FormGroupIdParamDto) {
+    return dataResponse(await this.service.findOne(params.id));
+  }
+
   @Post()
   @RequirePermissions('FORM_BUILDER.CREATE')
   @ApiOperation({ summary: 'Tạo nhóm biểu mẫu' })

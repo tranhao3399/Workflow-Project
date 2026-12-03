@@ -9,6 +9,8 @@ import { Department, DepartmentSchema } from './schemas/department.schema.js';
 import { Position, PositionSchema } from '../positions/schemas/position.schema.js';
 import { DepartmentPosition, DepartmentPositionSchema } from './schemas/department-position.schema.js';
 import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
+import { Role, RoleSchema } from '../roles/schemas/role.schema.js';
+import { User, UserSchema } from '../users/schemas/user.schema.js';
 
 @Module({
   imports: [
@@ -20,6 +22,8 @@ import { OrganizationScopeModule } from '../common/organization/organization-sco
       { name: Employee.name, schema: EmployeeSchema },
       { name: Position.name, schema: PositionSchema },
       { name: DepartmentPosition.name, schema: DepartmentPositionSchema },
+      { name: User.name, schema: UserSchema },
+      { name: Role.name, schema: RoleSchema },
     ]),
   ],
   controllers: [DepartmentsController],

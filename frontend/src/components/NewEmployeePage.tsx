@@ -2,15 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   createEmployee,
-  getActiveEmployeeOptions,
+  getEmployeeManagerOptions,
   getNextEmployeeCode,
   uploadEmployeeAvatar,
+  type EmployeeManagerOption,
 } from "../services/employees.service";
 import { ApiError } from "../services/api-client";
 import { getDepartmentPositionsFromApi } from "../services/master-data.service";
 import { getReferenceData } from "../services/reference-data.service";
 import type {
-  Employee,
   EmployeeFormValues,
   EmploymentType,
   Gender,
@@ -63,19 +63,19 @@ function validateEmployee(form: EmployeeFormValues): EmployeeFieldErrors {
   return {
     fullName: form.fullName.trim()
       ? undefined
-      : "Họ và tên không được để trống.",
+      : "Họ và tên là bắt buộc.",
     workEmail: !email
-      ? "Email không được để trống."
+      ? "Email là bắt buộc."
       : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
         ? undefined
         : "Email không hợp lệ.",
     workUnitId: form.workUnitId
       ? undefined
-      : "Đơn vị làm việc không được để trống.",
+      : "Vui lòng chọn đơn vị làm việc.",
     departmentId: form.departmentId
       ? undefined
-      : "Phòng ban không được để trống.",
-    positionId: form.positionId ? undefined : "Chức danh không được để trống.",
+      : "Vui lòng chọn phòng ban.",
+    positionId: form.positionId ? undefined : "Vui lòng chọn chức danh.",
     annualLeaveDays:
       form.annualLeaveDays === undefined ||
       (Number.isFinite(form.annualLeaveDays) &&
@@ -95,7 +95,7 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
   const [referenceData, setReferenceData] = useState<ReferenceData | null>(
     null,
   );
-  const [people, setPeople] = useState<Employee[]>([]);
+  const [managerOptions, setManagerOptions] = useState<EmployeeManagerOption[]>([]);
   const [departmentPositions, setDepartmentPositions] = useState<
     JobTitlePreview[]
   >([]);
@@ -115,10 +115,10 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
   const [managerOverridden, setManagerOverridden] = useState(false);
 
   useEffect(() => {
-    void Promise.all([getReferenceData(), getActiveEmployeeOptions()])
-      .then(([referenceResult, activePeople]) => {
+    void Promise.all([getReferenceData(), getEmployeeManagerOptions()])
+      .then(([referenceResult, managers]) => {
         setReferenceData(referenceResult.data);
-        setPeople(activePeople);
+        setManagerOptions(managers);
       })
       .catch(() =>
         setError("Không thể tải dữ liệu nhân viên. Vui lòng thử lại."),
@@ -248,6 +248,7 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
       citizenId: true,
     });
     if (Object.values(nextErrors).some(Boolean)) {
+      const formElement = event.currentTarget;
       setActiveTab(
         nextErrors.fullName ||
         nextErrors.workEmail ||
@@ -257,6 +258,13 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
           : "ORGANIZATION",
       );
       setError("Vui lòng kiểm tra lại các trường thông tin chưa hợp lệ.");
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const firstInvalid = formElement.querySelector<HTMLElement>('[aria-invalid="true"]');
+          firstInvalid?.scrollIntoView({ behavior: "smooth", block: "center" });
+          firstInvalid?.focus();
+        });
+      });
       return;
     }
 
@@ -674,6 +682,8 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                       })),
                     ]}
                     disabled={isSaving}
+                    invalid={Boolean(touched.workUnitId && validation.workUnitId)}
+                    onBlur={() => touchField("workUnitId")}
                     onOpenChange={(isOpen) => {
                       if (!isOpen) touchField("workUnitId");
                     }}
@@ -684,7 +694,7 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                       const nextSuggestedManagerId = suggestedManagerId(
                         referenceData?.departments ?? [],
                         value || undefined,
-                        people,
+                        managerOptions,
                       );
                       setForm((current) => ({
                         ...current,
@@ -719,6 +729,8 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                       })),
                     ]}
                     disabled={isSaving}
+                    invalid={Boolean(touched.departmentId && validation.departmentId)}
+                    onBlur={() => touchField("departmentId")}
                     onOpenChange={(isOpen) => {
                       if (!isOpen) touchField("departmentId");
                     }}
@@ -767,6 +779,11 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                     disabled={
                       !form.departmentId || isLoadingPositions || isSaving
                     }
+                    invalid={Boolean(
+                      positionLoadError ||
+                        (touched.positionId && validation.positionId),
+                    )}
+                    onBlur={() => touchField("positionId")}
                     onOpenChange={(isOpen) => {
                       if (!isOpen) touchField("positionId");
                     }}
@@ -793,7 +810,7 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                     value={form.managerId ?? ""}
                     options={[
                       { value: "", label: "Chưa thiết lập" },
-                      ...people.map((item) => ({
+                      ...managerOptions.map((item) => ({
                         value: item.id,
                         label: `${item.fullName} · ${item.employeeCode}`,
                       })),

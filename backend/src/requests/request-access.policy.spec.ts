@@ -21,18 +21,18 @@ function createPolicy(canAccessDepartment: boolean, hasAssignedTask = false) {
 }
 
 describe('RequestAccessPolicy organization scope', () => {
-  it('given an HCM manager with scope permission, when opening an HCM request, then read access is allowed', async () => {
+  it('given an HCM manager with scope access, when opening an HCM request, then read access is allowed without extra permission key', async () => {
     const { policy, tasks } = createPolicy(true);
 
-    await expect(policy.requireReadAccess(request as never, new Types.ObjectId().toString(), ['REQUESTS.VIEW_SCOPE']))
+    await expect(policy.requireReadAccess(request as never, new Types.ObjectId().toString(), []))
       .resolves.toBeUndefined();
     expect(tasks.exists).not.toHaveBeenCalled();
   });
 
-  it('given an HCM manager with scope permission, when opening a Hanoi request by URL, then the API hides the request', async () => {
+  it('given an HCM manager with scope access, when opening a Hanoi request by URL, then the API hides the request', async () => {
     const { policy } = createPolicy(false, false);
 
-    await expect(policy.requireReadAccess(request as never, new Types.ObjectId().toString(), ['REQUESTS.VIEW_SCOPE']))
+    await expect(policy.requireReadAccess(request as never, new Types.ObjectId().toString(), []))
       .rejects.toBeInstanceOf(NotFoundException);
   });
 
@@ -42,7 +42,7 @@ describe('RequestAccessPolicy organization scope', () => {
     const actions = policy.availableActions(
       request as never,
       new Types.ObjectId().toString(),
-      ['REQUESTS.VIEW_SCOPE', 'APPROVALS.APPROVE_ASSIGNED'],
+      [],
       false,
       { status: 'SNAPSHOT_LOCKED' },
     );
@@ -52,13 +52,30 @@ describe('RequestAccessPolicy organization scope', () => {
     expect(actions.canRequestRevision).toBe(false);
   });
 
-  it('given a manager with an assigned pending task and approval permission, when actions are calculated, then approval actions are enabled', () => {
+  it('given a user with an assigned pending task without APPROVALS.HANDLE, when actions are calculated, then approval actions stay disabled', () => {
     const { policy } = createPolicy(true);
 
     const actions = policy.availableActions(
       request as never,
       new Types.ObjectId().toString(),
-      ['REQUESTS.VIEW_SCOPE', 'APPROVALS.APPROVE_ASSIGNED'],
+      ['REQUESTS.VIEW_ALL'],
+      true,
+      { status: 'SNAPSHOT_LOCKED' },
+    );
+
+    expect(actions.canApprove).toBe(false);
+    expect(actions.canReject).toBe(false);
+    expect(actions.canRequestRevision).toBe(false);
+    expect(actions.canReassign).toBe(false);
+  });
+
+  it('given a user with an assigned pending task and APPROVALS.HANDLE, when step allows reassign, then approval and reassign actions are enabled', () => {
+    const { policy } = createPolicy(true);
+
+    const actions = policy.availableActions(
+      request as never,
+      new Types.ObjectId().toString(),
+      ['APPROVALS.HANDLE'],
       true,
       { status: 'SNAPSHOT_LOCKED' },
     );
@@ -69,7 +86,7 @@ describe('RequestAccessPolicy organization scope', () => {
     expect(actions.canReassign).toBe(true);
   });
 
-  it('given a step with allowReassign=false in workflowSnapshot, when actions are calculated, then canReassign is disabled', () => {
+  it('given a step with allowReassign=false in workflowSnapshot even with APPROVALS.HANDLE permission, when actions are calculated, then canReassign is disabled', () => {
     const { policy } = createPolicy(true);
 
     const actions = policy.availableActions(
@@ -81,12 +98,67 @@ describe('RequestAccessPolicy organization scope', () => {
         },
       } as never,
       new Types.ObjectId().toString(),
-      ['APPROVALS.APPROVE_ASSIGNED'],
+      ['APPROVALS.HANDLE'],
       true,
       { status: 'SNAPSHOT_LOCKED' },
     );
 
     expect(actions.canApprove).toBe(true);
     expect(actions.canReassign).toBe(false);
+  });
+
+  it('given a step with allowRevision=false in workflowSnapshot, when actions are calculated, then canRequestRevision is disabled', () => {
+    const { policy } = createPolicy(true);
+
+    const actions = policy.availableActions(
+      {
+        ...request,
+        currentStepKey: 'STEP_1',
+        workflowSnapshot: {
+          steps: [{ stepKey: 'STEP_1', type: 'APPROVAL', allowRevision: false }],
+        },
+      } as never,
+      new Types.ObjectId().toString(),
+      ['APPROVALS.HANDLE'],
+      true,
+      { status: 'SNAPSHOT_LOCKED' },
+    );
+
+    expect(actions.canApprove).toBe(true);
+    expect(actions.canReject).toBe(true);
+    expect(actions.canRequestRevision).toBe(false);
+  });
+
+  it('given a user in request.notifiedUserIds outside department scope and without tasks, when opening request, then read-only access is granted', async () => {
+    const ccUserId = new Types.ObjectId();
+    const { policy, tasks, scope } = createPolicy(false, false);
+    const ccRequest = {
+      ...request,
+      notifiedUserIds: [ccUserId],
+    };
+
+    await expect(policy.requireReadAccess(ccRequest as never, ccUserId.toString(), []))
+      .resolves.toBeUndefined();
+    expect(scope.canAccessDepartment).not.toHaveBeenCalled();
+    expect(tasks.exists).not.toHaveBeenCalled();
+
+    const actions = policy.availableActions(
+      ccRequest as never,
+      ccUserId.toString(),
+      [],
+      false,
+      { status: 'SNAPSHOT_LOCKED' },
+    );
+    expect(actions).toEqual({
+      canEdit: false,
+      canSubmit: false,
+      canResubmit: false,
+      canApprove: false,
+      canReject: false,
+      canRequestRevision: false,
+      canReassign: false,
+      canDelete: false,
+      canRecreate: false,
+    });
   });
 });

@@ -17,6 +17,12 @@ export interface WorkflowGraphValidationError {
   message: string;
 }
 
+export type WorkflowValidationMode = 'draft' | 'publish';
+
+export interface WorkflowGraphValidationOptions {
+  mode?: WorkflowValidationMode;
+}
+
 export interface WorkflowGraphValidationResult {
   valid: boolean;
   errors: WorkflowGraphValidationError[];
@@ -48,11 +54,12 @@ interface GraphWorkflowStep {
   approvalMode?: ApprovalMode;
   allowSelfApproval?: boolean;
   allowReassign?: boolean;
+  allowRevision?: boolean;
+  statusLabel?: string;
   condition?: { source: WorkflowConditionSource; fieldKey: string; operator: WorkflowConditionOperator; value: unknown };
   actionConfig?: {
     actionType: WorkflowActionType;
     fieldKey?: string;
-    allowNegative?: boolean;
     assigneeRule?: GraphAssigneeRule;
     notificationTitle?: string;
     notificationMessage?: string;
@@ -68,7 +75,13 @@ interface GraphWorkflowStep {
 
 @Injectable()
 export class WorkflowGraphValidatorService {
-  validate(startStepKey: string, steps: readonly GraphWorkflowStep[], formFields: readonly FormField[]): WorkflowGraphValidationResult {
+  validate(
+    startStepKey: string,
+    steps: readonly GraphWorkflowStep[],
+    formFields: readonly FormField[],
+    options?: WorkflowGraphValidationOptions,
+  ): WorkflowGraphValidationResult {
+    const mode: WorkflowValidationMode = options?.mode ?? 'publish';
     const errors: WorkflowGraphValidationError[] = [];
     const stepsByKey = new Map<string, GraphWorkflowStep>();
     steps.forEach((step, index) => {
@@ -79,7 +92,7 @@ export class WorkflowGraphValidatorService {
 
     const formFieldsByKey = new Map(formFields.map((field) => [field.key, field]));
     steps.forEach((step, index) => {
-      this.validateStep(step, index, stepsByKey, formFieldsByKey, errors);
+      this.validateStep(step, index, stepsByKey, formFieldsByKey, mode, errors);
     });
     if (stepsByKey.has(startStepKey)) this.validateTraversal(startStepKey, stepsByKey, errors);
     if (!steps.some((step) => step.type === 'END')) this.add(errors, 'END_STEP_REQUIRED', 'steps', undefined, 'Quy trình cần ít nhất một bước kết thúc.');
@@ -91,6 +104,7 @@ export class WorkflowGraphValidatorService {
     index: number,
     stepsByKey: ReadonlyMap<string, GraphWorkflowStep>,
     formFieldsByKey: ReadonlyMap<string, FormField>,
+    mode: WorkflowValidationMode,
     errors: WorkflowGraphValidationError[],
   ): void {
     const path = `steps.${index}`;
@@ -108,6 +122,21 @@ export class WorkflowGraphValidatorService {
         if (!step.onRejectStepKey) this.add(errors, 'REJECT_TRANSITION_REQUIRED', `${path}.onRejectStepKey`, step.stepKey, 'Thiếu nhánh sau khi từ chối.');
       }
       this.validateAssigneeRule(step.assigneeRule, `${path}.assigneeRule`, step.stepKey, errors);
+      if (step.statusLabel !== undefined && step.statusLabel.trim().length > 50) {
+        this.add(errors, 'STATUS_LABEL_TOO_LONG', `${path}.statusLabel`, step.stepKey, 'Trạng thái hiển thị không được vượt quá 50 ký tự.');
+      }
+      if (step.allowRevision === false && step.onRevisionStepKey) {
+        this.add(errors, 'REVISION_TRANSITION_NOT_ALLOWED', `${path}.onRevisionStepKey`, step.stepKey, 'Bước không cho phép yêu cầu bổ sung thì không được gán nhánh bổ sung.');
+      }
+      if (step.onRevisionStepKey && stepsByKey.get(step.onRevisionStepKey)?.type === 'END') {
+        this.add(
+          errors,
+          'REVISION_TARGET_END_NOT_ALLOWED',
+          `${path}.onRevisionStepKey`,
+          step.stepKey,
+          'Nhánh tiếp nhận khi gửi lại không được trỏ tới bước Kết thúc; hãy chọn bước Phê duyệt, Rẽ nhánh điều kiện hoặc Hành động tự động.',
+        );
+      }
       if (step.condition || step.actionConfig || step.endResult || step.onTrueStepKey || step.onFalseStepKey) {
         this.add(errors, 'APPROVAL_FIELDS_INVALID', path, step.stepKey, 'Bước phê duyệt chứa thuộc tính của loại node khác.');
       }
@@ -116,20 +145,20 @@ export class WorkflowGraphValidatorService {
       if (!step.onTrueStepKey) this.add(errors, 'TRUE_TRANSITION_REQUIRED', `${path}.onTrueStepKey`, step.stepKey, 'Thiếu nhánh Đúng.');
       if (!step.onFalseStepKey) this.add(errors, 'FALSE_TRANSITION_REQUIRED', `${path}.onFalseStepKey`, step.stepKey, 'Thiếu nhánh Sai.');
       if (step.condition) this.validateCondition(step, path, formFieldsByKey, errors);
-      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.actionConfig || step.endResult || step.onApproveStepKey || step.onRejectStepKey || step.onRevisionStepKey || step.onNextStepKey) {
+      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.allowRevision !== undefined || step.statusLabel !== undefined || step.actionConfig || step.endResult || step.onApproveStepKey || step.onRejectStepKey || step.onRevisionStepKey || step.onNextStepKey) {
         this.add(errors, 'CONDITION_FIELDS_INVALID', path, step.stepKey, 'Node điều kiện chứa thuộc tính của loại node khác.');
       }
     } else if (step.type === 'ACTION') {
       if (!step.actionConfig) this.add(errors, 'ACTION_CONFIG_REQUIRED', `${path}.actionConfig`, step.stepKey, 'Bước hành động tự động chưa có cấu hình thực thi.');
       if (!step.onNextStepKey) this.add(errors, 'NEXT_TRANSITION_REQUIRED', `${path}.onNextStepKey`, step.stepKey, 'Bước hành động tự động thiếu nhánh tiếp theo.');
-      if (step.actionConfig) this.validateActionConfig(step, path, formFieldsByKey, errors);
-      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.condition || step.endResult || step.onApproveStepKey || step.onRejectStepKey || step.onRevisionStepKey || step.onTrueStepKey || step.onFalseStepKey) {
+      if (step.actionConfig) this.validateActionConfig(step, path, formFieldsByKey, mode, errors);
+      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.allowRevision !== undefined || step.statusLabel !== undefined || step.condition || step.endResult || step.onApproveStepKey || step.onRejectStepKey || step.onRevisionStepKey || step.onTrueStepKey || step.onFalseStepKey) {
         this.add(errors, 'ACTION_FIELDS_INVALID', path, step.stepKey, 'Node hành động tự động chứa thuộc tính của loại node khác.');
       }
     } else {
       if (!step.endResult) this.add(errors, 'END_RESULT_REQUIRED', `${path}.endResult`, step.stepKey, 'Node kết thúc phải chọn kết quả APPROVED hoặc REJECTED.');
       if (transitionFields.some((field) => Boolean(step[field]))) this.add(errors, 'END_HAS_OUTGOING', path, step.stepKey, 'Node kết thúc không được có transition đi ra.');
-      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.condition || step.actionConfig) {
+      if (step.assigneeRule || step.approvalMode || step.allowSelfApproval !== undefined || step.allowReassign !== undefined || step.allowRevision !== undefined || step.statusLabel !== undefined || step.condition || step.actionConfig) {
         this.add(errors, 'END_FIELDS_INVALID', path, step.stepKey, 'Node kết thúc chứa thuộc tính của loại node khác.');
       }
     }
@@ -161,17 +190,22 @@ export class WorkflowGraphValidatorService {
     step: GraphWorkflowStep,
     path: string,
     formFieldsByKey: ReadonlyMap<string, FormField>,
+    mode: WorkflowValidationMode,
     errors: WorkflowGraphValidationError[],
   ): void {
     const config = step.actionConfig!;
-    if (config.actionType === 'BALANCE_DEDUCT' || config.actionType === 'BALANCE_ADD') {
+    if (config.actionType === 'BALANCE_DEDUCT') {
       if (!config.fieldKey) {
-        this.add(errors, 'ACTION_FIELD_REQUIRED', `${path}.actionConfig.fieldKey`, step.stepKey, 'Cần chọn trường dữ liệu số ngày phép trên Form.');
+        if (mode === 'publish') {
+          this.add(errors, 'ACTION_FIELD_REQUIRED', `${path}.actionConfig.fieldKey`, step.stepKey, 'Cần chọn trường dữ liệu số ngày phép trên Form.');
+        }
         return;
       }
       const field = formFieldsByKey.get(config.fieldKey);
       if (!field) {
-        this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.actionConfig.fieldKey`, step.stepKey, 'Trường Form dùng cho hành động quỹ phép không tồn tại.');
+        if (mode === 'publish') {
+          this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.actionConfig.fieldKey`, step.stepKey, 'Trường Form dùng cho hành động trừ quỹ phép năm không tồn tại hoặc đã bị xóa khỏi biểu mẫu.');
+        }
         return;
       }
       if (field.type !== 'NUMBER' || field.autoFill) {
@@ -204,13 +238,23 @@ export class WorkflowGraphValidatorService {
         return;
       }
       const ordered = new Set(['NUMBER', 'CURRENCY', 'DATE', 'DATETIME']);
-      if ((condition.operator === 'GREATER_THAN' || condition.operator === 'LESS_THAN') && !ordered.has(field.type)) {
+      const isOrderedOperator =
+        condition.operator === 'GREATER_THAN'
+        || condition.operator === 'GREATER_THAN_OR_EQUALS'
+        || condition.operator === 'LESS_THAN'
+        || condition.operator === 'LESS_THAN_OR_EQUALS';
+      if (isOrderedOperator && !ordered.has(field.type)) {
         this.add(errors, 'CONDITION_OPERATOR_TYPE_MISMATCH', `${path}.condition.operator`, step.stepKey, 'Toán tử so sánh lớn/nhỏ không phù hợp với kiểu trường này.');
       }
     } else if (condition.source === 'APPROVAL_OUTCOME') {
       if (condition.fieldKey !== 'decision') {
         this.add(errors, 'APPROVAL_OUTCOME_FIELD_INVALID', `${path}.condition.fieldKey`, step.stepKey, 'Điều kiện kết quả phê duyệt phải kiểm tra trường decision.');
-      } else if (condition.operator === 'GREATER_THAN' || condition.operator === 'LESS_THAN') {
+      } else if (
+        condition.operator === 'GREATER_THAN'
+        || condition.operator === 'GREATER_THAN_OR_EQUALS'
+        || condition.operator === 'LESS_THAN'
+        || condition.operator === 'LESS_THAN_OR_EQUALS'
+      ) {
         this.add(errors, 'APPROVAL_OUTCOME_OPERATOR_INVALID', `${path}.condition.operator`, step.stepKey, 'Kết quả phê duyệt chỉ hỗ trợ Bằng, Khác và Nằm trong.');
       }
       const allowedValues = new Set(['APPROVED', 'REJECTED']);
@@ -223,7 +267,12 @@ export class WorkflowGraphValidatorService {
       }
     } else if (!requesterAttributes.has(condition.fieldKey)) {
       this.add(errors, 'REQUESTER_ATTRIBUTE_NOT_ALLOWED', `${path}.condition.fieldKey`, step.stepKey, 'Thuộc tính người gửi không nằm trong whitelist.');
-    } else if (condition.operator === 'GREATER_THAN' || condition.operator === 'LESS_THAN') {
+    } else if (
+      condition.operator === 'GREATER_THAN'
+      || condition.operator === 'GREATER_THAN_OR_EQUALS'
+      || condition.operator === 'LESS_THAN'
+      || condition.operator === 'LESS_THAN_OR_EQUALS'
+    ) {
       this.add(errors, 'REQUESTER_OPERATOR_NOT_ALLOWED', `${path}.condition.operator`, step.stepKey, 'Thuộc tính người gửi chỉ hỗ trợ Bằng, Khác và Nằm trong.');
     }
     if (condition.operator === 'IN' && !Array.isArray(condition.value)) {

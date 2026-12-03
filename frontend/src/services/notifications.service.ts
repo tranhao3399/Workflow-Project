@@ -1,6 +1,6 @@
 import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
-import type { CreateNotificationInput, MarkAllNotificationsReadResult, NotificationRecord, NotificationSummary, SystemNotification } from '../types/notifications'
+import type { CreateNotificationInput, MarkAllNotificationsReadResult, NotificationRecipientOption, NotificationRecord, NotificationSummary, SystemNotification } from '../types/notifications'
 import type { NotificationFilter, PaginatedResponse } from '../types/workflow'
 import { withQuery } from './query-params'
 
@@ -32,12 +32,12 @@ export function listNotifications(filter: NotificationFilter = {}): Promise<Pagi
   return apiClient(withQuery('/notifications', filter))
 }
 
-export async function getNotification(id: string): Promise<NotificationRecord> {
-  return (await apiClient<ApiDataResponse<NotificationRecord>>(`/notifications/${encodeURIComponent(id)}`)).data
-}
-
 export async function createNotification(input: CreateNotificationInput): Promise<NotificationRecord> {
   return (await apiClient<ApiDataResponse<NotificationRecord>>('/notifications', { method: 'POST', body: JSON.stringify(input) })).data
+}
+
+export async function listNotificationRecipients(): Promise<NotificationRecipientOption[]> {
+  return (await apiClient<ApiDataResponse<NotificationRecipientOption[]>>('/notifications/recipients')).data
 }
 
 export async function getNotificationSummary(): Promise<NotificationSummary> {

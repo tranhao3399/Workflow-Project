@@ -26,6 +26,7 @@ export interface UserEmployeeOption {
   fullName: string
   workEmail: string
   department: string
+  position?: string
   isActive: boolean
   userId?: string
 }
@@ -34,8 +35,9 @@ export type UserSortField = 'createdAt' | 'email' | 'employeeCode' | 'fullName' 
 
 export interface UserListQuery {
   search?: string
-  role?: UserRole
+  role?: string
   isActive?: boolean
+  hasEmployee?: boolean
   sortBy?: UserSortField
   sortOrder?: 'asc' | 'desc'
   page?: number
@@ -54,6 +56,7 @@ export async function getUserPage(query: UserListQuery = {}): Promise<{ data: Us
   if (query.search?.trim()) parameters.set('search', query.search.trim())
   if (query.role) parameters.set('role', query.role)
   if (query.isActive !== undefined) parameters.set('isActive', String(query.isActive))
+  if (query.hasEmployee !== undefined) parameters.set('hasEmployee', String(query.hasEmployee))
   if (query.sortBy) parameters.set('sortBy', query.sortBy)
   if (query.sortOrder) parameters.set('sortOrder', query.sortOrder)
   parameters.set('page', String(query.page ?? 1))
@@ -109,14 +112,6 @@ export async function unlinkUserEmployee(userId: string): Promise<User> {
 export async function getActiveUserRoles(): Promise<UserRoleOption[]> {
   const roles = await apiClient<Array<{ id: string; _id?: string; key: UserRole; name: string; isActive: boolean }>>('/roles?active=true')
   return roles.map((role) => ({ id: role.id ?? role._id ?? '', key: role.key, name: role.name, isActive: role.isActive }))
-}
-
-export async function addUserRoles(userId: string, roleIds: string[]): Promise<User> {
-  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}/roles`, { method: 'POST', body: JSON.stringify({ roleIds }) }).then((response) => response.data)
-}
-
-export async function removeUserRoles(userId: string, roleIds: string[]): Promise<User> {
-  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}/roles`, { method: 'DELETE', body: JSON.stringify({ roleIds }) }).then((response) => response.data)
 }
 
 export async function getUserActivity(userId: string): Promise<UserActivityLog[]> {

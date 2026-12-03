@@ -1,39 +1,31 @@
+import { useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
-  Building2,
   CheckCircle2,
   ClipboardList,
   Clock3,
   FilePlus2,
   FileText,
   Inbox,
-  LayoutDashboard,
   ShieldAlert,
-  UserRoundCheck,
-  UserRoundX,
+  ShieldCheck,
   UsersRound,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react'
 import { EmptyState } from './DataStates'
 import { RequestStatusBadge } from './StatusBadge'
 import { SurfaceCard } from './ui/SurfaceCard'
 import type {
-  DashboardAnalytics,
   DashboardData,
   DashboardEmployee,
   DashboardMetric,
-  DashboardView,
   NavigationItem,
   NavigationKey,
 } from '../types/erp'
+import { formatFormCategory } from '../utils/form-builder'
 import { formatDateTime } from '../utils/formatters'
-
-const viewLabels: Record<DashboardView, string> = {
-  MY_WORK: 'Cá nhân & phê duyệt',
-  HR: 'Quản trị nhân sự',
-  SYSTEM: 'Hệ thống',
-}
 
 const metricIcons: Record<string, LucideIcon> = {
   'pending-approvals': Inbox,
@@ -43,35 +35,55 @@ const metricIcons: Record<string, LucideIcon> = {
   'approved-requests': CheckCircle2,
   'attention-requests': AlertTriangle,
   'draft-requests': FileText,
-  'active-employees': UsersRound,
-  'new-employees': UserRoundCheck,
-  'unlinked-employees': UserRoundX,
-  'running-requests': ClipboardList,
-  'active-departments': Building2,
-  'active-positions': UserRoundCheck,
-  'active-users': UserRoundCheck,
-  'unlinked-users': UserRoundX,
-  'enabled-modules': LayoutDashboard,
-  'failed-logins': ShieldAlert,
 }
 
 interface OverviewDashboardProps {
   data: DashboardData
   navigationItems: NavigationItem[]
-  onNavigate: (item: NavigationItem) => void
-  onViewChange: (view: DashboardView) => void
+  onNavigate: (item: NavigationItem, filter?: Record<string, string>) => void
   onCreateRequest: (formId?: string, formCode?: string) => void
   onOpenRequest: (requestId: string) => void
   onOpenApproval: (requestId: string, taskId: string) => void
   onOpenEmployee: (employeeId: string) => void
 }
 
-function timeGreeting() {
-  const hour = new Date().getHours()
-  if (hour < 11) return 'Chào buổi sáng'
-  if (hour < 14) return 'Chào buổi trưa'
-  if (hour < 18) return 'Chào buổi chiều'
-  return 'Chào buổi tối'
+interface GovernanceStatItem {
+  key: string
+  label: string
+  value: number
+  hint?: string
+  tone?: 'neutral' | 'warning' | 'danger' | 'success'
+  target?: NavigationKey
+  filter?: Record<string, string>
+}
+
+function formatSecurityEventTitle(action: string, target?: string): string {
+  const normalized = action.trim().toUpperCase()
+  const baseLabel =
+    normalized === 'USER.ACCOUNT_LOCKED' || normalized === 'USER.LOGIN_LOCKED'
+      ? 'Tạm khóa tài khoản'
+      : 'Đăng nhập thất bại'
+  return target ? `${baseLabel} · ${target}` : baseLabel
+}
+
+function formatSecurityEventMeta(action: string, actor?: string, target?: string): string {
+  const normalized = action.trim().toUpperCase()
+  const isLocked = normalized === 'USER.ACCOUNT_LOCKED' || normalized === 'USER.LOGIN_LOCKED'
+  const cleanActor = actor?.trim()
+  const hasDistinctActor = Boolean(
+    cleanActor &&
+      cleanActor !== target &&
+      cleanActor !== 'Hệ thống' &&
+      cleanActor !== 'Không rõ tài khoản',
+  )
+  if (isLocked) {
+    return hasDistinctActor
+      ? `${cleanActor} · Tạm khóa do đăng nhập sai nhiều lần`
+      : 'Tạm khóa do đăng nhập sai nhiều lần'
+  }
+  return hasDistinctActor
+    ? `Người dùng: ${cleanActor}`
+    : 'Thử đăng nhập không thành công'
 }
 
 function MetricCard({ metric, onClick }: { metric: DashboardMetric; onClick?: () => void }) {
@@ -99,14 +111,47 @@ function EmployeeList({ items, onOpen }: { items: DashboardEmployee[]; onOpen: (
   </button>)}</div>
 }
 
-function AnalyticsCard({ analytics }: { analytics: DashboardAnalytics }) {
-  const maximum = Math.max(...analytics.items.map((item) => item.value), 1)
-  return <SurfaceCard className="dashboard-analytics-card">
-    <SectionHeader title={analytics.label} />
-    {analytics.items.length === 0 ? <EmptyState title="Chưa có dữ liệu thống kê" description="Dữ liệu sẽ xuất hiện khi có phát sinh phù hợp." /> : <div className="dashboard-bars">{analytics.items.map((item) => <div className="dashboard-bar-row" key={item.key}>
-      <div><span>{item.label}</span><strong>{item.value.toLocaleString('vi-VN')}</strong></div>
-      <span className="dashboard-bar-track"><span style={{ width: `${Math.max((item.value / maximum) * 100, 3)}%` }} /></span>
-    </div>)}</div>}
+function GovernanceCard({
+  title,
+  subtitle,
+  icon: Icon,
+  items,
+  canNavigateTo,
+  onNavigate,
+}: {
+  title: string
+  subtitle: string
+  icon: LucideIcon
+  items: GovernanceStatItem[]
+  canNavigateTo: (key?: NavigationKey) => boolean
+  onNavigate: (key?: NavigationKey, filter?: Record<string, string>) => void
+}) {
+  return <SurfaceCard className="dashboard-governance-card">
+    <div className="dashboard-governance-head">
+      <span className="dashboard-governance-icon"><Icon size={17} aria-hidden="true" /></span>
+      <div>
+        <h3>{title}</h3>
+        <p>{subtitle}</p>
+      </div>
+    </div>
+    <div className="dashboard-governance-stats">
+      {items.map((item) => {
+        const clickable = Boolean(item.target && canNavigateTo(item.target))
+        const rowBody = <>
+          <span className="dashboard-governance-stat-copy">
+            <span>{item.label}</span>
+            {item.hint && <small>{item.hint}</small>}
+          </span>
+          <span className="dashboard-governance-stat-value">
+            <strong className={item.tone ? `tone-${item.tone}` : undefined}>{item.value.toLocaleString('vi-VN')}</strong>
+            {clickable && <ArrowRight size={14} aria-hidden="true" />}
+          </span>
+        </>
+        return clickable
+          ? <button className="dashboard-governance-stat-row is-clickable" type="button" key={item.key} onClick={() => onNavigate(item.target, item.filter)}>{rowBody}</button>
+          : <div className="dashboard-governance-stat-row" key={item.key}>{rowBody}</div>
+      })}
+    </div>
   </SurfaceCard>
 }
 
@@ -114,91 +159,349 @@ export function OverviewDashboard({
   data,
   navigationItems,
   onNavigate,
-  onViewChange,
   onCreateRequest,
   onOpenRequest,
   onOpenApproval,
   onOpenEmployee,
 }: OverviewDashboardProps) {
-  const navigateToKey = (key?: NavigationKey) => {
+  const [myWorkTab, setMyWorkTab] = useState<'APPROVALS' | 'REQUESTS'>('APPROVALS')
+  const navigateToKey = (key?: NavigationKey, filter?: Record<string, string>) => {
     if (!key) return
     const item = navigationItems.find((candidate) => candidate.key === key)
-    if (item) onNavigate(item)
+    if (item) onNavigate(item, filter)
   }
   const canNavigateTo = (key?: NavigationKey) => Boolean(key && navigationItems.some((item) => item.key === key))
-  const profileDetails = [data.profile.position, data.profile.department, data.profile.employeeCode].filter(Boolean).join(' · ')
-  const showApprovalQueue = data.activeView === 'MY_WORK' && data.approvalQueue.length > 0
+  const hasPersonalSection = data.hasPersonalSection ?? (data.metrics.length > 0 || Boolean(data.profile.employeeCode))
+  const hasApprovalScope = Boolean(data.canApprove || canNavigateTo('approval-inbox') || data.approvalQueue.length > 0)
+  const activeWorkTab = hasApprovalScope ? myWorkTab : 'REQUESTS'
+  const profileDetails = [
+    data.profile.position,
+    data.profile.department,
+    data.profile.employeeCode,
+    typeof data.profile.annualLeaveDays === 'number'
+      ? `Quỹ phép năm còn lại: ${data.profile.annualLeaveDays} ngày`
+      : undefined,
+  ].filter(Boolean).join(' · ')
+
+  const governanceCards: Array<{
+    key: string
+    title: string
+    subtitle: string
+    icon: LucideIcon
+    items: GovernanceStatItem[]
+  }> = []
+
+  if (data.workflowGovernance) {
+    const wf = data.workflowGovernance
+    const items: GovernanceStatItem[] = []
+    if (wf.canViewRequests) {
+      items.push(
+        {
+          key: 'wf-running',
+          label: 'Phiếu đang chạy',
+          value: wf.runningRequests,
+          tone: wf.runningRequests > 0 ? 'warning' : 'neutral',
+          target: 'approval-inbox',
+          filter: { scope: 'managed', status: 'IN_PROGRESS' },
+        },
+        {
+          key: 'wf-overdue',
+          label: 'Phiếu quá hạn SLA',
+          value: wf.overdueSlaRequests,
+          tone: wf.overdueSlaRequests > 0 ? 'danger' : 'neutral',
+          target: 'approval-inbox',
+          filter: { scope: 'managed', status: 'IN_PROGRESS' },
+        },
+      )
+    }
+    if (wf.canViewForms) {
+      items.push({
+        key: 'wf-forms',
+        label: 'Biểu mẫu đang phát hành',
+        value: wf.publishedForms,
+        hint: wf.draftForms > 0 ? `${wf.draftForms} bản nháp` : undefined,
+        tone: 'success',
+        target: 'form-builder',
+        filter: { status: 'PUBLISHED' },
+      })
+    }
+    if (wf.canViewWorkflows) {
+      items.push({
+        key: 'wf-workflows',
+        label: 'Quy trình đang phát hành',
+        value: wf.publishedWorkflows,
+        hint: wf.draftWorkflows > 0 ? `${wf.draftWorkflows} bản nháp` : undefined,
+        tone: 'success',
+        target: 'workflow-builder',
+        filter: { status: 'PUBLISHED' },
+      })
+    }
+    if (items.length > 0) {
+      governanceCards.push({
+        key: 'workflow',
+        title: 'Vận hành quy trình',
+        subtitle: 'Theo dõi phiếu toàn phạm vi và gói biểu mẫu – quy trình.',
+        icon: Workflow,
+        items,
+      })
+    }
+  }
+
+  if (data.hrSummary) {
+    const hr = data.hrSummary
+    governanceCards.push({
+      key: 'hr',
+      title: 'Nhân sự',
+      subtitle: 'Tình trạng hồ sơ và tài khoản trong phạm vi quản lý.',
+      icon: UsersRound,
+      items: [
+        {
+          key: 'hr-active',
+          label: 'Nhân viên đang hoạt động',
+          value: hr.activeEmployees,
+          tone: 'success',
+          target: 'employees',
+          filter: { isActive: 'true' },
+        },
+        {
+          key: 'hr-new',
+          label: 'Nhân sự mới trong tháng',
+          value: hr.newEmployeesThisMonth,
+          tone: 'neutral',
+          target: 'employees',
+          filter: { hiredThisMonth: 'true' },
+        },
+        {
+          key: 'hr-unlinked',
+          label: 'Chưa cấp tài khoản',
+          value: hr.unlinkedEmployees,
+          tone: hr.unlinkedEmployees > 0 ? 'warning' : 'neutral',
+          target: 'employees',
+          filter: { hasAccount: 'false' },
+        },
+      ],
+    })
+  }
+
+  if (data.systemSummary) {
+    const sys = data.systemSummary
+    const items: GovernanceStatItem[] = []
+    if (sys.canViewUsers) {
+      items.push(
+        {
+          key: 'sys-active-users',
+          label: 'Tài khoản hoạt động',
+          value: sys.activeUsers,
+          tone: 'success',
+          target: 'users',
+          filter: { isActive: 'true' },
+        },
+        {
+          key: 'sys-unlinked-users',
+          label: 'Chưa liên kết hồ sơ',
+          value: sys.unlinkedUsers,
+          tone: sys.unlinkedUsers > 0 ? 'warning' : 'neutral',
+          target: 'users',
+          filter: { hasEmployee: 'false' },
+        },
+      )
+    }
+    if (sys.canViewAudit) {
+      items.push({
+        key: 'sys-failed-logins',
+        label: 'Đăng nhập lỗi (24 giờ)',
+        value: sys.failedLogins24h,
+        tone: sys.failedLogins24h > 0 ? 'danger' : 'neutral',
+        target: 'audit-logs',
+        filter: { module: 'AUTH_ACCOUNT', outcome: 'FAILED' },
+      })
+    }
+    if (items.length > 0) {
+      governanceCards.push({
+        key: 'system',
+        title: 'Hệ thống & bảo mật',
+        subtitle: 'Tài khoản truy cập và sự kiện đăng nhập gần đây.',
+        icon: ShieldCheck,
+        items,
+      })
+    }
+  }
+
+  const showSecurityAlerts = Boolean(data.systemSummary?.canViewAudit && data.securityEvents.length > 0)
 
   return <div className="dashboard-page">
     <header className="dashboard-hero">
       <div>
         <p className="dashboard-eyebrow">Bàn làm việc hôm nay</p>
-        <h1>{timeGreeting()}, {data.profile.fullName}</h1>
-        <p>{profileDetails || 'Theo dõi công việc và thông tin cần ưu tiên trong ngày.'}</p>
+        <h1>Xin chào, {data.profile.fullName}</h1>
+        <p>{profileDetails || 'Theo dõi công việc, quy trình và thông tin cần ưu tiên trong ngày.'}</p>
       </div>
-      <div className="dashboard-hero-actions">
-        {data.availableViews.length > 1 && <div className="dashboard-view-switcher" role="tablist" aria-label="Góc nhìn dashboard">
-          {data.availableViews.map((view) => <button role="tab" aria-selected={view === data.activeView} className={view === data.activeView ? 'active' : ''} type="button" key={view} onClick={() => onViewChange(view)}>{viewLabels[view]}</button>)}
-        </div>}
-        {data.canCreateRequest && <button className="primary-button dashboard-create-button" type="button" onClick={() => onCreateRequest()}><FilePlus2 size={16} /> Tạo phiếu đề xuất</button>}
-      </div>
+      {data.canCreateRequest && (
+        <div className="dashboard-hero-actions">
+          <button className="primary-button dashboard-create-button" type="button" onClick={() => onCreateRequest()}>
+            <FilePlus2 size={16} aria-hidden="true" />
+            <span>Tạo phiếu mới</span>
+          </button>
+        </div>
+      )}
     </header>
 
-    <div className="dashboard-context-line"><span>{viewLabels[data.activeView]}</span><span>{data.scopeLabel}</span></div>
+    {hasPersonalSection && data.metrics.length > 0 && (
+      <section className={`dashboard-metric-grid dashboard-metric-grid-${Math.min(data.metrics.length, 4)}`} aria-label="Chỉ số cần theo dõi">
+        {data.metrics.map((metric) => (
+          <MetricCard
+            key={metric.key}
+            metric={metric}
+            onClick={canNavigateTo(metric.target) ? () => navigateToKey(metric.target, metric.filter) : undefined}
+          />
+        ))}
+      </section>
+    )}
 
-    <section className={`dashboard-metric-grid dashboard-metric-grid-${Math.min(data.metrics.length, 4)}`} aria-label="Chỉ số cần theo dõi">
-      {data.metrics.map((metric) => <MetricCard key={metric.key} metric={metric} onClick={canNavigateTo(metric.target) ? () => navigateToKey(metric.target) : undefined} />)}
-    </section>
-
-    {data.activeView === 'MY_WORK' && <div className="dashboard-work-grid">
-      <SurfaceCard className="dashboard-main-card">
-        <SectionHeader
-          title={showApprovalQueue ? 'Cần xử lý ngay' : 'Đề xuất gần đây của tôi'}
-          description={showApprovalQueue ? 'Các task đang chờ bạn xem xét, ưu tiên task đã quá hạn.' : 'Theo dõi nhanh trạng thái các phiếu bạn vừa cập nhật.'}
-          action={<button className="dashboard-text-action" type="button" onClick={() => navigateToKey(showApprovalQueue ? 'approval-inbox' : 'my-requests')}>Xem tất cả <ArrowRight size={14} /></button>}
-        />
-        {showApprovalQueue ? <div className="dashboard-action-list">{data.approvalQueue.map((task) => <button className="dashboard-action-row" type="button" key={task.id} onClick={() => onOpenApproval(task.requestId, task.id)}>
-          <span className="dashboard-row-copy"><span className="dashboard-code-line"><strong>{task.requestNo}</strong>{task.isOverdue && <span className="dashboard-overdue-badge">Quá hạn</span>}</span><b>{task.title}</b><small>{task.requester} · {task.department}</small><small>Bước hiện tại: {task.stepName}</small></span>
-          <span className="dashboard-row-meta">{task.dueAt ? <>Hạn {formatDateTime(task.dueAt, 'date-first')}</> : 'Không đặt hạn'}<ArrowRight size={16} /></span>
-        </button>)}</div> : data.recentRequests.length ? <div className="dashboard-action-list">{data.recentRequests.map((request) => <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpenRequest(request.id)}>
-          <span className="dashboard-row-copy"><strong>{request.requestNo}</strong><b>{request.title}</b><small>Cập nhật {formatDateTime(request.updatedAt, 'date-first')}</small></span>
-          <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} /><ArrowRight size={16} /></span>
-        </button>)}</div> : <EmptyState title="Chưa có đề xuất gần đây" description="Tạo phiếu mới để bắt đầu một quy trình nội bộ." />}
-      </SurfaceCard>
-
-      <div className="dashboard-side-stack">
-        <SurfaceCard className="dashboard-side-card">
-          <SectionHeader title="Biểu mẫu tạo nhanh" description="Các biểu mẫu đang được phát hành." />
-          {data.quickForms.length ? <div className="dashboard-quick-forms">{data.quickForms.map((form) => <button type="button" key={form.id} onClick={() => onCreateRequest(form.id, form.code)}><span><strong>{form.name}</strong><small>{form.code}</small></span><ArrowRight size={15} /></button>)}</div> : <EmptyState title="Chưa có biểu mẫu khả dụng" description="Chưa có gói biểu mẫu và quy trình nào đang phát hành." />}
-        </SurfaceCard>
-        {data.directReports.length > 0 && <SurfaceCard className="dashboard-side-card"><SectionHeader title="Nhân viên trực tiếp" description="Nhân sự đang báo cáo trực tiếp cho bạn." /><EmployeeList items={data.directReports} onOpen={onOpenEmployee} /></SurfaceCard>}
-      </div>
-    </div>}
-
-    {data.activeView === 'HR' && <>
-      <div className="dashboard-work-grid dashboard-hr-grid">
-        <SurfaceCard className="dashboard-main-card"><SectionHeader title="Biến động nhân sự gần đây" description="Các hồ sơ nhân viên mới được cập nhật trong phạm vi của bạn." />{data.recentEmployees.length ? <EmployeeList items={data.recentEmployees} onOpen={onOpenEmployee} /> : <EmptyState title="Chưa có biến động nhân sự" description="Chưa có hồ sơ mới trong phạm vi hiển thị." />}</SurfaceCard>
-        <SurfaceCard className="dashboard-side-card dashboard-guidance-card"><SectionHeader title="Tác nghiệp nhân sự" description="Đi thẳng đến dữ liệu cần quản lý." /><div className="dashboard-navigation-list">
-          <button type="button" onClick={() => navigateToKey('employees')}><UsersRound size={18} /><span><strong>Danh sách nhân viên</strong><small>Hồ sơ và cây phân cấp nhân sự</small></span><ArrowRight size={15} /></button>
-          <button type="button" onClick={() => navigateToKey('departments')}><Building2 size={18} /><span><strong>Cơ cấu tổ chức</strong><small>Đơn vị, phòng ban và nhân sự</small></span><ArrowRight size={15} /></button>
-        </div></SurfaceCard>
-      </div>
-      {data.analytics.length > 0 && <div className="dashboard-analytics-grid">{data.analytics.map((analytics) => <AnalyticsCard analytics={analytics} key={analytics.key} />)}</div>}
-    </>}
-
-    {data.activeView === 'SYSTEM' && <>
+    {hasPersonalSection && (
       <div className="dashboard-work-grid">
         <SurfaceCard className="dashboard-main-card">
-          <SectionHeader title="Cảnh báo bảo mật gần đây" description="Các sự kiện xác thực cần quản trị viên chú ý." action={<button className="dashboard-text-action" type="button" onClick={() => navigateToKey('audit-logs')}>Mở nhật ký <ArrowRight size={14} /></button>} />
-          {data.securityEvents.length ? <div className="dashboard-action-list">{data.securityEvents.map((event) => <button className="dashboard-action-row" type="button" key={event.id} onClick={() => navigateToKey('audit-logs')}>
-            <span className="dashboard-security-icon"><ShieldAlert size={17} /></span><span className="dashboard-row-copy"><strong>{event.actor}</strong><b>{event.description}</b><small>{event.action}{event.ipAddress ? ` · ${event.ipAddress}` : ''}</small></span><span className="dashboard-row-meta">{formatDateTime(event.occurredAt, 'date-first')}<ArrowRight size={16} /></span>
-          </button>)}</div> : <EmptyState title="Không có cảnh báo bảo mật gần đây" description="Chưa ghi nhận sự kiện đăng nhập bất thường trong phạm vi hiển thị." />}
+          <SectionHeader
+            title="Theo dõi phiếu"
+            description={activeWorkTab === 'APPROVALS' ? 'Các phiếu đang chờ bạn phê duyệt, ưu tiên phiếu quá hạn.' : 'Các phiếu do bạn gửi và cập nhật gần đây.'}
+            action={<div className="dashboard-main-actions">
+              {hasApprovalScope && (
+                <div className="dashboard-card-tabs" role="tablist" aria-label="Danh sách theo dõi phiếu">
+                  <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => setMyWorkTab('APPROVALS')}>Chờ tôi duyệt</button>
+                  <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu gần đây của tôi</button>
+                </div>
+              )}
+              {canNavigateTo(activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests') && (
+                <button
+                  className="dashboard-text-action"
+                  type="button"
+                  onClick={() => navigateToKey(
+                    activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests',
+                    activeWorkTab === 'APPROVALS' ? { scope: 'pending' } : undefined,
+                  )}
+                >
+                  Xem tất cả <ArrowRight size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>}
+          />
+          {activeWorkTab === 'APPROVALS' ? (
+            data.approvalQueue.length ? <div className="dashboard-action-list">{data.approvalQueue.map((task) => <button className="dashboard-action-row" type="button" key={task.id} onClick={() => onOpenApproval(task.requestId, task.id)}>
+              <span className="dashboard-row-copy"><span className="dashboard-code-line"><strong>{task.requestNo}</strong>{task.isOverdue && <span className="dashboard-overdue-badge">Quá hạn</span>}</span><b>{task.title}</b><small>{task.requester} · {task.department}</small><small>Bước hiện tại: {task.stepName}</small></span>
+              <span className="dashboard-row-meta">{task.dueAt ? <>Hạn {formatDateTime(task.dueAt, 'date-first')}</> : 'Không đặt hạn'}<ArrowRight size={16} aria-hidden="true" /></span>
+            </button>)}</div> : <EmptyState title="Không có phiếu nào đang chờ bạn duyệt" description="Các phiếu mới gửi tới lượt bạn xử lý sẽ xuất hiện tại đây." />
+          ) : (
+            data.recentRequests.length ? <div className="dashboard-action-list">{data.recentRequests.map((request) => <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpenRequest(request.id)}>
+              <span className="dashboard-row-copy"><strong>{request.requestNo}</strong><b>{request.title}</b><small>{request.currentStepName ? `Bước hiện tại: ${request.currentStepName} · ` : ''}Cập nhật {formatDateTime(request.updatedAt, 'date-first')}</small></span>
+              <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} /><ArrowRight size={16} aria-hidden="true" /></span>
+            </button>)}</div> : <EmptyState title="Chưa có phiếu gần đây" description="Tạo phiếu mới để bắt đầu một quy trình nội bộ." />
+          )}
         </SurfaceCard>
-        <SurfaceCard className="dashboard-side-card"><SectionHeader title="Trạng thái phân hệ" description="Tình trạng bật/tắt trong không gian làm việc." action={<button className="dashboard-text-action" type="button" onClick={() => navigateToKey('workspace-modules')}>Quản lý</button>} />
-          {data.workspaceModules.length ? <div className="dashboard-module-list">{data.workspaceModules.slice(0, 8).map((module) => <div key={module.key}><span><strong>{module.name}</strong><small>{module.key}</small></span><span className={module.isEnabled ? 'dashboard-module-status enabled' : 'dashboard-module-status'}>{module.isEnabled ? 'Đang bật' : 'Đang tắt'}</span></div>)}</div> : <EmptyState title="Chưa có dữ liệu phân hệ" description="Bạn chưa có quyền xem hoặc chưa có phân hệ được cấu hình." />}
-        </SurfaceCard>
+
+        <div className="dashboard-side-stack">
+          <SurfaceCard className="dashboard-side-card">
+            <SectionHeader title="Biểu mẫu tạo nhanh" description="Khởi tạo nhanh các biểu mẫu đang phát hành." />
+            {data.quickForms.length ? <div className="dashboard-quick-forms">{data.quickForms.map((form) => {
+              const categoryLabel = formatFormCategory(form.category)
+              return <button type="button" key={form.id} onClick={() => onCreateRequest(form.id)}>
+                <span>
+                  <span className="dashboard-quick-form-title">
+                    <strong>{form.name}</strong>
+                    {categoryLabel && <span className="dashboard-quick-form-tag">{categoryLabel}</span>}
+                  </span>
+                  <small className="dashboard-quick-form-desc">{form.description || 'Khởi tạo phiếu mới'}</small>
+                </span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </button>
+            })}</div> : <EmptyState title="Chưa có biểu mẫu khả dụng" description="Chưa có gói biểu mẫu và quy trình nào đang phát hành." />}
+          </SurfaceCard>
+
+          {data.directReports.length > 0 && (
+            <SurfaceCard className="dashboard-side-card">
+              <SectionHeader
+                title="Nhân viên trực tiếp"
+                description="Nhân sự đang báo cáo trực tiếp cho bạn."
+                action={canNavigateTo('employees') ? (
+                  <button className="dashboard-text-action" type="button" onClick={() => navigateToKey('employees')}>
+                    Xem tất cả ({data.directReportsTotal ?? data.directReports.length}) <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                ) : undefined}
+              />
+              <EmployeeList items={data.directReports.slice(0, 3)} onOpen={onOpenEmployee} />
+            </SurfaceCard>
+          )}
+        </div>
       </div>
-      {data.analytics.length > 0 && <div className="dashboard-analytics-grid dashboard-analytics-grid-single">{data.analytics.map((analytics) => <AnalyticsCard analytics={analytics} key={analytics.key} />)}</div>}
-    </>}
+    )}
+
+    {(governanceCards.length > 0 || showSecurityAlerts) && (
+      <section className="dashboard-governance-section" aria-label="Tổng quan quản trị">
+        <div className="dashboard-governance-section-title">
+          <h2>Tổng quan quản trị</h2>
+          <p>Số liệu vận hành quy trình, nhân sự và an toàn hệ thống theo phạm vi quyền của bạn.</p>
+        </div>
+
+        {governanceCards.length > 0 && (
+          <div className={`dashboard-governance-grid dashboard-governance-grid-${Math.min(governanceCards.length, 3)}`}>
+            {governanceCards.map((card) => (
+              <GovernanceCard
+                key={card.key}
+                title={card.title}
+                subtitle={card.subtitle}
+                icon={card.icon}
+                items={card.items}
+                canNavigateTo={canNavigateTo}
+                onNavigate={navigateToKey}
+              />
+            ))}
+          </div>
+        )}
+
+        {showSecurityAlerts && (
+          <SurfaceCard className="dashboard-main-card">
+            <SectionHeader
+              title="Cảnh báo bảo mật gần đây"
+              description="Các sự kiện đăng nhập bất thường trong 7 ngày gần nhất."
+              action={canNavigateTo('audit-logs') ? (
+                <button
+                  className="dashboard-text-action"
+                  type="button"
+                  onClick={() => navigateToKey('audit-logs', { module: 'AUTH_ACCOUNT', outcome: 'FAILED' })}
+                >
+                  Mở nhật ký <ArrowRight size={14} aria-hidden="true" />
+                </button>
+              ) : undefined}
+            />
+            <div className="dashboard-action-list">
+              {data.securityEvents.map((event) => {
+                const target = event.target ?? (event.actor && event.actor !== 'Hệ thống' && event.actor !== 'Không rõ tài khoản' ? event.actor : undefined)
+                return <button
+                  className="dashboard-action-row"
+                  type="button"
+                  key={event.id}
+                  onClick={() => navigateToKey('audit-logs', { module: 'AUTH_ACCOUNT', outcome: 'FAILED' })}
+                >
+                  <span className="dashboard-security-icon"><ShieldAlert size={17} aria-hidden="true" /></span>
+                  <span className="dashboard-row-copy">
+                    <b>{formatSecurityEventTitle(event.action, target)}</b>
+                    <small>{formatSecurityEventMeta(event.action, event.actor, target)}</small>
+                  </span>
+                  <span className="dashboard-row-meta">
+                    {formatDateTime(event.occurredAt, 'date-first')}
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </span>
+                </button>
+              })}
+            </div>
+          </SurfaceCard>
+        )}
+      </section>
+    )}
+
+    {!hasPersonalSection && governanceCards.length === 0 && !showSecurityAlerts && (
+      <SurfaceCard>
+        <EmptyState title="Chưa có dữ liệu hiển thị" description="Liên hệ quản trị viên để được cấp quyền truy cập phân hệ phù hợp." />
+      </SurfaceCard>
+    )}
   </div>
 }

@@ -22,7 +22,7 @@ export function extractLeaveDeductionConfig(
   return {
     enabled: true,
     ...(fieldKey ? { fieldKey } : {}),
-    allowNegative: config.allowNegative === true,
+    allowNegative: false,
   };
 }
 
@@ -42,7 +42,7 @@ export function extractEffectiveLeaveDeductionConfig(
         return {
           enabled: true,
           fieldKey,
-          allowNegative: actionConfig.allowNegative === true,
+          allowNegative: false,
         };
       }
     }

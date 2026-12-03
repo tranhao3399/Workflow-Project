@@ -4,7 +4,7 @@ import { Model } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
-import { PERMISSION_KEYS } from '../roles/permission-registry.js';
+import { APPROVAL_HANDLE_PERMISSION, PERMISSION_KEYS } from '../roles/permission-registry.js';
 import { UpdateWorkspaceModuleDto } from './dto/update-workspace-module.dto.js';
 import { WorkspaceModuleGroup } from './enums/workspace-module-group.enum.js';
 import { WorkspaceModule } from './schemas/workspace-module.schema.js';
@@ -12,11 +12,11 @@ import { WorkspaceModule } from './schemas/workspace-module.schema.js';
 type WorkspaceModuleSeed = Pick<WorkspaceModule, 'moduleKey' | 'name' | 'path' | 'icon' | 'groupKey' | 'sortOrder' | 'isEnabled' | 'requiredPermission' | 'isCore'>;
 
 const SEEDS: WorkspaceModuleSeed[] = [
-  { moduleKey: 'DASHBOARD', name: 'Tổng quan', path: '/overview', icon: 'layout-dashboard', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 10, isEnabled: true, requiredPermission: 'DASHBOARD.VIEW', isCore: true },
-  { moduleKey: 'MY_REQUESTS', name: 'Phiếu của tôi', path: '/my-requests', icon: 'file-text', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 20, isEnabled: true, requiredPermission: 'REQUESTS.VIEW_OWN', isCore: false },
-  { moduleKey: 'APPROVAL_INBOX', name: 'Chờ phê duyệt', path: '/approval-inbox', icon: 'check-square', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 30, isEnabled: true, requiredPermission: 'APPROVALS.VIEW_ASSIGNED', isCore: false },
+  { moduleKey: 'DASHBOARD', name: 'Tổng quan', path: '/overview', icon: 'layout-dashboard', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 10, isEnabled: true, isCore: true },
+  { moduleKey: 'MY_REQUESTS', name: 'Phiếu của tôi', path: '/my-requests', icon: 'file-text', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 20, isEnabled: true, isCore: false },
+  { moduleKey: 'APPROVAL_INBOX', name: 'Chờ phê duyệt', path: '/approval-inbox', icon: 'check-square', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 30, isEnabled: true, requiredPermission: APPROVAL_HANDLE_PERMISSION, isCore: false },
   { moduleKey: 'FORM_BUILDER', name: 'Quản lý biểu mẫu', path: '/form-builder', icon: 'file-pen-line', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 40, isEnabled: true, requiredPermission: 'FORM_BUILDER.VIEW', isCore: false },
-  { moduleKey: 'WORKFLOW_BUILDER', name: 'Workflow Builder', path: '/workflow-builder', icon: 'git-branch', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 50, isEnabled: true, requiredPermission: 'WORKFLOW_BUILDER.VIEW', isCore: false },
+  { moduleKey: 'WORKFLOW_BUILDER', name: 'Quản lý quy trình', path: '/workflow-builder', icon: 'git-branch', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 50, isEnabled: true, requiredPermission: 'WORKFLOW_BUILDER.VIEW', isCore: false },
   { moduleKey: 'EMPLOYEES', name: 'Nhân viên', path: '/employees', icon: 'contact-round', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 10, isEnabled: true, requiredPermission: 'EMPLOYEE.VIEW', isCore: false },
   { moduleKey: 'DEPARTMENTS', name: 'Phòng ban', path: '/departments', icon: 'building-2', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 15, isEnabled: true, requiredPermission: 'DEPARTMENT.VIEW', isCore: false },
   { moduleKey: 'JOB_TITLES', name: 'Chức danh', path: '/job-titles', icon: 'briefcase-business', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 16, isEnabled: true, requiredPermission: 'JOB_TITLE.VIEW', isCore: false },
@@ -35,18 +35,32 @@ export class WorkspaceModulesService implements OnModuleInit {
 
   async onModuleInit() {
     for (const seed of SEEDS) {
-      if (!PERMISSION_KEYS.has(seed.requiredPermission)) throw new Error(`Workspace permission is not registered: ${seed.requiredPermission}`);
+      if (seed.requiredPermission && !PERMISSION_KEYS.has(seed.requiredPermission)) {
+        throw new Error(`Workspace permission is not registered: ${seed.requiredPermission}`);
+      }
       const { isEnabled, ...metadata } = seed;
       await this.modules.updateOne(
         { moduleKey: seed.moduleKey },
-        { $set: metadata, $setOnInsert: { isEnabled } },
+        {
+          $set: metadata,
+          ...(seed.requiredPermission ? {} : { $unset: { requiredPermission: 1 } }),
+          $setOnInsert: { isEnabled },
+        },
         { upsert: true, runValidators: true },
       ).exec();
     }
   }
 
   async findEnabled(permissionKeys: readonly string[]) {
-    return this.modules.find({ isEnabled: true, requiredPermission: { $in: permissionKeys } })
+    return this.modules.find({
+      isEnabled: true,
+      $or: [
+        { requiredPermission: { $exists: false } },
+        { requiredPermission: null },
+        { requiredPermission: '' },
+        { requiredPermission: { $in: permissionKeys } },
+      ],
+    })
       .sort({ groupKey: 1, sortOrder: 1, name: 1 }).lean().exec();
   }
 

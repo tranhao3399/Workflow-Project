@@ -129,7 +129,7 @@ function tokenizeFormula(expression: string): { tokens?: Token[]; error?: string
   return { tokens }
 }
 
-export function parseFormulaExpression(rawExpression: string): FormulaParseResult {
+function parseFormulaExpression(rawExpression: string): FormulaParseResult {
   const trimmed = rawExpression.trim()
   if (!trimmed) {
     return { error: 'Công thức tính toán không được để trống.' }
@@ -898,58 +898,10 @@ function evalAst(
 
 function normalizeNumericResult(raw: number, targetType: 'NUMBER' | 'CURRENCY'): number {
   if (!Number.isFinite(raw)) return 0
-  const clamped = Math.max(0, raw)
-  if (targetType === 'CURRENCY') {
-    return Math.round(clamped)
-  }
-  return Math.round(clamped * 10000) / 10000
-}
-
-export function describeFormulaHumanReadable(
-  formula: string | undefined,
-  allFields: readonly FormField[],
-  currentTableField?: FormField,
-): string | undefined {
-  if (!formula || !formula.trim()) return undefined
-  const parsed = parseFormulaExpression(formula)
-  if (parsed.error || !parsed.ast) return undefined
-
-  const fieldsByKey = new Map(allFields.map((f) => [f.key, f]))
-  const currentColsByKey = new Map(
-    (currentTableField?.tableConfig?.columns ?? []).map((c) => [c.key, c]),
-  )
-
-  function render(node: FormulaAstNode, parentPrecedence = 0): string {
-    if (node.kind === 'NUMBER') return String(node.value)
-    if (node.kind === 'UNARY') {
-      return `${node.operator}${render(node.operand, 3)}`
-    }
-    if (node.kind === 'BINARY') {
-      const prec = node.operator === '*' || node.operator === '/' ? 2 : 1
-      const opSymbol = node.operator === '*' ? '×' : node.operator === '/' ? '÷' : node.operator
-      const leftStr = render(node.left, prec)
-      const rightStr = render(node.right, prec + (node.operator === '-' || node.operator === '/' ? 0.5 : 0))
-      const combined = `${leftStr} ${opSymbol} ${rightStr}`
-      return prec < parentPrecedence ? `(${combined})` : combined
-    }
-    if (node.kind === 'REF') {
-      const col = currentColsByKey.get(node.key)
-      if (col) return `[${col.label || node.key}]`
-      const field = fieldsByKey.get(node.key)
-      if (field) return `[${field.label || node.key}]`
-      return `[${node.key}]`
-    }
-    if (node.kind === 'SUM') {
-      const table = fieldsByKey.get(node.tableKey)
-      const col = table?.tableConfig?.columns.find((c) => c.key === node.columnKey)
-      const tableLabel = table?.label || node.tableKey
-      const colLabel = col?.label || node.columnKey
-      return `Tổng cột [${tableLabel} → ${colLabel}]`
-    }
-    return ''
-  }
-
-  return `= ${render(parsed.ast)}`
+  const rounded = targetType === 'CURRENCY'
+    ? Math.round(raw)
+    : Math.round(raw * 10000) / 10000
+  return Object.is(rounded, -0) ? 0 : rounded
 }
 
 export function replaceFieldKeyInFormula(

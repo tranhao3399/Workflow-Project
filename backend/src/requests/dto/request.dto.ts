@@ -1,5 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
@@ -25,34 +26,54 @@ export class RequestIdParamDto {
   id: string;
 }
 
-export class CreateRequestDto {
-  @ApiProperty({ description: 'MongoDB ObjectId của Form Definition đang PUBLISHED.' })
+export class ComposeRequestParamDto {
+  @ApiProperty({ example: '66d0f0b74d5b5d4e65e75123' })
   @IsMongoId()
   formDefinitionId: string;
 }
 
-export class UpdateRequestDto {
-  @ApiPropertyOptional({ maxLength: 300 })
+export class CreateRequestDto {
+  @ApiProperty({ description: 'MongoDB ObjectId của Form Definition đang PUBLISHED.' })
+  @IsMongoId()
+  formDefinitionId: string;
+
+  @ApiPropertyOptional({ maxLength: 150 })
   @IsOptional()
   @Transform(trim)
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(300)
+  @IsString({ message: 'Tiêu đề phiếu phải là chuỗi ký tự.' })
+  @IsNotEmpty({ message: 'Tiêu đề phiếu không được để trống.' })
+  @MaxLength(150, { message: 'Tiêu đề phiếu không được vượt quá 150 ký tự.' })
   title?: string;
 
   @ApiPropertyOptional({ type: 'object', additionalProperties: true })
   @IsOptional()
   @IsObject()
   formData?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: 'Tạo và gửi phiếu duyệt ngay trong cùng một transaction.' })
+  @IsOptional()
+  @IsBoolean()
+  submit?: boolean;
 }
 
-export class RequestReasonDto {
-  @ApiProperty({ maxLength: 1000, example: 'Không còn nhu cầu xử lý phiếu này.' })
+export class UpdateRequestDto {
+  @ApiPropertyOptional({ maxLength: 150 })
+  @IsOptional()
   @Transform(trim)
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(1000)
-  reason: string;
+  @IsString({ message: 'Tiêu đề phiếu phải là chuỗi ký tự.' })
+  @IsNotEmpty({ message: 'Tiêu đề phiếu không được để trống.' })
+  @MaxLength(150, { message: 'Tiêu đề phiếu không được vượt quá 150 ký tự.' })
+  title?: string;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
+  @IsOptional()
+  @IsObject()
+  formData?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ description: 'Tạo và gửi phiếu duyệt ngay trong cùng một transaction.' })
+  @IsOptional()
+  @IsBoolean()
+  submit?: boolean;
 }
 
 export class RequestCommentDto {
@@ -146,11 +167,9 @@ export class RequestAvailableActionsDto {
   @ApiProperty() canEdit: boolean;
   @ApiProperty() canSubmit: boolean;
   @ApiProperty() canResubmit: boolean;
-  @ApiProperty() canCancel: boolean;
   @ApiProperty() canApprove: boolean;
   @ApiProperty() canReject: boolean;
   @ApiProperty() canRequestRevision: boolean;
-  @ApiProperty() canVoid: boolean;
   @ApiProperty() canDelete: boolean;
   @ApiProperty() canRecreate: boolean;
 }

@@ -3,6 +3,7 @@ import { getWorkspaceModules, updateWorkspaceModule } from '../services/workspac
 import type { WorkspaceModule } from '../types/workspace-modules'
 import { normalizeSearchText } from '../utils/formatters'
 import { EmptyState, ErrorState, LoadingState } from './DataStates'
+import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
 import { FilterSelect } from './ui/FilterSelect'
 import { ListToolbar } from './ui/ListToolbar'
@@ -18,7 +19,11 @@ type GroupFilter = 'ALL' | 'WORKSPACE' | 'ADMIN'
 type PageSize = 10 | 20 | 50
 const pageSizes: PageSize[] = [10, 20, 50]
 
-export function WorkspaceModulesPage() {
+interface WorkspaceModulesPageProps {
+  canUpdate: boolean
+}
+
+export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
   const [modules, setModules] = useState<WorkspaceModule[]>([])
   const [savedEnabled, setSavedEnabled] = useState<Record<string, boolean>>({})
   const [isLoading, setIsLoading] = useState(true)
@@ -29,6 +34,8 @@ export function WorkspaceModulesPage() {
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('ALL')
+  const [isFilterOpen, setIsFilterOpen] = useState(false)
+  const [isGroupSelectOpen, setIsGroupSelectOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState<PageSize>(20)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -82,17 +89,26 @@ export function WorkspaceModulesPage() {
     setModules((current) => current.map((module) => module.moduleKey === moduleKey ? { ...module, isEnabled } : module))
   }
 
+  const activeFilterCount = Number(groupFilter !== 'ALL')
+
+  function resetFilters() {
+    setGroupFilter('ALL')
+    setIsGroupSelectOpen(false)
+    setPage(1)
+  }
+
   function handleRefresh() {
     setSearchInput('')
     setSearchQuery('')
     setGroupFilter('ALL')
+    setIsGroupSelectOpen(false)
     setPage(1)
     setIsLoading(true)
     setReloadVersion((v) => v + 1)
   }
 
   async function saveChanges() {
-    if (!changedModules.length) return
+    if (!canUpdate || !changedModules.length) return
     setIsSaving(true)
     try {
       const saved = await Promise.all(changedModules.map((module) => updateWorkspaceModule(module.moduleKey, { isEnabled: module.isEnabled })))
@@ -117,7 +133,7 @@ export function WorkspaceModulesPage() {
   const rangeEnd = Math.min(currentPage * pageSize, filteredModules.length)
 
   return <>
-    <PageHeader title="Quản lý không gian làm việc" actions={<button className="primary-button compact-button" type="button" disabled={isSaving || !changedModules.length} onClick={() => void saveChanges()}>{isSaving ? 'Đang lưu...' : `Lưu thay đổi${changedModules.length ? ` (${changedModules.length})` : ''}`}</button>} />
+    <PageHeader title="Quản lý không gian làm việc" actions={canUpdate ? <button className="primary-button compact-button" type="button" disabled={isSaving || !changedModules.length} onClick={() => void saveChanges()}>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</button> : undefined} />
     <SurfaceCard className="admin-section workspace-modules-section">
       <ListToolbar>
         <div className="catalog-toolbar-main">
@@ -143,18 +159,18 @@ export function WorkspaceModulesPage() {
                 )}
               </span>
             </label>
-            <div className="catalog-group-filter" style={{ minWidth: 200 }}>
-              <FilterSelect
-                ariaLabel="Lọc theo nhóm module"
-                value={groupFilter}
-                options={[
-                  { value: 'ALL', label: 'Tất cả nhóm' },
-                  { value: 'WORKSPACE', label: 'Không gian làm việc' },
-                  { value: 'ADMIN', label: 'Quản trị' },
-                ]}
-                onChange={(value) => { setGroupFilter(value as GroupFilter); setPage(1) }}
-              />
-            </div>
+            <button
+              className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'}
+              type="button"
+              aria-expanded={isFilterOpen}
+              onClick={() => { setIsFilterOpen((open) => !open); setIsGroupSelectOpen(false) }}
+            >
+              <svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} />
+              </svg>
+              <span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>
+              {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
+            </button>
             <button
               className="secondary-button catalog-refresh-button"
               type="button"
@@ -165,6 +181,34 @@ export function WorkspaceModulesPage() {
               {isLoading ? 'Đang làm mới...' : 'Làm mới'}
             </button>
           </div>
+          <AdvancedFilterPanel id="workspace-modules-filters" label="Bộ lọc không gian làm việc" isOpen={isFilterOpen}>
+            <div className="advanced-filter-content">
+              <div className="advanced-filter-fields">
+                <label>
+                  <span>Nhóm phân hệ</span>
+                  <FilterSelect
+                    ariaLabel="Lọc theo nhóm module"
+                    value={groupFilter}
+                    options={[
+                      { value: 'ALL', label: 'Tất cả nhóm' },
+                      { value: 'WORKSPACE', label: 'Không gian làm việc' },
+                      { value: 'ADMIN', label: 'Quản trị' },
+                    ]}
+                    isOpen={isGroupSelectOpen}
+                    onOpenChange={setIsGroupSelectOpen}
+                    onChange={(value) => { setGroupFilter(value as GroupFilter); setPage(1) }}
+                  />
+                </label>
+              </div>
+              {activeFilterCount > 0 && (
+                <div className="advanced-filter-actions">
+                  <button className="secondary-button compact-button" type="button" onClick={resetFilters}>
+                    Xóa bộ lọc
+                  </button>
+                </div>
+              )}
+            </div>
+          </AdvancedFilterPanel>
         </div>
       </ListToolbar>
       <DataTable className="workspace-modules-table" fixedLayout>
@@ -177,7 +221,7 @@ export function WorkspaceModulesPage() {
               <td><strong>{module.moduleKey === 'FORM_BUILDER' ? 'Quản lý biểu mẫu' : module.name}</strong><span className="cell-subtitle">{module.moduleKey}</span></td>
               <td>{module.groupKey === 'ADMIN' ? 'Quản trị' : 'Không gian làm việc'}</td>
               <td><span className="module-path">{module.path}</span></td>
-              <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>
+              <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={!canUpdate || isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>
             </tr>)
           )}
         </tbody>

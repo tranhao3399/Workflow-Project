@@ -1,9 +1,9 @@
 import type {
+  FormBuilderReferenceData,
   FormCategory,
   FormDefinition,
   FormGroup,
   FormDefinitionFilter,
-  DynamicFormValidationResult,
   FormField,
   FormSettings,
   PaginatedResponse,
@@ -50,7 +50,7 @@ export interface CreateFormGroupInput {
   sortOrder?: number
 }
 
-export type UpdateFormGroupInput = Partial<Omit<CreateFormGroupInput, 'code'>>
+export type UpdateFormGroupInput = Partial<CreateFormGroupInput>
 
 export function listFormDefinitions(filter: FormDefinitionFilter = {}): Promise<PaginatedResponse<FormDefinition>> {
   return apiClient(withQuery('/form-definitions', filter))
@@ -72,6 +72,10 @@ export async function getFormDefinition(id: string): Promise<FormDefinition> {
   return (await apiClient<ApiDataResponse<FormDefinition>>(`/form-definitions/${encodeURIComponent(id)}`)).data
 }
 
+export function getFormBuilderReferenceData(): Promise<FormBuilderReferenceData> {
+  return apiClient<FormBuilderReferenceData>('/form-definitions/reference-data')
+}
+
 export async function createFormDefinition(input: CreateFormDefinitionInput): Promise<FormDefinition> {
   return (await apiClient<ApiDataResponse<FormDefinition>>('/form-definitions', {
     method: 'POST',
@@ -86,17 +90,16 @@ export async function updateFormDefinition(id: string, input: UpdateFormDefiniti
   })).data
 }
 
-export async function validateDynamicForm(id: string, formData: Record<string, unknown>): Promise<DynamicFormValidationResult> {
-  return (await apiClient<ApiDataResponse<DynamicFormValidationResult>>(`/form-definitions/${encodeURIComponent(id)}/validate`, {
-    method: 'POST',
-    body: JSON.stringify({ formData }),
-  })).data
-}
-
 export async function cloneFormDefinition(id: string, input: CloneFormDefinitionInput = {}): Promise<FormDefinition> {
   return (await apiClient<ApiDataResponse<FormDefinition>>(`/form-definitions/${encodeURIComponent(id)}/clone`, {
     method: 'POST',
     body: JSON.stringify(input),
+  })).data
+}
+
+export async function revertFormDefinitionToDraft(id: string): Promise<FormDefinition> {
+  return (await apiClient<ApiDataResponse<FormDefinition>>(`/form-definitions/${encodeURIComponent(id)}/revert-to-draft`, {
+    method: 'POST',
   })).data
 }
 
@@ -113,15 +116,38 @@ export async function deleteFormDefinition(id: string): Promise<{ id: string }> 
   })).data
 }
 
-export async function assignFormDefinitionGroup(id: string, groupId: string): Promise<void> {
-  await apiClient(`/form-definitions/${encodeURIComponent(id)}/group`, {
-    method: 'PATCH',
-    body: JSON.stringify({ groupId }),
-  })
-}
-
 export async function listFormGroups(): Promise<FormGroup[]> {
   return (await apiClient<ApiDataResponse<FormGroup[]>>('/form-groups')).data
+}
+
+export async function getFormGroup(id: string): Promise<FormGroup> {
+  return (await apiClient<ApiDataResponse<FormGroup>>(`/form-groups/${encodeURIComponent(id)}`)).data
+}
+
+export interface FormGroupAuditLog {
+  _id?: string
+  id?: string
+  occurredAt: string
+  actor?: {
+    userId?: string
+    fullName?: string
+    employeeCode?: string
+    email?: string
+  }
+  action: string
+  changes?: {
+    before?: Record<string, unknown>
+    after?: Record<string, unknown>
+  }
+}
+
+export async function getFormGroupAuditLogs(groupId: string): Promise<FormGroupAuditLog[]> {
+  const response = await apiClient<{ data: FormGroupAuditLog[] }>(
+    `/audit-logs?resourceType=FORM_GROUP&resourceId=${encodeURIComponent(groupId)}&page=1&limit=100`,
+  )
+  return response.data
+    .filter((event) => ['FORM_GROUP.CREATED', 'FORM_GROUP.UPDATED'].includes(event.action))
+    .sort((left, right) => new Date(right.occurredAt).getTime() - new Date(left.occurredAt).getTime())
 }
 
 export async function createFormGroup(input: CreateFormGroupInput): Promise<FormGroup> {
