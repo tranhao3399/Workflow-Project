@@ -37,7 +37,6 @@ import {
   isOrganizationParentRequired,
   MODERN_ORGANIZATION_UNIT_TYPES,
   ORGANIZATION_UNIT_TYPE_LABELS,
-  ORGANIZATION_UNIT_TYPE_TONES,
 } from '../utils/organization-tree';
 import { ErrorState, LoadingState } from './DataStates';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -942,11 +941,7 @@ export function DepartmentDetailPage({
               />
             ) : (
               <span className="department-info-value">
-                <span
-                  className={`organization-unit-type-badge is-${ORGANIZATION_UNIT_TYPE_TONES[department.unitType]}`}
-                >
-                  {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
-                </span>
+                {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
               </span>
             )}
           </div>

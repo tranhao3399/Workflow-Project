@@ -68,6 +68,7 @@ export function TopBar({
   const [isMarkingAll, setIsMarkingAll] = useState(false)
   const [isSearchFocused, setIsSearchFocused] = useState(false)
   const [activeResultIndex, setActiveResultIndex] = useState(0)
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const searchContainerRef = useRef<HTMLDivElement>(null)
   const accountMenuRef = useRef<HTMLDivElement>(null)
@@ -263,7 +264,12 @@ export function TopBar({
             onClick={() => setIsAccountOpen((current) => !current)}
           >
             <span className="header-avatar" aria-hidden="true">
-              {user.avatarUrl ? <img src={resolveApiAssetUrl(user.avatarUrl)} alt="" /> : firstInitial(user.fullName)}
+              {(() => {
+                const avatarSrc = user.avatarUrl ? resolveApiAssetUrl(user.avatarUrl) : null
+                return avatarSrc && failedAvatarSrc !== avatarSrc
+                  ? <img src={avatarSrc} alt="" onError={() => setFailedAvatarSrc(avatarSrc)} />
+                  : firstInitial(user.fullName)
+              })()}
             </span>
             <span className="account-summary">
               <strong>{user.fullName}</strong>

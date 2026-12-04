@@ -100,6 +100,75 @@ export class MailService {
     actorName?: string,
   ): Promise<{ sent: boolean; message: string }> {
     const brand = this.brandTitle();
+    const sentAt = new Intl.DateTimeFormat('vi-VN', {
+      dateStyle: 'short',
+      timeStyle: 'medium',
+    }).format(new Date());
+    const message = {
+      to: toEmail,
+      subject: `[${brand}] Email kiểm tra cấu hình gửi thư`,
+      text: `Xin chào${actorName ? ` ${actorName}` : ''},\n\nĐây là email kiểm tra kết nối gửi thư từ hệ thống ${brand} lúc ${sentAt}.\nKết nối máy chủ gửi thư đang hoạt động bình thường.`,
+      html: `
+<div style="margin:0;padding:24px 16px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+    <tr>
+      <td style="padding:18px 24px;background-color:#0f172a;color:#ffffff;">
+        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;font-weight:700;">${escapeHtml(brand)}</div>
+        <div style="margin-top:4px;font-size:17px;font-weight:700;">Kiểm tra kết nối gửi Email</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">
+        <p style="margin:0 0 12px;">Xin chào${actorName ? ` <strong>${escapeHtml(actorName)}</strong>` : ''},</p>
+        <p style="margin:0 0 14px;">Email này xác nhận cấu hình gửi thư trên hệ thống <strong>${escapeHtml(brand)}</strong> đã kết nối và gửi thư thành công.</p>
+        <p style="margin:0;color:#64748b;font-size:12.5px;">Thời gian kiểm tra: ${escapeHtml(sentAt)}</p>
+      </td>
+    </tr>
+  </table>
+</div>`.trim(),
+    };
+
+    const webhookUrl = this.resolveWebhookUrl();
+    if (webhookUrl) {
+      try {
+        await this.sendViaWebhook(webhookUrl, message);
+        return {
+          sent: true,
+          message: `Đã gửi email kiểm tra thành công tới ${toEmail} qua Mail Webhook.`,
+        };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Kết nối Mail Webhook thất bại.';
+        return {
+          sent: false,
+          message: `Không thể gửi email qua Mail Webhook: ${detail}`,
+        };
+      }
+    }
+
+    const brevoApiKey = this.resolveBrevoApiKey();
+    if (brevoApiKey) {
+      const sender = this.resolveBrevoSender();
+      if (!sender) {
+        return {
+          sent: false,
+          message: 'Chưa cấu hình email người gửi (MAIL_FROM hoặc Email gửi) cho Brevo.',
+        };
+      }
+      try {
+        await this.sendViaBrevo(brevoApiKey, sender, message);
+        return {
+          sent: true,
+          message: `Đã gửi email kiểm tra thành công tới ${toEmail} qua Brevo.`,
+        };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Kết nối Brevo API thất bại.';
+        return {
+          sent: false,
+          message: `Không thể gửi email qua Brevo: ${detail}`,
+        };
+      }
+    }
+
     const transporter = this.getTransporter();
     const from = this.resolveFromAddress();
     if (!transporter || !from) {
@@ -109,36 +178,8 @@ export class MailService {
       };
     }
 
-    const sentAt = new Intl.DateTimeFormat('vi-VN', {
-      dateStyle: 'short',
-      timeStyle: 'medium',
-    }).format(new Date());
-
     try {
-      await transporter.sendMail({
-        from,
-        to: toEmail,
-        subject: `[${brand}] Email kiểm tra cấu hình SMTP`,
-        text: `Xin chào${actorName ? ` ${actorName}` : ''},\n\nĐây là email kiểm tra kết nối SMTP được gửi từ hệ thống ${brand} lúc ${sentAt}.\nKết nối máy chủ gửi thư đang hoạt động bình thường.`,
-        html: `
-<div style="margin:0;padding:24px 16px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
-  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-    <tr>
-      <td style="padding:18px 24px;background-color:#0f172a;color:#ffffff;">
-        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#94a3b8;font-weight:700;">${escapeHtml(brand)}</div>
-        <div style="margin-top:4px;font-size:17px;font-weight:700;">Kiểm tra kết nối máy chủ Email (SMTP)</div>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:22px 24px;font-size:14px;line-height:1.6;color:#334155;">
-        <p style="margin:0 0 12px;">Xin chào${actorName ? ` <strong>${escapeHtml(actorName)}</strong>` : ''},</p>
-        <p style="margin:0 0 14px;">Email này xác nhận cấu hình SMTP trên hệ thống <strong>${escapeHtml(brand)}</strong> đã kết nối và gửi thư thành công.</p>
-        <p style="margin:0;color:#64748b;font-size:12.5px;">Thời gian kiểm tra: ${escapeHtml(sentAt)}</p>
-      </td>
-    </tr>
-  </table>
-</div>`.trim(),
-      });
+      await transporter.sendMail({ from, ...message });
       return {
         sent: true,
         message: `Đã gửi email kiểm tra thành công tới ${toEmail}.`,
@@ -443,10 +484,59 @@ export class MailService {
     return `"${emailSettings.fromName.trim().replaceAll('"', '')}" <${rawFrom}>`;
   }
 
+  private resolveWebhookUrl(): string | undefined {
+    const raw = this.configService.get<string>('MAIL_WEBHOOK_URL')?.trim();
+    if (!raw) return undefined;
+    return /^https?:\/\//i.test(raw) ? raw : undefined;
+  }
+
+  private resolveBrevoApiKey(): string | undefined {
+    return this.configService.get<string>('BREVO_API_KEY')?.trim() || undefined;
+  }
+
+  private resolveBrevoSender(): { email: string; name?: string } | undefined {
+    const emailSettings = this.settingsService?.getCached().email;
+    const rawFrom =
+      this.resolveFromAddress() ||
+      emailSettings?.smtpUser?.trim() ||
+      this.configService.get<string>('MAIL_USER')?.trim();
+    if (!rawFrom) return undefined;
+    return parseBrevoSender(rawFrom, emailSettings?.fromName?.trim() || this.brandTitle());
+  }
+
   private async dispatchMail(
     message: { to: string; subject: string; text: string; html: string },
     contextLabel: string,
   ): Promise<boolean> {
+    const webhookUrl = this.resolveWebhookUrl();
+    if (webhookUrl) {
+      try {
+        await this.sendViaWebhook(webhookUrl, message);
+        return true;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Kết nối Mail Webhook thất bại.';
+        this.logger.error(`Không thể gửi email ${contextLabel} qua Mail Webhook: ${detail}`);
+        return false;
+      }
+    }
+
+    const brevoApiKey = this.resolveBrevoApiKey();
+    if (brevoApiKey) {
+      const sender = this.resolveBrevoSender();
+      if (!sender) {
+        this.logger.warn(`Email ${contextLabel} was not sent because sender email is not configured for Brevo.`);
+        return false;
+      }
+      try {
+        await this.sendViaBrevo(brevoApiKey, sender, message);
+        return true;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Kết nối Brevo API thất bại.';
+        this.logger.error(`Không thể gửi email ${contextLabel} qua Brevo: ${detail}`);
+        return false;
+      }
+    }
+
     const transporter = this.getTransporter();
     const from = this.resolveFromAddress();
     if (!transporter || !from) {
@@ -465,6 +555,74 @@ export class MailService {
         this.logger.error(`Không thể gửi email ${contextLabel} do kết nối SMTP thất bại.`);
       }
       return false;
+    }
+  }
+
+  private async sendViaWebhook(
+    webhookUrl: string,
+    message: { to: string; subject: string; text: string; html: string },
+  ): Promise<void> {
+    const emailSettings = this.settingsService?.getCached().email;
+    const fromName = emailSettings?.fromName?.trim() || this.brandTitle();
+    const secret = this.configService.get<string>('MAIL_WEBHOOK_SECRET')?.trim() || undefined;
+    const response = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      redirect: 'follow',
+      body: JSON.stringify({
+        ...(secret ? { secret } : {}),
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
+        fromName,
+      }),
+    });
+
+    const raw = (await response.text().catch(() => '')).trim();
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}${raw ? ` - ${raw.slice(0, 200)}` : ''}`);
+    }
+    if (raw) {
+      let parsed: { ok?: boolean; error?: string } | undefined;
+      try {
+        parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
+      } catch {
+        throw new Error('Phản hồi từ Mail Webhook không phải JSON hợp lệ (kiểm tra quyền truy cập Anyone trên Apps Script).');
+      }
+      if (parsed.ok === false) {
+        throw new Error(parsed.error || 'Mail Webhook từ chối yêu cầu.');
+      }
+    }
+  }
+
+  private async sendViaBrevo(
+    apiKey: string,
+    sender: { email: string; name?: string },
+    message: { to: string; subject: string; text: string; html: string },
+  ): Promise<void> {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: message.to }],
+        subject: message.subject,
+        htmlContent: message.html,
+        textContent: message.text,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => '')).trim();
+      throw new Error(`HTTP ${response.status}${detail ? ` - ${detail.slice(0, 200)}` : ''}`);
     }
   }
 
@@ -558,4 +716,17 @@ function sanitizeActionUrl(value: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function parseBrevoSender(rawFrom: string, fallbackName?: string): { email: string; name?: string } {
+  const trimmed = rawFrom.trim();
+  const match = /^(.*?)<([^>]+)>$/.exec(trimmed);
+  if (match) {
+    const parsedName = match[1]?.trim().replace(/^["']|["']$/g, '');
+    const email = match[2].trim();
+    const name = parsedName || fallbackName?.trim();
+    return name ? { email, name } : { email };
+  }
+  const name = fallbackName?.trim();
+  return name ? { email: trimmed, name } : { email: trimmed };
 }

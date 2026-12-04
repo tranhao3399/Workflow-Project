@@ -421,9 +421,13 @@ export class SettingsService implements OnModuleInit {
 
   toSafeSystemResponse(settings: CachedSystemSettings) {
     const envConfigured = Boolean(
-      this.configService?.get<string>('MAIL_HOST')?.trim() &&
-      this.configService?.get<string>('MAIL_USER')?.trim() &&
-      this.configService?.get<string>('MAIL_PASSWORD')?.trim(),
+      this.configService?.get<string>('MAIL_WEBHOOK_URL')?.trim() ||
+      this.configService?.get<string>('BREVO_API_KEY')?.trim() ||
+      (
+        this.configService?.get<string>('MAIL_HOST')?.trim() &&
+        this.configService?.get<string>('MAIL_USER')?.trim() &&
+        this.configService?.get<string>('MAIL_PASSWORD')?.trim()
+      ),
     );
     const { smtpPassword, ...emailWithoutPassword } = settings.email;
     return {

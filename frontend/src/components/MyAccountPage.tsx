@@ -96,6 +96,7 @@ export function MyAccountPage({ user, onBack, onPasswordChanged, onCurrentUserUp
     : 'OVERVIEW'
   const [activeTab, setActiveTab] = useState<AccountTab>(initialTab)
   const [freshProfile, setFreshProfile] = useState<AuthUser | null>(null)
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null)
   const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false)
   const [form, setForm] = useState<PasswordForm>(emptyPasswordForm)
   const [showCurrentPassword, setShowCurrentPassword] = useState(false)
@@ -239,8 +240,16 @@ export function MyAccountPage({ user, onBack, onPasswordChanged, onCurrentUserUp
   const fallbackSummaryText = summaryContextParts.length === 0 && !employeeCode
     ? roles.map((role) => formatRole(role)).join(' · ')
     : undefined
-  const avatar = profile.avatarUrl
-    ? <img className="my-account-avatar" src={resolveApiAssetUrl(profile.avatarUrl)} alt={`Ảnh đại diện ${profile.fullName}`} />
+  const avatarSrc = profile.avatarUrl ? resolveApiAssetUrl(profile.avatarUrl) : null
+  const avatar = avatarSrc && failedAvatarSrc !== avatarSrc
+    ? (
+      <img
+        className="my-account-avatar"
+        src={avatarSrc}
+        alt={`Ảnh đại diện ${profile.fullName}`}
+        onError={() => setFailedAvatarSrc(avatarSrc)}
+      />
+    )
     : <span className="my-account-avatar my-account-avatar-fallback" aria-hidden="true">{firstInitial(profile.fullName)}</span>
 
   const directManagerDisplay = profile.directManager

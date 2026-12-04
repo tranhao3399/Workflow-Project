@@ -307,4 +307,101 @@ describe('MailService', () => {
     })).resolves.toBe(false);
     expect(sendMail).toHaveBeenCalledTimes(1);
   });
+
+  it('given BREVO_API_KEY configured, when sending password reset OTP, then sends via Brevo HTTPS API instead of SMTP', async () => {
+    const createTransport = vi.spyOn(nodemailer, 'createTransport');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ messageId: '<brevo-1@example.com>' }), { status: 201 }),
+    );
+    const service = new MailService(createConfig({
+      BREVO_API_KEY: 'xkeysib-test-key',
+      MAIL_HOST: 'smtp.gmail.com',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'ignored-when-brevo-is-set',
+      MAIL_FROM: '"NexaSport" <nexasport9@gmail.com>',
+    }));
+
+    await expect(service.sendPasswordResetOtp('employee@example.com', '654321')).resolves.toBe(true);
+    expect(createTransport).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.brevo.com/v3/smtp/email',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'api-key': 'xkeysib-test-key' }),
+      }),
+    );
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+      sender: { email: string; name?: string };
+      to: Array<{ email: string }>;
+      subject: string;
+      textContent: string;
+    };
+    expect(payload.sender).toEqual({ email: 'nexasport9@gmail.com', name: 'NexaSport' });
+    expect(payload.to).toEqual([{ email: 'employee@example.com' }]);
+    expect(payload.textContent).toContain('654321');
+  });
+
+  it('given BREVO_API_KEY returning HTTP 401, when running sendTestEmail, then returns sent=false with Brevo HTTP diagnostic', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Key not found' }), { status: 401 }),
+    );
+    const service = new MailService(createConfig({
+      BREVO_API_KEY: 'invalid-key',
+      MAIL_FROM: 'NexaSport <nexasport9@gmail.com>',
+    }));
+
+    const result = await service.sendTestEmail('admin@example.com', 'Hào');
+    expect(result.sent).toBe(false);
+    expect(result.message).toContain('Brevo');
+    expect(result.message).toContain('HTTP 401');
+  });
+
+  it('given MAIL_WEBHOOK_URL configured, when sending password reset OTP, then posts payload with secret to webhook instead of SMTP', async () => {
+    const createTransport = vi.spyOn(nodemailer, 'createTransport');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const service = new MailService(createConfig({
+      MAIL_WEBHOOK_URL: 'https://script.google.com/macros/s/demo-id/exec',
+      MAIL_WEBHOOK_SECRET: 'hook-secret-123',
+      MAIL_HOST: 'smtp.gmail.com',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'ignored-when-webhook-is-set',
+    }));
+
+    await expect(service.sendPasswordResetOtp('employee@example.com', '987654')).resolves.toBe(true);
+    expect(createTransport).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://script.google.com/macros/s/demo-id/exec',
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'follow',
+      }),
+    );
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as {
+      secret?: string;
+      to: string;
+      text: string;
+      fromName?: string;
+    };
+    expect(payload.secret).toBe('hook-secret-123');
+    expect(payload.to).toBe('employee@example.com');
+    expect(payload.text).toContain('987654');
+    expect(payload.fromName).toBe('NexaSport Workflow');
+  });
+
+  it('given MAIL_WEBHOOK_URL returning ok=false, when running sendTestEmail, then surfaces webhook error message', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), { status: 200 }),
+    );
+    const service = new MailService(createConfig({
+      MAIL_WEBHOOK_URL: 'https://script.google.com/macros/s/demo-id/exec',
+      MAIL_WEBHOOK_SECRET: 'wrong-secret',
+    }));
+
+    const result = await service.sendTestEmail('admin@example.com', 'Hào');
+    expect(result.sent).toBe(false);
+    expect(result.message).toContain('Mail Webhook');
+    expect(result.message).toContain('Unauthorized');
+  });
 });
