@@ -252,11 +252,6 @@ export function FormFieldProperties({
             options={propertyFieldTypes.map((type) => ({ value: type, label: typeLabels[type] }))}
             onChange={(value) => onChange(changeDisplayFieldType(field, value as FormFieldType))}
           />
-          {Boolean(field.autoFill) && !systemField && (
-            <small className="form-builder-field-hint">
-              Đã khóa loại trường để giữ đúng ánh xạ nguồn tự động điền.
-            </small>
-          )}
         </PropertyField>
       )}
 
@@ -321,10 +316,6 @@ export function FormFieldProperties({
               </button>
             </div>
           </div>
-          <small className="form-builder-field-hint">
-            Tích chọn để đặt mặc định
-            {field.defaultValue !== undefined ? ' · Bấm “Bỏ chọn” để xóa mặc định' : ''}
-          </small>
           {issueForPath(issues, path('options')) && (
             <p className="field-error">{issueForPath(issues, path('options'))}</p>
           )}
@@ -487,11 +478,6 @@ export function FormFieldProperties({
             label="Khóa chỉnh sửa đối với người tạo"
             onChange={updateAutoFillReadOnly}
           />
-          <small className="form-builder-field-hint">
-            {field.autoFill.readOnly
-              ? 'Hệ thống tự điền và không cho nhân viên sửa lại.'
-              : 'Hệ thống tự điền sẵn, nhân viên vẫn có thể chỉnh sửa.'}
-          </small>
         </section>
       )}
 
@@ -647,6 +633,31 @@ export function FormFieldProperties({
                     </div>
                   )}
                 </div>
+                {field.type === 'NUMBER' && (
+                  <PropertyField label="Bước nhảy hợp lệ">
+                    <FilterSelect
+                      menuPortal
+                      menuPlacement="auto"
+                      disabled={disabled}
+                      ariaLabel="Bước nhảy hợp lệ"
+                      value={field.validation?.step !== undefined ? String(field.validation.step) : ''}
+                      options={[
+                        { value: '', label: 'Tự do (bất kỳ số nào)' },
+                        { value: '1', label: 'Số nguyên (bước 1)' },
+                        { value: '0.5', label: 'Nửa đơn vị (bước 0,5)' },
+                      ]}
+                      onChange={(value) =>
+                        update(
+                          'validation',
+                          compactValidation({
+                            ...(field.validation ?? {}),
+                            step: value ? Number(value) : undefined,
+                          }),
+                        )
+                      }
+                    />
+                  </PropertyField>
+                )}
               </div>
             )
           })()}
@@ -742,7 +753,28 @@ export function FormFieldProperties({
       {/* Cụm 3 — Logic & Nâng cao */}
       {(field.type === 'NUMBER' || field.type === 'CURRENCY') && !systemField && !field.autoFill && (() => {
         const formulaError = issueForPath(issues, path('formula'))
+        const dateFields = allFields.filter(
+          (item, index) =>
+            index !== fieldIndex &&
+            (item.type === 'DATE' || item.type === 'DATETIME'),
+        )
+        const manualDateFields = dateFields.filter((item) => !item.autoFill)
+        const pairCandidates = manualDateFields.length >= 2 ? manualDateFields : dateFields
+        const rangeEnd = pairCandidates.find((item) => Boolean(item.validation?.minDateFieldKey))
+        const rangeStart = rangeEnd
+          ? pairCandidates.find((item) => item.key === rangeEnd.validation?.minDateFieldKey)
+          : undefined
+        const defaultStart = rangeStart ?? pairCandidates[0]
+        const defaultEnd = rangeEnd ?? pairCandidates[1]
         const variables: FormulaVariableOption[] = [
+          ...(defaultStart && defaultEnd
+            ? [{
+                id: `days:${defaultStart.key}:${defaultEnd.key}`,
+                label: `Số ngày: ${defaultStart.label || defaultStart.key} → ${defaultEnd.label || defaultEnd.key}`,
+                token: `DAYS([${defaultStart.key}], [${defaultEnd.key}])`,
+                kind: 'DAYS' as const,
+              }]
+            : []),
           ...allFields
             .filter(
               (item, index) =>
@@ -755,6 +787,12 @@ export function FormFieldProperties({
               token: `[${other.key}]`,
               kind: 'FIELD' as const,
             })),
+          ...dateFields.map((other) => ({
+            id: `date:${other.key}`,
+            label: `Ngày: ${other.label || other.key}`,
+            token: `[${other.key}]`,
+            kind: 'DATE' as const,
+          })),
           ...allFields.flatMap((item) => {
             if (item.type !== 'TABLE' || !item.tableConfig) return []
             return item.tableConfig.columns
@@ -785,8 +823,8 @@ export function FormFieldProperties({
                 value={field.formula ?? ''}
                 error={formulaError}
                 disabled={disabled}
-                placeholder="Chọn biến bên dưới hoặc nhập số, + - * /"
-                emptyHint="Thêm các trường Số / Tiền tệ hoặc Bảng dữ liệu khác vào biểu mẫu để tham chiếu trong công thức."
+                placeholder="Chọn biến, hàm DAYS(...) hoặc nhập số, + - * /"
+                emptyHint="Thêm các trường Số / Tiền tệ, Ngày hoặc Bảng dữ liệu khác vào biểu mẫu để tham chiếu trong công thức."
                 variables={variables}
                 allFields={allFields}
                 onChange={(nextFormula) => update('formula', nextFormula)}
@@ -1043,13 +1081,21 @@ export function FormFieldProperties({
                       .filter(
                         (sibling, idx) =>
                           idx !== columnIndex &&
-                          (sibling.type === 'NUMBER' || sibling.type === 'CURRENCY'),
+                          (sibling.type === 'NUMBER'
+                            || sibling.type === 'CURRENCY'
+                            || sibling.type === 'DATE'),
                       )
                       .map((sibling) => ({
                         id: `col:${sibling.key}`,
-                        label: sibling.label || sibling.key,
+                        label:
+                          sibling.type === 'DATE'
+                            ? `Ngày: ${sibling.label || sibling.key}`
+                            : sibling.label || sibling.key,
                         token: `[${sibling.key}]`,
-                        kind: 'FIELD' as const,
+                        kind:
+                          sibling.type === 'DATE'
+                            ? ('DATE' as const)
+                            : ('FIELD' as const),
                       }))
                     return (
                       <div className="form-builder-table-column-formula">

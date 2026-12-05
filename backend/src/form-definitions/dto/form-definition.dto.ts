@@ -12,6 +12,7 @@ import {
   IsNumber,
   IsObject,
   IsOptional,
+  IsPositive,
   IsString,
   Matches,
   Max,
@@ -64,6 +65,10 @@ export class FormFieldValidationDto {
   @ApiPropertyOptional({ example: 100 })
   @IsOptional() @Type(() => Number) @IsNumber({ allowInfinity: false, allowNaN: false })
   max?: number;
+
+  @ApiPropertyOptional({ example: 0.5 })
+  @IsOptional() @Type(() => Number) @IsNumber({ allowInfinity: false, allowNaN: false }) @IsPositive()
+  step?: number;
 
   @ApiPropertyOptional({ example: 3, minimum: 0 })
   @IsOptional() @Type(() => Number) @IsInt() @Min(0)

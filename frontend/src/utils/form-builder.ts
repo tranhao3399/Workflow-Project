@@ -723,7 +723,7 @@ export function normalizeFieldForType(field: FormField, type: FormFieldType): Fo
   if (!numberTypes.has(type)) {
     delete next.formula
     if (next.validation) {
-      const { min: _min, max: _max, ...rest } = next.validation
+      const { min: _min, max: _max, step: _step, ...rest } = next.validation
       next.validation = rest
     }
   }

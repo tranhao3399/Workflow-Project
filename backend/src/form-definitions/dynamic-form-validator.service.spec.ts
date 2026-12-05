@@ -841,4 +841,89 @@ describe('DynamicFormValidatorService TABLE fields', () => {
       code: 'INVALID_TYPE',
     }));
   });
+
+  it('given DAYS formula referencing two DATE fields, when validating definition and calculating values, then computes inclusive calendar days cleanly', () => {
+    const fields = [
+      { key: 'start_date', label: 'Từ ngày', type: 'DATE', required: true, order: 10 },
+      {
+        key: 'end_date',
+        label: 'Đến ngày',
+        type: 'DATE',
+        required: true,
+        order: 20,
+        validation: { minDateFieldKey: 'start_date' },
+      },
+      {
+        key: 'total_days',
+        label: 'Tổng số ngày',
+        type: 'NUMBER',
+        required: false,
+        order: 30,
+        formula: 'DAYS([start_date], [end_date])',
+      },
+    ];
+
+    expect(validator.validateDefinition(fields)).toEqual([]);
+
+    const sameDay = evaluateFormCalculations(fields, {
+      start_date: '2026-12-10',
+      end_date: '2026-12-10',
+    });
+    expect(sameDay.total_days).toBe(1);
+
+    const multiDay = evaluateFormCalculations(fields, {
+      start_date: '2026-12-10',
+      end_date: '2026-12-12',
+    });
+    expect(multiDay.total_days).toBe(3);
+
+    const invalidOrder = evaluateFormCalculations(fields, {
+      start_date: '2026-12-12',
+      end_date: '2026-12-10',
+    });
+    expect(invalidOrder.total_days).toBe(0);
+
+    const badTargetErrors = validator.validateDefinition([
+      { key: 'amount', label: 'Số tiền', type: 'NUMBER', required: true, order: 10 },
+      { key: 'start_date', label: 'Từ ngày', type: 'DATE', required: true, order: 20 },
+      {
+        key: 'total_days',
+        label: 'Tổng số ngày',
+        type: 'NUMBER',
+        required: false,
+        order: 30,
+        formula: 'DAYS([amount], [start_date])',
+      },
+    ]);
+    expect(badTargetErrors).toContainEqual(expect.objectContaining({
+      code: 'INVALID_DAYS_FORMULA_FIELD_TYPE',
+    }));
+  });
+
+  it('given NUMBER field with validation.step, when validating definition and form data, then enforces step multiples generically without hardcoded keys', () => {
+    const fields = [
+      {
+        key: 'duration_days',
+        label: 'Số ngày công tác',
+        type: 'NUMBER',
+        required: true,
+        order: 10,
+        validation: { min: 0.5, step: 0.5 },
+      },
+    ];
+
+    expect(validator.validateDefinition(fields)).toEqual([]);
+    expect(validator.validateFormData({ fields }, { duration_days: 1.5 })).toEqual({ valid: true, errors: [] });
+
+    const badStep = validator.validateFormData({ fields }, { duration_days: 1.3 });
+    expect(badStep.valid).toBe(false);
+    expect(badStep.errors).toContainEqual(expect.objectContaining({
+      fieldKey: 'duration_days',
+      code: 'STEP',
+    }));
+
+    expect(validator.validateDefinition([
+      { key: 'bad', label: 'Lỗi', type: 'NUMBER', required: true, order: 10, validation: { step: 0 } },
+    ])).toContainEqual(expect.objectContaining({ code: 'INVALID_STEP' }));
+  });
 });

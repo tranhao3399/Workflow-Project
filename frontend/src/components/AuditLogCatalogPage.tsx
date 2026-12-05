@@ -2,8 +2,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react'
 import { listAuditLogs } from '../services/audit-logs.service'
 import type { AuditLogQuery, AuditLogRecord, AuditModuleFilter, AuditOutcome } from '../types/audit-logs'
-import { auditModuleLabel, auditObjectName, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
-import { formatDate } from '../utils/formatters'
+import { auditModuleLabel, auditObjectName, auditPermissionLabel, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
+import { formatDate, formatRole } from '../utils/formatters'
 import { ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
@@ -20,7 +20,7 @@ const pageSizes: PageSize[] = [10, 20, 50]
 const emptyFilters: AuditFilters = { module: '', outcome: undefined, startDate: '', endDate: '' }
 const moduleOptions = [
   { value: '', label: 'Tất cả phân hệ' },
-  { value: 'AUTH_ACCOUNT', label: 'Xác thực & Tài khoản' },
+  { value: 'AUTH_ACCOUNT', label: 'Phân quyền & Tài khoản' },
   { value: 'EMPLOYEE', label: 'Nhân viên' },
   { value: 'ORGANIZATION', label: 'Cơ cấu tổ chức' },
   { value: 'JOB_TITLE', label: 'Chức danh' },
@@ -36,10 +36,14 @@ const outcomeOptions = [
 const fieldLabels: Record<string, string> = {
   fullName: 'Họ và tên', email: 'Email', employeeCode: 'Mã nhân viên', workEmail: 'Email công việc',
   phone: 'Điện thoại', address: 'Địa chỉ', status: 'Trạng thái', isActive: 'Trạng thái hoạt động',
-  role: 'Vai trò', roles: 'Vai trò', roleIds: 'Danh sách vai trò', permissionKeys: 'Quyền',
-  departmentId: 'Phòng ban', workUnitId: 'Đơn vị làm việc', parentId: 'Đơn vị cha',
-  managerEmployeeId: 'Trưởng đơn vị', positionId: 'Chức danh', positions: 'Chức danh',
+  isSystem: 'Vai trò hệ thống', key: 'Mã vai trò',
+  role: 'Vai trò', roles: 'Vai trò', roleIds: 'Danh sách vai trò', permissionKeys: 'Quyền', permissions: 'Quyền',
+  department: 'Phòng ban', departmentId: 'Phòng ban', workUnitId: 'Đơn vị làm việc', parentId: 'Đơn vị cha',
+  managerEmployeeId: 'Trưởng đơn vị', position: 'Chức danh', positionId: 'Chức danh', positions: 'Chức danh',
   managerId: 'Quản lý trực tiếp', employeeId: 'Hồ sơ nhân viên', userId: 'Tài khoản liên kết',
+  approverId: 'Người duyệt', submittedAt: 'Thời điểm gửi', approvedAt: 'Thời điểm duyệt', rejectedAt: 'Thời điểm từ chối',
+  amount: 'Số tiền', moduleKey: 'Mã phân hệ', lastLoginAt: 'Đăng nhập gần nhất',
+  avatarUpdated: 'Cập nhật ảnh đại diện', avatarRemoved: 'Xóa ảnh đại diện',
   name: 'Tên', code: 'Mã', title: 'Tiêu đề', description: 'Mô tả',
   group: 'Nhóm', sortOrder: 'Thứ tự', isEnabled: 'Trạng thái kích hoạt', version: 'Phiên bản',
   visibleToRoles: 'Vai trò hiển thị', groupKey: 'Nhóm phân hệ', requiredPermission: 'Quyền yêu cầu',
@@ -67,8 +71,19 @@ function metadataString(metadata: Record<string, unknown> | undefined, key: stri
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
+function snapshotString(snapshot: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  if (!snapshot) return undefined
+  for (const key of keys) {
+    const value = snapshot[key]
+    if (typeof value === 'string' && !isTechnicalReference(value)) return value.trim()
+  }
+  return undefined
+}
+
 function resourceName(log: AuditLogRecord): string {
-  const candidates = [log.resource.name, log.resource.code, log.resource.id]
+  const snapshotCandidate = snapshotString(log.changes?.after, ['name', 'fullName', 'title'])
+    ?? snapshotString(log.changes?.before, ['name', 'fullName', 'title'])
+  const candidates = [log.resource.name, snapshotCandidate, log.resource.code, log.resource.id]
   const valid = candidates.find((candidate) => !isTechnicalReference(candidate))
   return valid ? auditObjectName(log.resource.type, valid) : ''
 }
@@ -144,6 +159,9 @@ function timeOnly(value: string): string {
 }
 
 type AuditStatusTone = 'active' | 'inactive'
+type AuditOperationMode = 'create' | 'update' | 'delete'
+type AuditActionTone = 'create' | 'update' | 'delete'
+type AuditDiffChip = { raw: string; label: string }
 
 type AuditChangeEntry =
   | {
@@ -156,12 +174,50 @@ type AuditChangeEntry =
       afterTone?: AuditStatusTone
     }
   | {
+      kind: 'singleScalar'
+      fieldKey: string
+      label: string
+      value: string
+      tone?: AuditStatusTone
+    }
+  | {
       kind: 'arrayDiff'
       fieldKey: string
       label: string
-      added: string[]
-      removed: string[]
+      added: AuditDiffChip[]
+      removed: AuditDiffChip[]
     }
+
+function auditOperationMode(log: AuditLogRecord): AuditOperationMode {
+  const operation = log.action.trim().toUpperCase().split('.').at(-1) ?? ''
+  if (operation === 'DELETED' || operation === 'REMOVED' || operation === 'VOIDED') return 'delete'
+  if (operation === 'CREATED' || operation === 'DRAFT_CREATED' || operation === 'CLONED' || operation === 'DUPLICATED') {
+    return 'create'
+  }
+  const hasBefore = Boolean(log.changes?.before && Object.keys(log.changes.before).length > 0)
+  const hasAfter = Boolean(log.changes?.after && Object.keys(log.changes.after).length > 0)
+  if (hasBefore && !hasAfter) return 'delete'
+  if (!hasBefore && hasAfter) return 'create'
+  return 'update'
+}
+
+function auditActionTone(action: string): AuditActionTone {
+  const normalized = action.trim().toUpperCase()
+  const operation = normalized.split('.').at(-1) ?? normalized
+  if (/^(DELETED|REMOVED|VOIDED|DEACTIVATED|REJECTED|CANCELLED|SESSION_REVOKED|LOGIN_FAILED|LOGIN_LOCKED|AVATAR_REMOVED|ROLES_REMOVED|USER_UNLINKED|EMPLOYEE_UNLINKED|POSITIONS_DELETED|POSITION_DELETED|POSITION_REMOVED)$/.test(operation)) {
+    return 'delete'
+  }
+  if (/^(CREATED|DRAFT_CREATED|CLONED|DUPLICATED|PUBLISHED|ACTIVATED|REACTIVATED|APPROVED|COMPLETED|LOGIN_SUCCEEDED|LOGIN_SUCCESS)$/.test(operation)) {
+    return 'create'
+  }
+  return 'update'
+}
+
+function formatArrayDiffItem(fieldKey: string, value: string): string {
+  if (fieldKey === 'permissionKeys' || fieldKey === 'permissions') return auditPermissionLabel(value)
+  if (fieldKey === 'roles' || fieldKey === 'visibleToRoles') return formatRole(value)
+  return value
+}
 
 function normalizeArrayItems(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -197,7 +253,7 @@ function displayValue(value: unknown): string {
   return auditValue(value)
 }
 
-function changeEntries(log: AuditLogRecord): AuditChangeEntry[] {
+function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChangeEntry[] {
   const before = log.changes?.before ?? {}
   const after = log.changes?.after ?? {}
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
@@ -211,8 +267,12 @@ function changeEntries(log: AuditLogRecord): AuditChangeEntry[] {
       const afterItems = normalizeArrayItems(afterValue)
       const beforeSet = new Set(beforeItems)
       const afterSet = new Set(afterItems)
-      const added = afterItems.filter((item) => !beforeSet.has(item))
-      const removed = beforeItems.filter((item) => !afterSet.has(item))
+      const added = afterItems
+        .filter((item) => !beforeSet.has(item))
+        .map((raw) => ({ raw, label: formatArrayDiffItem(key, raw) }))
+      const removed = beforeItems
+        .filter((item) => !afterSet.has(item))
+        .map((raw) => ({ raw, label: formatArrayDiffItem(key, raw) }))
       if (added.length === 0 && removed.length === 0) return []
       return [{
         kind: 'arrayDiff',
@@ -220,6 +280,28 @@ function changeEntries(log: AuditLogRecord): AuditChangeEntry[] {
         label: fieldLabels[key] ?? key,
         added,
         removed,
+      }]
+    }
+
+    if (mode === 'delete') {
+      if (beforeValue === undefined) return []
+      return [{
+        kind: 'singleScalar',
+        fieldKey: key,
+        label: fieldLabels[key] ?? key,
+        value: displayFieldValue(key, beforeValue),
+        tone: booleanStatusTone(key, beforeValue),
+      }]
+    }
+
+    if (mode === 'create') {
+      if (afterValue === undefined || afterValue === null || afterValue === '') return []
+      return [{
+        kind: 'singleScalar',
+        fieldKey: key,
+        label: fieldLabels[key] ?? key,
+        value: displayFieldValue(key, afterValue),
+        tone: booleanStatusTone(key, afterValue),
       }]
     }
 
@@ -302,7 +384,7 @@ export function AuditLogCatalogPage() {
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [copiedRequestId, setCopiedRequestId] = useState<string | null>(null)
+  const [copiedTechKey, setCopiedTechKey] = useState<string | null>(null)
   const [reloadVersion, setReloadVersion] = useState(0)
   const requestVersion = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -362,17 +444,17 @@ export function AuditLogCatalogPage() {
   function refresh() {
     setIsRefreshing(true)
     setOpenSelect(null)
-    setCopiedRequestId(null)
+    setCopiedTechKey(null)
     setReloadVersion((value) => value + 1)
   }
 
-  async function copyRequestId(requestId: string) {
+  async function copyTechValue(key: string, value: string) {
     try {
-      await navigator.clipboard.writeText(requestId)
-      setCopiedRequestId(requestId)
-      window.setTimeout(() => setCopiedRequestId((current) => current === requestId ? null : current), 1500)
+      await navigator.clipboard.writeText(value)
+      setCopiedTechKey(key)
+      window.setTimeout(() => setCopiedTechKey((current) => current === key ? null : current), 1500)
     } catch {
-      setCopiedRequestId(null)
+      setCopiedTechKey(null)
     }
   }
 
@@ -397,7 +479,9 @@ export function AuditLogCatalogPage() {
       <DataTable className="admin-table audit-log-table" fixedLayout><thead><tr><th>Thời gian</th><th>Nội dung nhật ký</th><th>Kết quả</th><th>Phân hệ</th><th>Chi tiết</th></tr></thead><tbody>
         {items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có nhật ký phù hợp với điều kiện tra cứu." /> : items.map((log) => {
           const isExpanded = expandedId === log._id
-          const changes = changeEntries(log)
+          const operationMode = auditOperationMode(log)
+          const actionTone = auditActionTone(log.action)
+          const changes = changeEntries(log, operationMode)
           const businessDetails = businessMetadataEntries(log)
           const sentenceParts = formatAuditSentenceParts({
             action: log.action,
@@ -408,16 +492,23 @@ export function AuditLogCatalogPage() {
             actor: log.actor,
           })
           const hasBusinessSection = changes.length > 0 || businessDetails.length > 0
+          const changeSectionTitle = operationMode === 'delete' && changes.length > 0
+            ? (businessDetails.length > 0 ? 'Chi tiết nghiệp vụ & dữ liệu trước khi xóa' : 'Dữ liệu trước khi xóa')
+            : operationMode === 'create' && changes.length > 0
+              ? (businessDetails.length > 0 ? 'Chi tiết nghiệp vụ & dữ liệu được tạo' : 'Dữ liệu được tạo')
+              : 'Chi tiết nghiệp vụ & dữ liệu thay đổi'
           const module = auditModuleLabel(log.action, log.resource.type)
           const reference = resourceReference(log)
           const internalResourceId = log.resource.id && log.resource.id !== 'unknown' ? log.resource.id : undefined
           const stepKey = metadataString(log.metadata, 'stepKey')
           const endpoint = log.context?.method && log.context.path ? `${log.context.method} ${log.context.path}` : 'Tác vụ nội bộ'
-          return <Fragment key={log._id}><tr className={isExpanded ? 'audit-log-row is-expanded' : 'audit-log-row'}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
+          const requestCopyKey = `${log._id}:requestId`
+          const resourceCopyKey = `${log._id}:resourceId`
+          return <Fragment key={log._id}><tr className={isExpanded ? 'audit-log-row is-expanded' : 'audit-log-row'}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className={`audit-log-action-code is-${actionTone}`}>{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
             {isExpanded && <tr className="audit-log-detail-row"><td colSpan={5}><div className="audit-log-detail-panel">
               {hasBusinessSection && (
                 <div className="audit-log-change-list">
-                  <h3>Chi tiết nghiệp vụ &amp; dữ liệu thay đổi</h3>
+                  <h3>{changeSectionTitle}</h3>
                   {businessDetails.map((detail) => (
                     <div className="audit-log-business-item" key={detail.label}>
                       <strong>{detail.label}</strong>
@@ -430,12 +521,27 @@ export function AuditLogCatalogPage() {
                         <strong>{change.label}</strong>
                         <div className="audit-log-diff-values">
                           {change.removed.length > 0 && (
-                            <span className="audit-diff-badge is-removed">- Bỏ: {change.removed.join(', ')}</span>
+                            <div className="audit-diff-group">
+                              <span className="audit-diff-prefix is-removed">- Bỏ:</span>
+                              {change.removed.map((item) => (
+                                <span className="audit-diff-badge is-removed" key={`rm-${item.raw}`} title={item.raw !== item.label ? item.raw : undefined}>{item.label}</span>
+                              ))}
+                            </div>
                           )}
                           {change.added.length > 0 && (
-                            <span className="audit-diff-badge is-added">+ Thêm: {change.added.join(', ')}</span>
+                            <div className="audit-diff-group">
+                              <span className="audit-diff-prefix is-added">+ Thêm:</span>
+                              {change.added.map((item) => (
+                                <span className="audit-diff-badge is-added" key={`add-${item.raw}`} title={item.raw !== item.label ? item.raw : undefined}>{item.label}</span>
+                              ))}
+                            </div>
                           )}
                         </div>
+                      </div>
+                    ) : change.kind === 'singleScalar' ? (
+                      <div className="audit-log-change-item is-single-value" key={change.fieldKey}>
+                        <strong>{change.label}</strong>
+                        <span className={change.tone ? `is-tone-${change.tone}` : undefined}>{change.value}</span>
                       </div>
                     ) : (
                       <div className="audit-log-change-item" key={change.fieldKey}>
@@ -448,11 +554,11 @@ export function AuditLogCatalogPage() {
                   ))}
                 </div>
               )}
-              <div className="audit-log-detail-meta">
-                <div><span>Mã yêu cầu truy vết (Request ID)</span><div className="audit-log-copy-value"><code className="audit-log-tech-value">{log.requestId}</code><button type="button" aria-label="Sao chép mã yêu cầu truy vết" title={copiedRequestId === log.requestId ? 'Đã sao chép' : 'Sao chép'} onClick={() => void copyRequestId(log.requestId)}>{copiedRequestId === log.requestId ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button></div></div>
+              <div className={hasBusinessSection ? 'audit-log-detail-meta has-divider' : 'audit-log-detail-meta'}>
+                <div><span>Mã yêu cầu truy vết (Request ID)</span><div className="audit-log-copy-value"><code className="audit-log-tech-value">{log.requestId}</code><button type="button" aria-label="Sao chép mã yêu cầu truy vết" title={copiedTechKey === requestCopyKey ? 'Đã sao chép' : 'Sao chép'} onClick={() => void copyTechValue(requestCopyKey, log.requestId)}>{copiedTechKey === requestCopyKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button></div></div>
                 <div><span>Địa chỉ IP</span><code className="audit-log-tech-value">{normalizedIpAddress(log.context?.ipAddress)}</code></div>
                 <div><span>Đường dẫn API (Endpoint)</span><code className="audit-log-tech-value">{endpoint}</code></div>
-                {internalResourceId && <div><span>ID đối tượng nội bộ</span><code className="audit-log-tech-value">{internalResourceId}</code></div>}
+                {internalResourceId && <div><span>ID đối tượng nội bộ</span><div className="audit-log-copy-value"><code className="audit-log-tech-value">{internalResourceId}</code><button type="button" aria-label="Sao chép ID đối tượng nội bộ" title={copiedTechKey === resourceCopyKey ? 'Đã sao chép' : 'Sao chép'} onClick={() => void copyTechValue(resourceCopyKey, internalResourceId)}>{copiedTechKey === resourceCopyKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button></div></div>}
                 {stepKey && <div><span>Mã bước xử lý (stepKey)</span><code className="audit-log-tech-value">{stepKey}</code></div>}
               </div>
             </div></td></tr>}

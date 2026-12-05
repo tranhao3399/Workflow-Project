@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { ClientSession, Model, Types } from 'mongoose';
 import type { QueryFilter } from 'mongoose';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
+import { extractClientIp } from '../common/http/request-ip.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
 import { Request } from '../requests/schemas/request.schema.js';
@@ -312,7 +313,7 @@ export class AuditLogService {
       changes: this.sanitizeChanges(event.changes),
       metadata: this.sanitizeMetadata(event.metadata),
       context: {
-        ipAddress: request.ip,
+        ipAddress: extractClientIp(request),
         userAgent: request.headers['user-agent']?.slice(0, 1000),
         method: request.method,
         path: request.originalUrl?.slice(0, 500),

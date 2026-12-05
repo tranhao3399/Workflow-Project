@@ -10,6 +10,7 @@ import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { MailService } from '../mail/mail.service.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
+import { extractClientIp } from '../common/http/request-ip.js';
 import { UsersService } from '../users/users.service.js';
 import type { SafeUser, SafeUserWithPermissions } from '../users/users.service.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -517,9 +518,7 @@ export class AuthService {
     }
   }
   private getIpAddress(request: RequestWithContext): string {
-    const forwarded = request.headers['x-forwarded-for'];
-    const source = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-    return source?.split(',')[0].trim() || request.ip || request.socket.remoteAddress || 'unknown';
+    return extractClientIp(request) ?? 'unknown';
   }
   private invalidCredentials(): UnauthorizedException { return new UnauthorizedException('Email hoặc mật khẩu không chính xác'); }
   private tooManyLoginAttempts(): HttpException { return new HttpException('Không thể đăng nhập. Vui lòng thử lại sau ít phút.', HttpStatus.TOO_MANY_REQUESTS); }

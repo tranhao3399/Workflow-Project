@@ -77,6 +77,7 @@ export const FormFieldOptionSchema = SchemaFactory.createForClass(FormFieldOptio
 export class FormFieldValidation {
   @Prop({ required: false }) min?: number;
   @Prop({ required: false }) max?: number;
+  @Prop({ required: false, min: 0.0001 }) step?: number;
   @Prop({ required: false, min: 0 }) minLength?: number;
   @Prop({ required: false, min: 0 }) maxLength?: number;
   @Prop({ required: false, trim: true, maxlength: 200 }) pattern?: string;
