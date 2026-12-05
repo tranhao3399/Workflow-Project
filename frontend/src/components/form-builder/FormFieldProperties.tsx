@@ -257,19 +257,12 @@ export function FormFieldProperties({
 
       {field.type !== 'SECTION' && !systemField && !field.autoFill?.readOnly && (
         <div className="form-builder-switch-stack">
-          <div>
-            <SettingSwitch
-              checked={isFormulaMode ? false : field.required}
-              disabled={disabled || isFormulaMode}
-              label="Bắt buộc nhập"
-              onChange={(checked) => update('required', checked)}
-            />
-            {isFormulaMode && (
-              <small className="form-builder-field-hint">
-                Tự động tắt khi trường dùng công thức tính toán.
-              </small>
-            )}
-          </div>
+          <SettingSwitch
+            checked={isFormulaMode ? false : field.required}
+            disabled={disabled || isFormulaMode}
+            label="Bắt buộc nhập"
+            onChange={(checked) => update('required', checked)}
+          />
           {(field.type === 'TEXT' || field.type === 'TEXTAREA') && !field.autoFill && (
             <SettingSwitch
               checked={field.type === 'TEXTAREA'}
