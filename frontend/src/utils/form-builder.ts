@@ -582,7 +582,7 @@ export function validateFormBuilderDefinition(
     if (deptCount === 0) {
       issues.push({
         path: 'settings.accessScope',
-        message: 'Vui lòng chọn ít nhất một phòng ban/đơn vị.',
+        message: 'Vui lòng chọn ít nhất một đơn vị áp dụng.',
       })
     }
   }
