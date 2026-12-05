@@ -408,7 +408,12 @@ export class WorkflowRuntimeService {
       const step = steps.get(stepKey);
       if (!step) throw this.invalidSnapshot(`Không tìm thấy Workflow step: ${stepKey}`);
       if (step.type === 'APPROVAL') return this.enterApprovalStep(request, step, session);
-      if (step.type === 'END') return this.complete(request, step, session, decisionContext);
+      if (step.type === 'END') {
+        const effectiveEndResult = step.endResult === 'REJECTED' || lastApprovalOutcome === 'REJECTED'
+          ? 'REJECTED'
+          : undefined;
+        return this.complete(request, step, session, decisionContext, effectiveEndResult);
+      }
       if (step.type === 'ACTION') {
         if (!step.actionConfig) {
           throw this.invalidSnapshot(`Bước hành động ${step.stepKey} thiếu cấu hình actionConfig.`);

@@ -535,6 +535,8 @@ function EditableTableField({
   if (!config) return <p className="dynamic-form-error">Cấu hình bảng không hợp lệ.</p>
   const rows = tableRows(value)
   const columns = config.columns.toSorted((left, right) => left.order - right.order)
+  const effectiveMinRows = Math.max(config.minRows, field.required ? 1 : 0)
+  const isRemoveLocked = rows.length <= effectiveMinRows
   const updateCell = (rowIndex: number, columnKey: string, cellValue: unknown) => {
     onChange(rows.map((row, index) => index === rowIndex ? { ...row, [columnKey]: cellValue } : row))
   }
@@ -543,16 +545,26 @@ function EditableTableField({
     onChange([...rows, Object.fromEntries(columns.map((column) => [column.key, column.type === 'BOOLEAN' ? false : undefined]))])
   }
   const removeRow = (rowIndex: number) => {
-    if (rows.length <= config.minRows) return
+    if (rows.length <= effectiveMinRows) return
     onChange(rows.filter((_, index) => index !== rowIndex))
     onRemoveRow()
   }
   return <div className="dynamic-table-field" aria-describedby={errorId}>
-    <div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => <th key={column.key} className={column.required && !column.formula?.trim() ? 'required-field-label' : undefined}>{column.label}{mode === 'preview' && Boolean(column.formula?.trim()) && <small className="dynamic-table-formula-badge">Tự động tính</small>}</th>)}{config.allowRemoveRows && <th className="dynamic-table-action">Thao tác</th>}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => {
+    <div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => {
+      const headerClass = [
+        column.required && !column.formula?.trim() ? 'required-field-label' : '',
+        isNumericTableColumn(column) ? 'is-numeric' : '',
+      ].filter(Boolean).join(' ') || undefined
+      return <th key={column.key} className={headerClass}>{column.label}{mode === 'preview' && Boolean(column.formula?.trim()) && <small className="dynamic-table-formula-badge">Tự động tính</small>}</th>
+    })}{config.allowRemoveRows && <th className="dynamic-table-action">Thao tác</th>}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => {
       const isFormulaColumn = Boolean(column.formula?.trim())
       const cellHasError = Boolean(!isFormulaColumn && tableCellErrors?.[`${field.key}.${rowIndex}.${column.key}`])
-      return <td key={column.key} className={cellHasError ? 'has-cell-error' : undefined}><TableCell column={column} mode={mode} value={row[column.key]} invalid={cellHasError} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={() => { if (!isFormulaColumn) onTouchCell(rowIndex, column.key) }} /></td>
-    })}{config.allowRemoveRows && <td className="dynamic-table-action"><button type="button" className="text-action-button is-danger" disabled={rows.length <= config.minRows} onClick={() => removeRow(rowIndex)}>Xóa</button></td>}</tr>)}</tbody></table></div>
+      const cellClass = [
+        isNumericTableColumn(column) ? 'is-numeric' : '',
+        cellHasError ? 'has-cell-error' : '',
+      ].filter(Boolean).join(' ') || undefined
+      return <td key={column.key} className={cellClass}><TableCell column={column} mode={mode} value={row[column.key]} invalid={cellHasError} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={() => { if (!isFormulaColumn) onTouchCell(rowIndex, column.key) }} /></td>
+    })}{config.allowRemoveRows && <td className="dynamic-table-action"><button type="button" className="text-action-button is-danger" disabled={isRemoveLocked} title={isRemoveLocked ? `Bảng yêu cầu tối thiểu ${effectiveMinRows} dòng` : undefined} onClick={() => removeRow(rowIndex)}>Xóa</button></td>}</tr>)}</tbody></table></div>
     {rows.length === 0 && <p className="dynamic-table-empty">Chưa có dòng dữ liệu.</p>}
     {config.allowAddRows && <button type="button" className="secondary-button dynamic-table-add" disabled={rows.length >= config.maxRows} onClick={addRow}>+ Thêm dòng</button>}
     <small className="dynamic-table-limit">{rows.length}/{config.maxRows} dòng</small>
@@ -577,7 +589,8 @@ function TableCell({
   const label = column.label
   const isFormulaColumn = Boolean(column.formula?.trim())
   const placeholder = isFormulaColumn ? (mode === 'preview' ? 'Tự động tính' : '') : defaultFieldPlaceholder(column.type)
-  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
+  const showCurrencyUnit = !/(vnđ|vnd)/i.test(column.label)
+  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} showUnit={showCurrencyUnit} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} />
   if (column.type === 'SELECT') return <FilterSelect ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
@@ -740,7 +753,11 @@ function ReadonlyField({
 function ReadonlyTableField({ field, value }: { field: FormField; value: unknown }) {
   const rows = tableRows(value)
   const columns = field.tableConfig?.columns.toSorted((left, right) => left.order - right.order) ?? []
-  return <div className="dynamic-table-field is-readonly"><div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => <td key={column.key}>{formatTableCell(column, row[column.key])}</td>)}</tr>)}</tbody></table></div></div>
+  return <div className="dynamic-table-field is-readonly"><div className="dynamic-table-scroll"><table><thead><tr><th className="dynamic-table-index">#</th>{columns.map((column) => <th key={column.key} className={isNumericTableColumn(column) ? 'is-numeric' : undefined}>{column.label}</th>)}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => <td key={column.key} className={isNumericTableColumn(column) ? 'is-numeric' : undefined}>{formatTableCell(column, row[column.key])}</td>)}</tr>)}</tbody></table></div></div>
+}
+
+function isNumericTableColumn(column: NonNullable<FormField['tableConfig']>['columns'][number]): boolean {
+  return column.type === 'NUMBER' || column.type === 'CURRENCY'
 }
 
 function formatTableCell(column: NonNullable<FormField['tableConfig']>['columns'][number], value: unknown): string {
@@ -764,6 +781,7 @@ function CurrencyInput({
   ariaInvalid = false,
   placeholder,
   locked = false,
+  showUnit = true,
   onChange,
   onBlur,
 }: {
@@ -773,19 +791,24 @@ function CurrencyInput({
   ariaInvalid?: boolean
   placeholder?: string
   locked?: boolean
+  showUnit?: boolean
   onChange: (value: unknown) => void
   onBlur: () => void
 }) {
   const formattedValue = typeof value === 'number' && Number.isFinite(value)
     ? formatLocalizedCurrency(value)
     : ''
+  const controlClass = [
+    'dynamic-currency-control',
+    locked ? 'is-locked' : '',
+    !showUnit ? 'no-unit' : '',
+  ].filter(Boolean).join(' ')
   return (
-    <span className={locked ? 'dynamic-currency-control is-locked' : 'dynamic-currency-control'}>
+    <span className={controlClass}>
       <input
         className="dynamic-currency-input"
         type="text"
         inputMode="numeric"
-        pattern="[0-9]*"
         value={formattedValue}
         placeholder={placeholder}
         readOnly={locked}
@@ -800,7 +823,7 @@ function CurrencyInput({
         }}
         onBlur={onBlur}
       />
-      <span aria-hidden="true">VNĐ</span>
+      {showUnit && <span aria-hidden="true">VNĐ</span>}
     </span>
   )
 }
@@ -834,18 +857,16 @@ function LocalizedNumberInput({
   const [editState, setEditState] = useState<{
     sourceValue?: number
     draft: string
-    focused: boolean
-  }>(() => ({ sourceValue: initialValue, draft: initialValue === undefined ? '' : formatLocalizedNumber(initialValue), focused: false }))
+  }>(() => ({ sourceValue: initialValue, draft: initialValue === undefined ? '' : formatLocalizedNumber(initialValue) }))
   const state = Object.is(editState.sourceValue, initialValue)
     ? editState
-    : { sourceValue: initialValue, draft: initialValue === undefined ? '' : formatLocalizedNumber(initialValue), focused: false }
+    : { sourceValue: initialValue, draft: initialValue === undefined ? '' : formatLocalizedNumber(initialValue) }
 
   return (
     <input
       className={locked ? 'dynamic-number-input is-autofill-locked' : 'dynamic-number-input'}
       type="text"
       inputMode="decimal"
-      pattern="[0-9]*([.,][0-9]*)?"
       value={state.draft}
       placeholder={placeholder}
       readOnly={locked}
@@ -853,31 +874,20 @@ function LocalizedNumberInput({
       aria-label={ariaLabel}
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
-      onFocus={() => {
-        if (locked) return
-        setEditState({ sourceValue: initialValue, draft: initialValue === undefined ? '' : String(initialValue), focused: true })
-      }}
       onChange={(event) => {
         if (locked) return
-        const draft = sanitizeDecimalDraft(event.target.value)
-        if (!draft) {
-          setEditState({ sourceValue: undefined, draft: '', focused: true })
-          onChange(undefined)
-          return
-        }
-        const parsed = Number(draft.replace(',', '.'))
-        if (!Number.isFinite(parsed) || parsed < 0) return
-        setEditState({ sourceValue: parsed, draft, focused: true })
-        onChange(parsed)
+        const { draft, numericValue } = formatLiveNumericDraft(event.target.value, state.draft)
+        if (numericValue !== undefined && (!Number.isFinite(numericValue) || numericValue < 0)) return
+        setEditState({ sourceValue: numericValue, draft })
+        onChange(numericValue)
       }}
       onBlur={() => {
         if (locked) {
           onBlur()
           return
         }
-        const parsed = state.draft ? Number(state.draft.replace(',', '.')) : undefined
-        const nextValue = parsed !== undefined && Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
-        setEditState({ sourceValue: nextValue, draft: nextValue === undefined ? '' : formatLocalizedNumber(nextValue), focused: false })
+        const nextValue = parseLiveNumericDraft(state.draft)
+        setEditState({ sourceValue: nextValue, draft: nextValue === undefined ? '' : formatLocalizedNumber(nextValue) })
         onChange(nextValue)
         onBlur()
       }}
@@ -885,13 +895,51 @@ function LocalizedNumberInput({
   )
 }
 
-function sanitizeDecimalDraft(value: string): string {
-  const normalized = value.replace(',', '.').replace(/[^0-9.]/g, '')
-  const decimalIndex = normalized.indexOf('.')
-  if (decimalIndex < 0) return normalized.slice(0, 15)
-  const whole = normalized.slice(0, decimalIndex).slice(0, 15) || '0'
-  const fraction = normalized.slice(decimalIndex + 1).replace(/\./g, '').slice(0, 6)
-  return `${whole}.${fraction}`
+function formatLiveNumericDraft(rawInput: string, previousDraft: string): { draft: string; numericValue?: number } {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return { draft: '', numericValue: undefined }
+
+  if (trimmed.includes(',')) {
+    const commaIndex = trimmed.indexOf(',')
+    const wholeDigits = trimmed.slice(0, commaIndex).replace(/\D/g, '').slice(0, 15)
+    const fractionDigits = trimmed.slice(commaIndex + 1).replace(/\D/g, '').slice(0, 6)
+    const wholeNumber = wholeDigits ? Number(wholeDigits) : 0
+    const formattedWhole = formatLocalizedNumber(wholeNumber)
+    const draft = `${formattedWhole},${fractionDigits}`
+    const numericValue = wholeDigits || fractionDigits
+      ? Number(`${wholeDigits || '0'}.${fractionDigits || '0'}`)
+      : undefined
+    return { draft, numericValue }
+  }
+
+  const nextDotCount = (trimmed.match(/\./g) ?? []).length
+  const prevDotCount = (previousDraft.match(/\./g) ?? []).length
+  const looksLikeGroupedPaste = /^\d{1,3}(\.\d{3})+$/.test(trimmed) && (nextDotCount >= 2 || trimmed.length > 5)
+
+  if (nextDotCount > prevDotCount && !looksLikeGroupedPaste) {
+    const lastDotIndex = trimmed.lastIndexOf('.')
+    const wholeDigits = trimmed.slice(0, lastDotIndex).replace(/\D/g, '').slice(0, 15)
+    const fractionDigits = trimmed.slice(lastDotIndex + 1).replace(/\D/g, '').slice(0, 6)
+    const wholeNumber = wholeDigits ? Number(wholeDigits) : 0
+    const draft = `${formatLocalizedNumber(wholeNumber)},${fractionDigits}`
+    const numericValue = wholeDigits || fractionDigits
+      ? Number(`${wholeDigits || '0'}.${fractionDigits || '0'}`)
+      : undefined
+    return { draft, numericValue }
+  }
+
+  const digits = trimmed.replace(/\D/g, '').slice(0, 15)
+  if (!digits) return { draft: '', numericValue: undefined }
+  const numericValue = Number(digits)
+  return { draft: formatLocalizedNumber(numericValue), numericValue }
+}
+
+function parseLiveNumericDraft(draft: string): number | undefined {
+  const trimmed = draft.trim()
+  if (!trimmed) return undefined
+  const normalized = trimmed.replaceAll('.', '').replace(',', '.')
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
 }
 
 function formatLocalizedNumber(value: number): string {

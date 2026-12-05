@@ -787,4 +787,73 @@ describe('WorkflowRuntimeService annual leave deduction on completion', () => {
       session,
     );
   });
+
+  it('given approval outcome gateway routing REJECTED to an END step whose endResult defaults to APPROVED, when continuing transition, then completes as REJECTED', async () => {
+    const requestsModel = {
+      updateOne: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }),
+      }),
+    };
+    const history = { record: vi.fn().mockResolvedValue(undefined) };
+    const notifications = { createPersonal: vi.fn().mockResolvedValue(undefined) };
+    const service = new WorkflowRuntimeService(
+      {} as never,
+      {} as never,
+      {} as never,
+      new ConditionEvaluatorService(),
+      history as never,
+      notifications as never,
+      requestsModel as never,
+    );
+    const snapshot = {
+      startStepKey: 'APPROVAL_1',
+      steps: [
+        {
+          stepKey: 'APPROVAL_1',
+          name: 'Quản lý duyệt',
+          type: 'APPROVAL',
+          approvalMode: 'ANY',
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          onNextStepKey: 'CONDITION_OUTCOME',
+        },
+        {
+          stepKey: 'CONDITION_OUTCOME',
+          name: 'Kết quả duyệt?',
+          type: 'CONDITION',
+          condition: { source: 'APPROVAL_OUTCOME', fieldKey: 'decision', operator: 'EQUALS', value: 'APPROVED' },
+          onTrueStepKey: 'END_APPROVED',
+          onFalseStepKey: 'END_DEFAULT',
+        },
+        { stepKey: 'END_APPROVED', name: 'Kết thúc', type: 'END', endResult: 'APPROVED' },
+        { stepKey: 'END_DEFAULT', name: 'Kết thúc 2', type: 'END', endResult: 'APPROVED' },
+      ],
+    };
+    const session = {} as ClientSession;
+    const request = makeRequest({
+      currentStepKey: 'APPROVAL_1',
+      formSnapshot: {},
+      workflowSnapshot: snapshot as never,
+    });
+
+    const outcome = await service.continueTransition(request, 'REJECTED', session, {
+      comment: 'Chưa đủ chứng từ',
+      actorName: 'Quản lý A',
+      decisionStepKey: 'APPROVAL_1',
+    });
+
+    expect(outcome).toEqual({ state: 'COMPLETED', requestStatus: 'REJECTED' });
+    expect(history.record).toHaveBeenCalledWith(
+      request,
+      expect.objectContaining({ stepKey: 'CONDITION_OUTCOME', action: 'CONDITION_EVALUATED' }),
+      session,
+    );
+    expect(notifications.createPersonal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientUserId: request.requesterUserId,
+        type: 'DECISION',
+        title: 'Phiếu đã bị từ chối',
+      }),
+      session,
+    );
+  });
 });

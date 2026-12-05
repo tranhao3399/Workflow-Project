@@ -564,7 +564,6 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
             options={availableForms.map((form) => ({
               value: form.id,
               label: `${form.name} (v${form.version})`,
-              badge: form.status === 'DRAFT' ? 'Nháp' : undefined,
             }))}
             onChange={selectFormDefinition}
             onBlur={() => { if (!definition) setTouchedMetadata((current) => ({ ...current, formDefinitionId: true })) }}

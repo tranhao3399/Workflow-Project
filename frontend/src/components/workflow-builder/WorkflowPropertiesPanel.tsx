@@ -10,7 +10,7 @@ import type {
   WorkflowDefinition,
   WorkflowGraphValidationError,
 } from '../../types/workflow'
-import { legacyAssigneeRuleTypes, selectableAssigneeRuleTypes, workflowActionTypes, workflowEndResults } from '../../types/workflow'
+import { legacyAssigneeRuleTypes, selectableAssigneeRuleTypes, workflowActionTypes } from '../../types/workflow'
 import { normalizeSearchText } from '../../utils/formatters'
 import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
@@ -141,40 +141,12 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
       <section className="workflow-property-section is-first">
         <h3>Thông tin bước</h3>
         <PropertyField label="Tên hiển thị" required error={elementError()}>
-          <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Đã phê duyệt" onChange={(event) => onNodeChange({ name: event.target.value })} onBlur={() => touchNodeField('name')} />
-        </PropertyField>
-        <PropertyField label="Kết quả cuối" required error={elementError('endResult')}>
-          <FilterSelect
-            disabled={disabled}
-            menuPortal
-            menuPlacement="auto"
-            ariaLabel="Kết quả kết thúc"
-            value={selection.endResult}
-            options={workflowEndResults.map((value) => ({ value, label: value === 'APPROVED' ? 'Phê duyệt' : 'Từ chối' }))}
-            onChange={(value) => {
-              const nextEndResult = value as 'APPROVED' | 'REJECTED'
-              const nextDefaultName = nextEndResult === 'APPROVED' ? 'Đã phê duyệt' : 'Đã từ chối'
-              const currentName = selection.name.trim()
-              const shouldSyncName = !currentName || defaultEndStepNames.has(currentName) || /^Kết thúc(?:\s+\d+)?$/i.test(currentName)
-              onNodeChange({
-                endResult: nextEndResult,
-                ...(shouldSyncName ? { name: nextDefaultName } : {}),
-              })
-            }}
-          />
+          <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Kết thúc" onChange={(event) => onNodeChange({ name: event.target.value })} onBlur={() => touchNodeField('name')} />
         </PropertyField>
       </section>
     )}
   </div>
 }
-
-const defaultEndStepNames = new Set([
-  'Đã phê duyệt',
-  'Đã từ chối',
-  'Phê duyệt',
-  'Từ chối',
-  'Kết thúc',
-])
 
 const defaultActionStepNames = new Set([
   '',

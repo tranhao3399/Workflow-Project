@@ -356,7 +356,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       onNotify(
         submitAfterCreate
           ? 'Gửi phiếu thành công.'
-          : 'Đã lưu bản nháp — phiếu chưa được gửi duyệt.',
+          : 'Đã lưu bản nháp.',
       )
       onOpenRequest(targetRequestId, true)
       return true
@@ -400,7 +400,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       if (showSuccess) {
         onNotify(
           updated.status === requestStatus.draft
-            ? 'Đã lưu bản nháp — phiếu chưa được gửi duyệt.'
+            ? 'Đã lưu bản nháp.'
             : 'Đã lưu thay đổi — bấm "Gửi lại phiếu" khi sẵn sàng gửi duyệt.',
         )
       }

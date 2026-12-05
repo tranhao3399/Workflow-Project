@@ -1075,10 +1075,10 @@ td strong {
   display: inline-flex;
   min-height: 22px;
   align-items: center;
-  padding: 0 7px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 750;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
   white-space: nowrap;
 }
 .status-draft {
@@ -2427,9 +2427,11 @@ td strong {
 }
 .user-information-grid.is-readonly .master-status-badge,
 .user-information-grid.is-readonly .status-badge {
-  min-height: 24px;
+  min-height: 22px;
   width: fit-content;
-  font-size: 12px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 700;
 }
 .user-information-grid.is-editing > label:has(.field-error) {
   min-height: 0;
@@ -7765,6 +7767,9 @@ td strong,
   font-weight: 400;
   line-height: 1.4;
 }
+.dynamic-currency-control.no-unit > input {
+  padding-right: 11px;
+}
 .dynamic-currency-control > input:focus {
   border-color: var(--erp-primary);
   outline: 0;
@@ -8152,9 +8157,18 @@ td strong,
   text-align: center;
 }
 .dynamic-table-field .dynamic-table-action {
-  width: 72px;
-  min-width: 72px;
+  width: 92px;
+  min-width: 92px;
+  white-space: nowrap;
   text-align: center;
+}
+.dynamic-table-field th.is-numeric,
+.dynamic-table-field td.is-numeric {
+  text-align: right;
+}
+.dynamic-table-field td.is-numeric input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .dynamic-table-field td > input {
   width: 100%;
@@ -8176,6 +8190,9 @@ td strong,
   padding: 7px 48px 7px 8px;
   border-radius: 6px;
   font-size: 12px;
+}
+.dynamic-table-field td .dynamic-currency-control.no-unit > input {
+  padding: 7px 8px;
 }
 .dynamic-table-field td .dynamic-currency-control > span {
   right: 8px;
@@ -10503,6 +10520,10 @@ td strong,
 .text-action-button.is-danger {
   color: var(--erp-danger);
 }
+.text-action-button.is-danger:disabled {
+  color: var(--erp-muted);
+  opacity: 0.6;
+}
 .workflow-property-section {
   display: grid;
   gap: 12px;
@@ -12635,11 +12656,11 @@ td strong,
   display: flex;
   align-items: center;
   margin-top: 5px;
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0 7px;
+  border-radius: 999px;
   color: var(--erp-danger);
   background: var(--erp-danger-soft);
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 750;
 }
 .request-progress-strip {
@@ -14728,24 +14749,33 @@ label.role-permission-button-item:hover {
   align-items: center;
   gap: 10px 12px;
 }
+.form-builder-summary-main h1 {
+  line-height: 1.25;
+}
 .form-builder-summary-badges {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.form-builder-version-pill {
+.form-builder-version-pill,
+.form-builder-summary-badges .status-badge {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--erp-border);
+  height: 24px;
+  min-height: 24px;
+  padding: 0 10px;
   border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.form-builder-version-pill {
+  border: 1px solid var(--erp-border);
   color: var(--erp-muted);
   background: var(--erp-surface-subtle);
-  font-size: 11px;
   font-weight: 650;
-  white-space: nowrap;
 }
 .form-builder-header-btn {
   display: inline-flex;
@@ -14807,10 +14837,10 @@ label.role-permission-button-item:hover {
   gap: 10px;
 }
 .form-builder-status-field .status-badge {
-  min-height: 24px;
-  padding: 0 8px;
-  font-size: 12px;
-  font-weight: 650;
+  min-height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 700;
 }
 .form-builder-info-toggle {
   min-height: 30px;
@@ -16754,12 +16784,12 @@ button.dashboard-metric-card:focus-visible {
 }
 .audit-outcome-badge {
   display: inline-flex;
-  min-height: 23px;
+  min-height: 22px;
   align-items: center;
-  padding: 0 8px;
-  border-radius: 4px;
-  font-size: 10.5px;
-  font-weight: 750;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
   white-space: nowrap;
 }
 .audit-outcome-success {
