@@ -123,7 +123,7 @@ export class PositionsService {
   }
 
   private async record(request: RequestWithContext, action: string, item: PositionDocument, before?: Record<string, unknown>, after?: Record<string, unknown>) {
-    await this.audit.record(request, { action, outcome: AuditOutcome.SUCCESS, resource: { type: 'POSITION', id: item._id.toString(), code: item.code }, changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) } });
+    await this.audit.record(request, { action, outcome: AuditOutcome.SUCCESS, resource: { type: 'POSITION', id: item._id.toString(), code: item.code, name: item.name }, changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) } });
   }
 
 }

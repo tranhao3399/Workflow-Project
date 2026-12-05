@@ -424,7 +424,7 @@ export class DynamicFormValidatorService {
       return;
     }
     const rules = field.validation;
-    const hasNumberRule = rules.min !== undefined || rules.max !== undefined;
+    const hasNumberRule = rules.min !== undefined || rules.max !== undefined || rules.step !== undefined;
     const hasTextRule = rules.minLength !== undefined || rules.maxLength !== undefined || rules.pattern !== undefined;
     const hasDateRule =
       rules.minDateFieldKey !== undefined
@@ -455,6 +455,9 @@ export class DynamicFormValidatorService {
       errors.push({ path: `${path}.validation.max`, code: 'INVALID_MAX', message: 'max phải là số hữu hạn.' });
     } else if (typeof rules.max === 'number' && rules.max < 0) {
       errors.push({ path: `${path}.validation.max`, code: 'INVALID_MAX', message: 'Giá trị tối đa không được là số âm.' });
+    }
+    if (rules.step !== undefined && (typeof rules.step !== 'number' || !Number.isFinite(rules.step) || rules.step <= 0)) {
+      errors.push({ path: `${path}.validation.step`, code: 'INVALID_STEP', message: 'Bước nhảy phải là số dương.' });
     }
     if (rules.minLength !== undefined && !this.isNonNegativeInteger(rules.minLength)) {
       errors.push({ path: `${path}.validation.minLength`, code: 'INVALID_MIN_LENGTH', message: 'minLength phải là số nguyên không âm.' });
@@ -870,6 +873,14 @@ export class DynamicFormValidatorService {
       if (typeof rules.max === 'number' && value > rules.max) {
         errors.push({ fieldKey: key, code: 'MAX', message: `${this.fieldLabel(field)} phải nhỏ hơn hoặc bằng ${rules.max}.` });
       }
+      if (typeof rules.step === 'number' && rules.step > 0 && !this.isMultipleOfStep(value, rules.step)) {
+        const formattedStep = String(rules.step).replace('.', ',');
+        errors.push({
+          fieldKey: key,
+          code: 'STEP',
+          message: `${this.fieldLabel(field)} phải là bội số của ${formattedStep}.`,
+        });
+      }
     }
     if (typeof value === 'string') {
       if (typeof rules.minLength === 'number' && value.length < rules.minLength) {
@@ -902,9 +913,7 @@ export class DynamicFormValidatorService {
       const minDateFieldKey =
         typeof rules?.minDateFieldKey === 'string' && rules.minDateFieldKey.trim()
           ? rules.minDateFieldKey.trim()
-          : key === 'den_ngay' && field.type === 'DATE' && fieldsByKey.get('tu_ngay')?.type === 'DATE'
-            ? 'tu_ngay'
-            : undefined;
+          : undefined;
       if (
         minDateFieldKey
         && this.isFieldVisible(minDateFieldKey, fieldsByKey, formData, visibility, new Set())
@@ -944,28 +953,11 @@ export class DynamicFormValidatorService {
         }
       }
     }
-    if (key === 'so_ngay_nghi' && typeof value === 'number' && Number.isFinite(value)) {
-      if (Math.round(value * 2) !== value * 2) {
-        errors.push({
-          fieldKey: key,
-          code: 'INVALID_HALF_DAY_STEP',
-          message: `${this.fieldLabel(field)} chỉ nhận số nguyên hoặc bội số 0,5 ngày (nghỉ nửa ngày).`,
-        });
-        return;
-      }
-      const startVal = formData.tu_ngay;
-      const endVal = formData.den_ngay;
-      if (typeof startVal === 'string' && this.isDate(startVal) && typeof endVal === 'string' && this.isDate(endVal) && endVal >= startVal) {
-        const maxCalendarDays = Math.round((Date.parse(`${endVal}T00:00:00.000Z`) - Date.parse(`${startVal}T00:00:00.000Z`)) / 86_400_000) + 1;
-        if (value > maxCalendarDays) {
-          errors.push({
-            fieldKey: key,
-            code: 'LEAVE_DAYS_EXCEED_DATE_RANGE',
-            message: `${this.fieldLabel(field)} (${value} ngày) không được vượt quá khoảng thời gian Từ ngày – Đến ngày (tối đa ${maxCalendarDays} ngày).`,
-          });
-        }
-      }
-    }
+  }
+
+  private isMultipleOfStep(value: number, step: number): boolean {
+    const ratio = value / step;
+    return Math.abs(Math.round(ratio) - ratio) < 1e-6;
   }
 
   private isFieldVisible(

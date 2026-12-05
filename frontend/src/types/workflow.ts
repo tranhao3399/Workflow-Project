@@ -69,6 +69,7 @@ export interface FormFieldOption {
 export interface FormFieldValidation {
   min?: number
   max?: number
+  step?: number
   minLength?: number
   maxLength?: number
   pattern?: string

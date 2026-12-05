@@ -125,9 +125,7 @@ function validateCrossFieldDateRules(
 ): void {
   const valueTime = parseTemporalTimestamp(value, field.type)
   if (valueTime !== undefined) {
-    const minDateFieldKey =
-      field.validation?.minDateFieldKey?.trim() ||
-      (field.key === 'den_ngay' && field.type === 'DATE' && byKey.get('tu_ngay')?.type === 'DATE' ? 'tu_ngay' : undefined)
+    const minDateFieldKey = field.validation?.minDateFieldKey?.trim() || undefined
     if (minDateFieldKey && visibility.get(minDateFieldKey) !== false) {
       const minField = byKey.get(minDateFieldKey)
       const minTime = minField ? parseTemporalTimestamp(values[minDateFieldKey], minField.type) : undefined
@@ -154,28 +152,6 @@ function validateCrossFieldDateRules(
           message: maxStrict
             ? `${field.label} phải trước ${maxField.label}.`
             : `${field.label} phải bằng hoặc trước ${maxField.label}.`,
-        })
-      }
-    }
-  }
-  if (field.key === 'so_ngay_nghi' && typeof value === 'number' && Number.isFinite(value)) {
-    if (Math.round(value * 2) !== value * 2) {
-      errors.push({
-        fieldKey: field.key,
-        code: 'INVALID_HALF_DAY_STEP',
-        message: `${field.label} chỉ nhận số nguyên hoặc bội số 0,5 ngày (nghỉ nửa ngày).`,
-      })
-      return
-    }
-    const startVal = values.tu_ngay
-    const endVal = values.den_ngay
-    if (validDate(startVal) && validDate(endVal) && endVal >= startVal) {
-      const maxCalendarDays = Math.round((Date.parse(`${endVal}T00:00:00.000Z`) - Date.parse(`${startVal}T00:00:00.000Z`)) / 86_400_000) + 1
-      if (value > maxCalendarDays) {
-        errors.push({
-          fieldKey: field.key,
-          code: 'LEAVE_DAYS_EXCEED_DATE_RANGE',
-          message: `${field.label} (${String(value).replace('.', ',')} ngày) không được vượt quá khoảng Từ ngày – Đến ngày (tối đa ${maxCalendarDays} ngày).`,
         })
       }
     }
@@ -359,6 +335,13 @@ function validateRules(field: FormField, value: unknown, errors: DynamicFormVali
   if (typeof value === 'number') {
     if (rules.min !== undefined && value < rules.min) errors.push({ fieldKey: field.key, code: 'MIN', message: `${field.label} phải lớn hơn hoặc bằng ${rules.min}.` })
     if (rules.max !== undefined && value > rules.max) errors.push({ fieldKey: field.key, code: 'MAX', message: `${field.label} phải nhỏ hơn hoặc bằng ${rules.max}.` })
+    if (rules.step !== undefined && rules.step > 0) {
+      const ratio = value / rules.step
+      if (Math.abs(Math.round(ratio) - ratio) >= 1e-6) {
+        const formattedStep = String(rules.step).replace('.', ',')
+        errors.push({ fieldKey: field.key, code: 'STEP', message: `${field.label} phải là bội số của ${formattedStep}.` })
+      }
+    }
   }
   if (typeof value !== 'string') return
   if (rules.minLength !== undefined && value.length < rules.minLength) errors.push({ fieldKey: field.key, code: 'MIN_LENGTH', message: `${field.label} phải có ít nhất ${rules.minLength} ký tự.` })

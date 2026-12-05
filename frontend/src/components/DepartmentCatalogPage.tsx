@@ -727,13 +727,7 @@ export function DepartmentCatalogPage({
                       <td>
                         <strong>{department.name}</strong>
                       </td>
-                      <td>
-                        <span
-                          className={`organization-unit-type-badge is-${ORGANIZATION_UNIT_TYPE_TONES[department.unitType]}`}
-                        >
-                          {ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}
-                        </span>
-                      </td>
+                      <td>{ORGANIZATION_UNIT_TYPE_LABELS[department.unitType]}</td>
                       <td>{department.parentName ?? '—'}</td>
                       <td>
                         {department.managerName ?? (

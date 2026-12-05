@@ -2,6 +2,7 @@ export type FormulaAstNode =
   | { kind: 'NUMBER'; value: number }
   | { kind: 'REF'; key: string; tableKey?: string }
   | { kind: 'SUM'; tableKey: string; columnKey: string }
+  | { kind: 'DAYS'; startKey: string; endKey: string; startTableKey?: string; endTableKey?: string }
   | { kind: 'UNARY'; operator: '+' | '-'; operand: FormulaAstNode }
   | { kind: 'BINARY'; operator: '+' | '-' | '*' | '/'; left: FormulaAstNode; right: FormulaAstNode };
 
@@ -17,13 +18,14 @@ export interface FormulaValidationIssue {
 }
 
 interface Token {
-  type: 'NUMBER' | 'IDENT' | 'BRACKET' | 'OP' | 'LPAREN' | 'RPAREN' | 'DOT';
+  type: 'NUMBER' | 'IDENT' | 'BRACKET' | 'OP' | 'LPAREN' | 'RPAREN' | 'DOT' | 'COMMA';
   value: string;
   pos: number;
 }
 
 const IDENT_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 const NUMERIC_TYPES = new Set(['NUMBER', 'CURRENCY']);
+const DATE_TYPES = new Set(['DATE', 'DATETIME']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -57,6 +59,11 @@ function tokenizeFormula(expression: string): { tokens?: Token[]; error?: string
     }
     if (ch === '.') {
       tokens.push({ type: 'DOT', value: ch, pos: i });
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      tokens.push({ type: 'COMMA', value: ch, pos: i });
       i += 1;
       continue;
     }
@@ -121,7 +128,7 @@ function tokenizeFormula(expression: string): { tokens?: Token[]; error?: string
       continue;
     }
     return {
-      error: `Ký tự "${ch}" không hợp lệ trong công thức. Chỉ hỗ trợ +, -, *, /, (), [mã_trường] và hàm SUM.`,
+      error: `Ký tự "${ch}" không hợp lệ trong công thức. Chỉ hỗ trợ +, -, *, /, (), [mã_trường], hàm SUM và hàm DAYS.`,
     };
   }
 
@@ -247,11 +254,60 @@ export function parseFormulaExpression(rawExpression: string): FormulaParseResul
       return { ast: { kind: 'SUM', tableKey, columnKey } };
     }
 
+    if (token.type === 'IDENT' && token.value.toUpperCase() === 'DAYS') {
+      consume();
+      if (peek()?.type !== 'LPAREN') {
+        return { error: 'Sau hàm DAYS phải là dấu mở ngoặc đơn "(". Ví dụ: DAYS([tu_ngay], [den_ngay]).' };
+      }
+      consume();
+      const readDateArg = (): { key?: string; tableKey?: string; error?: string } => {
+        const first = peek();
+        if (!first || (first.type !== 'BRACKET' && first.type !== 'IDENT')) {
+          return { error: 'Hàm DAYS cần 2 tham số ngày theo cú pháp DAYS([tu_ngay], [den_ngay]).' };
+        }
+        const firstVal = consume().value;
+        if (peek()?.type === 'DOT') {
+          consume();
+          const second = peek();
+          if (!second || (second.type !== 'BRACKET' && second.type !== 'IDENT')) {
+            return { error: `Thiếu mã cột sau dấu chấm "[${firstVal}].".` };
+          }
+          return { tableKey: firstVal, key: consume().value };
+        }
+        return { key: firstVal };
+      };
+      const startArg = readDateArg();
+      if (startArg.error || !startArg.key) {
+        return { error: startArg.error };
+      }
+      if (peek()?.type !== 'COMMA') {
+        return { error: 'Hàm DAYS cần 2 tham số ngày ngăn cách bằng dấu phẩy ",". Ví dụ: DAYS([tu_ngay], [den_ngay]).' };
+      }
+      consume();
+      const endArg = readDateArg();
+      if (endArg.error || !endArg.key) {
+        return { error: endArg.error };
+      }
+      if (peek()?.type !== 'RPAREN') {
+        return { error: 'Thiếu dấu đóng ngoặc ")" cho hàm DAYS.' };
+      }
+      consume();
+      return {
+        ast: {
+          kind: 'DAYS',
+          startKey: startArg.key,
+          endKey: endArg.key,
+          ...(startArg.tableKey ? { startTableKey: startArg.tableKey } : {}),
+          ...(endArg.tableKey ? { endTableKey: endArg.tableKey } : {}),
+        },
+      };
+    }
+
     if (token.type === 'IDENT' || token.type === 'BRACKET') {
       const firstKey = consume().value;
       if (token.type === 'IDENT' && peek()?.type === 'LPAREN') {
         return {
-          error: `Không hỗ trợ hàm "${firstKey}(...)". Hệ thống chỉ hỗ trợ 4 phép toán (+, -, *, /) và hàm SUM.`,
+          error: `Không hỗ trợ hàm "${firstKey}(...)". Hệ thống chỉ hỗ trợ 4 phép toán (+, -, *, /), hàm SUM và hàm DAYS.`,
         };
       }
       if (peek()?.type === 'DOT') {
@@ -554,6 +610,42 @@ function collectAndValidateFieldDependencies(
       return;
     }
     deps.push(`table:${node.tableKey}.col:${node.columnKey}`);
+    return;
+  }
+  if (node.kind === 'DAYS') {
+    const args: Array<{ key: string; tableKey?: string }> = [
+      { key: node.startKey, tableKey: node.startTableKey },
+      { key: node.endKey, tableKey: node.endTableKey },
+    ];
+    for (const arg of args) {
+      if (arg.tableKey) {
+        errors.push({
+          path: formulaPath,
+          code: 'INVALID_TABLE_COLUMN_DIRECT_REF',
+          message: `Không thể dùng "[${arg.tableKey}].[${arg.key}]" trực tiếp trong hàm DAYS ở trường ngoài bảng.`,
+        });
+        continue;
+      }
+      const target = fieldsByKey.get(arg.key);
+      if (!target) {
+        errors.push({
+          path: formulaPath,
+          code: 'UNKNOWN_FORMULA_FIELD',
+          message: `Trường "[${arg.key}]" trong hàm DAYS không tồn tại trên biểu mẫu.`,
+        });
+        continue;
+      }
+      const targetType = typeof target.record.type === 'string' ? target.record.type : '';
+      if (!DATE_TYPES.has(targetType)) {
+        errors.push({
+          path: formulaPath,
+          code: 'INVALID_DAYS_FORMULA_FIELD_TYPE',
+          message: `Trường "[${arg.key}]" trong hàm DAYS phải là kiểu Ngày hoặc Ngày và giờ.`,
+        });
+        continue;
+      }
+      deps.push(`field:${arg.key}`);
+    }
   }
 }
 
@@ -607,6 +699,58 @@ function collectAndValidateColumnDependencies(
       message:
         'Cột trong bảng tính toán theo từng dòng, không sử dụng hàm SUM. Hãy dùng hàm SUM ở trường ngoài bảng.',
     });
+    return;
+  }
+  if (node.kind === 'DAYS') {
+    const args: Array<{ key: string; tableKey?: string }> = [
+      { key: node.startKey, tableKey: node.startTableKey },
+      { key: node.endKey, tableKey: node.endTableKey },
+    ];
+    for (const arg of args) {
+      if (arg.tableKey && arg.tableKey !== currentTableKey) {
+        errors.push({
+          path: formulaPath,
+          code: 'CROSS_TABLE_ROW_REF_NOT_ALLOWED',
+          message: `Công thức dòng của bảng "[${currentTableKey}]" không thể tham chiếu sang bảng khác "[${arg.tableKey}]".`,
+        });
+        continue;
+      }
+      const targetCol = colMap.get(arg.key);
+      if (targetCol) {
+        const colType = typeof targetCol.record.type === 'string' ? targetCol.record.type : '';
+        if (!DATE_TYPES.has(colType)) {
+          errors.push({
+            path: formulaPath,
+            code: 'INVALID_DAYS_FORMULA_FIELD_TYPE',
+            message: `Cột "[${arg.key}]" trong hàm DAYS phải là kiểu Ngày hoặc Ngày và giờ.`,
+          });
+          continue;
+        }
+        deps.push(`table:${currentTableKey}.col:${arg.key}`);
+        continue;
+      }
+      if (!arg.tableKey) {
+        const topField = fieldsByKey.get(arg.key);
+        if (topField) {
+          const topType = typeof topField.record.type === 'string' ? topField.record.type : '';
+          if (!DATE_TYPES.has(topType)) {
+            errors.push({
+              path: formulaPath,
+              code: 'INVALID_DAYS_FORMULA_FIELD_TYPE',
+              message: `Trường "[${arg.key}]" trong hàm DAYS phải là kiểu Ngày hoặc Ngày và giờ.`,
+            });
+            continue;
+          }
+          deps.push(`field:${arg.key}`);
+          continue;
+        }
+      }
+      errors.push({
+        path: formulaPath,
+        code: 'UNKNOWN_FORMULA_COLUMN',
+        message: `Trường "[${arg.key}]" trong hàm DAYS không tồn tại.`,
+      });
+    }
     return;
   }
   if (node.kind === 'REF') {
@@ -854,6 +998,16 @@ function collectQuickDeps(
     deps.push(`table:${node.tableKey}.col:${node.columnKey}`);
     return;
   }
+  if (node.kind === 'DAYS') {
+    for (const key of [node.startKey, node.endKey]) {
+      if (scope === 'COLUMN' && tableColKeys?.has(key)) {
+        deps.push(`table:${contextTableKey}.col:${key}`);
+      } else {
+        deps.push(`field:${key}`);
+      }
+    }
+    return;
+  }
   if (node.kind === 'REF') {
     if (scope === 'COLUMN') {
       if (tableColKeys?.has(node.key)) {
@@ -892,6 +1046,40 @@ function topologicalSort(calcNodes: ReadonlyMap<string, CalcNodeMeta>): string[]
     visit(nodeId);
   }
   return order;
+}
+
+function parseCalendarDayMs(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(value.trim());
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year
+    || dt.getUTCMonth() !== month - 1
+    || dt.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return dt.getTime();
+}
+
+function resolveRawAstFieldValue(
+  key: string,
+  ctx: {
+    formData: Readonly<Record<string, unknown>>;
+    currentRow?: Readonly<Record<string, unknown>>;
+    currentTableColumns?: ReadonlySet<string>;
+  },
+): unknown {
+  if (ctx.currentRow) {
+    if (ctx.currentTableColumns?.has(key) || Object.prototype.hasOwnProperty.call(ctx.currentRow, key)) {
+      return ctx.currentRow[key];
+    }
+  }
+  return ctx.formData[key];
 }
 
 function toNumericValue(val: unknown): number {
@@ -948,6 +1136,12 @@ function evalAst(
       }
     }
     return total;
+  }
+  if (node.kind === 'DAYS') {
+    const startMs = parseCalendarDayMs(resolveRawAstFieldValue(node.startKey, ctx));
+    const endMs = parseCalendarDayMs(resolveRawAstFieldValue(node.endKey, ctx));
+    if (startMs === undefined || endMs === undefined || endMs < startMs) return 0;
+    return Math.round((endMs - startMs) / 86_400_000) + 1;
   }
   return 0;
 }

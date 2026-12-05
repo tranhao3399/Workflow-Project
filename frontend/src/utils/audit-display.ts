@@ -113,7 +113,7 @@ const auditResourceLabels: Record<string, string> = {
 
 const auditModuleLabels: Record<string, string> = {
   APPROVAL_TASK: 'Quy trình & Biểu mẫu',
-  AUTH_SESSION: 'Xác thực & Tài khoản',
+  AUTH_SESSION: 'Phân quyền & Tài khoản',
   DEFINITION_PACKAGE: 'Quy trình & Biểu mẫu',
   DEPARTMENT: 'Cơ cấu tổ chức',
   EMPLOYEE: 'Nhân viên',
@@ -123,9 +123,9 @@ const auditModuleLabels: Record<string, string> = {
   NOTIFICATION: 'Thông báo',
   POSITION: 'Chức danh',
   REQUEST: 'Quy trình & Biểu mẫu',
-  ROLE: 'Xác thực & Tài khoản',
-  USER: 'Xác thực & Tài khoản',
-  USER_SESSION: 'Xác thực & Tài khoản',
+  ROLE: 'Phân quyền & Tài khoản',
+  USER: 'Phân quyền & Tài khoản',
+  USER_SESSION: 'Phân quyền & Tài khoản',
   WORKFLOW_DEFINITION: 'Quy trình & Biểu mẫu',
   WORKSPACE_MODULE: 'Không gian làm việc',
 }
@@ -160,8 +160,56 @@ function auditResourceLabel(resourceType: string): string {
 
 export function auditModuleLabel(action: string, resourceType: string): string {
   const normalizedAction = action.trim().toUpperCase()
-  if (/^(AUTH\.|USER\.(LOGIN|LOGOUT|SESSION|PASSWORD))/.test(normalizedAction)) return 'Xác thực & Tài khoản'
+  if (/^(AUTH\.|USER\.(LOGIN|LOGOUT|SESSION|PASSWORD))/.test(normalizedAction)) return 'Phân quyền & Tài khoản'
   return auditModuleLabels[resourceType.trim().toUpperCase()] ?? 'Hệ thống'
+}
+
+const permissionActionLabels: Record<string, string> = {
+  'NOTIFICATION.CREATE': 'Gửi thông báo',
+  'USER.VIEW': 'Xem tài khoản người dùng',
+  'USER.CREATE': 'Tạo tài khoản người dùng',
+  'USER.UPDATE': 'Chỉnh sửa tài khoản người dùng',
+  'USER.RESET_PASSWORD': 'Đặt lại mật khẩu người dùng',
+  'EMPLOYEE.VIEW': 'Xem nhân viên',
+  'EMPLOYEE.CREATE': 'Tạo nhân viên',
+  'EMPLOYEE.UPDATE': 'Chỉnh sửa nhân viên',
+  'DEPARTMENT.VIEW': 'Xem phòng ban',
+  'DEPARTMENT.CREATE': 'Tạo phòng ban',
+  'DEPARTMENT.UPDATE': 'Chỉnh sửa phòng ban',
+  'DEPARTMENT.DELETE': 'Xóa phòng ban',
+  'JOB_TITLE.VIEW': 'Xem chức danh',
+  'JOB_TITLE.CREATE': 'Tạo chức danh',
+  'JOB_TITLE.UPDATE': 'Chỉnh sửa chức danh',
+  'JOB_TITLE.DELETE': 'Xóa chức danh',
+  'POSITION.VIEW': 'Xem chức danh',
+  'POSITION.CREATE': 'Tạo chức danh',
+  'POSITION.UPDATE': 'Chỉnh sửa chức danh',
+  'POSITION.DELETE': 'Xóa chức danh',
+  'APPROVALS.HANDLE': 'Phê duyệt phiếu',
+  'APPROVALS.APPROVE_ASSIGNED': 'Phê duyệt phiếu',
+  'REQUESTS.VIEW_ALL': 'Xem tất cả phiếu',
+  'FORM_BUILDER.VIEW': 'Xem biểu mẫu',
+  'FORM_BUILDER.CREATE': 'Tạo biểu mẫu',
+  'FORM_BUILDER.UPDATE': 'Chỉnh sửa biểu mẫu',
+  'FORM_BUILDER.DELETE_DRAFT': 'Xóa biểu mẫu nháp',
+  'FORM_BUILDER.PUBLISH': 'Xuất bản & bật/tắt biểu mẫu',
+  'WORKFLOW_BUILDER.VIEW': 'Xem quy trình',
+  'WORKFLOW_BUILDER.CREATE': 'Tạo quy trình',
+  'WORKFLOW_BUILDER.UPDATE': 'Chỉnh sửa quy trình',
+  'WORKFLOW_BUILDER.DELETE_DRAFT': 'Xóa quy trình nháp',
+  'WORKFLOW_BUILDER.PUBLISH': 'Xuất bản & bật/tắt quy trình',
+  'ROLE.VIEW': 'Xem vai trò & phân quyền',
+  'ROLE.CREATE': 'Tạo vai trò & phân quyền',
+  'ROLE.UPDATE': 'Chỉnh sửa vai trò & phân quyền',
+  'ROLE.DELETE': 'Xóa vai trò & phân quyền',
+  'AUDIT_LOG.VIEW': 'Xem nhật ký hệ thống',
+  'WORKSPACE_MODULE.VIEW': 'Xem không gian làm việc',
+  'WORKSPACE_MODULE.UPDATE': 'Chỉnh sửa không gian làm việc',
+}
+
+export function auditPermissionLabel(permissionKey: string): string {
+  const normalized = permissionKey.trim().toUpperCase()
+  return permissionActionLabels[normalized] ?? permissionKey
 }
 
 function auditActorLabel(actor: AuditActorDisplay, currentUserId: string): string {
@@ -301,7 +349,7 @@ export function auditValue(value: unknown): string {
     return 'Chưa cập nhật'
   }
   if (value === 'unknown') return 'Không xác định'
-  if (typeof value === 'string') return `“${value}”`
+  if (typeof value === 'string') return value
   if (typeof value === 'number') return String(value)
   if (typeof value === 'boolean') return value ? 'Có' : 'Không'
   return 'Đã cập nhật'

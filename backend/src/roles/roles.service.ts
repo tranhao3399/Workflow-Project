@@ -383,7 +383,7 @@ export class RolesService implements OnModuleInit {
     await this.audit.record(request, {
       action,
       outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'ROLE', id: item._id.toString(), code: item.key },
+      resource: { type: 'ROLE', id: item._id.toString(), code: item.key, name: item.name },
       changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) },
     });
   }

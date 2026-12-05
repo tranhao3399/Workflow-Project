@@ -918,7 +918,7 @@ export class DepartmentsService {
     await this.auditLogs.record(request, {
       action,
       outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'DEPARTMENT', id: item.id, code: item.code },
+      resource: { type: 'DEPARTMENT', id: item.id, code: item.code, name: item.name },
       changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) },
     });
   }

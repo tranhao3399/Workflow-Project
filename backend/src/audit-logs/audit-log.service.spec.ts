@@ -150,4 +150,28 @@ describe('AuditLogService refresh-token noise', () => {
 
     expect(create).not.toHaveBeenCalled();
   });
+
+  it('ưu tiên IP đầu tiên trong x-forwarded-for thay vì IP nội bộ của proxy', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const service = new AuditLogService({ create } as never);
+
+    await service.record({
+      method: 'DELETE',
+      originalUrl: '/api/roles/123',
+      ip: '10.29.62.5',
+      headers: {
+        'x-forwarded-for': '113.161.72.45, 10.29.62.5',
+        'user-agent': 'Vitest',
+      },
+    } as never, {
+      action: 'ROLE.DELETED',
+      outcome: AuditOutcome.SUCCESS,
+      resource: { type: 'ROLE', id: '123', code: 'PURCHASE_REQUESTER', name: 'Nhân viên đề xuất' },
+    });
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      context: expect.objectContaining({ ipAddress: '113.161.72.45' }),
+      resource: expect.objectContaining({ name: 'Nhân viên đề xuất', code: 'PURCHASE_REQUESTER' }),
+    }));
+  });
 });

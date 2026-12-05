@@ -11,7 +11,7 @@ export interface FormulaVariableOption {
   id: string
   label: string
   token: string
-  kind: 'FIELD' | 'SUM'
+  kind: 'FIELD' | 'SUM' | 'DATE' | 'DAYS'
   tableLabel?: string
   columnLabel?: string
 }
@@ -240,30 +240,64 @@ export function FormulaEditorPanel({
     const { slotIndex, slotValue, caretPos } = resolveInsertionPoint()
     const before = slotValue.slice(0, caretPos)
     const after = slotValue.slice(caretPos)
-    const needsLeftSpace = before.length > 0 && /[A-Za-z0-9_.]$/.test(before)
-    const needsRightSpace = after.length > 0 && /^[A-Za-z0-9_.]/.test(after)
-    const leftText = `${before}${needsLeftSpace ? ' ' : ''}`
-    const rightText = `${needsRightSpace ? ' ' : ''}${after}`
+    const parsedSnippet = parseFormulaToEditorSlots(token)
+    if (parsedSnippet.tags.length === 0) return
 
-    const parsedTag = parseFormulaToEditorSlots(token).tags[0]
-    if (!parsedTag) return
+    const firstText = parsedSnippet.textSlots[0] ?? ''
+    const lastText = parsedSnippet.textSlots.at(-1) ?? ''
+    const needsLeftSpace =
+      before.length > 0 &&
+      (firstText === ''
+        ? /[A-Za-z0-9_.]$/.test(before)
+        : /^[A-Za-z]/.test(firstText) && /[A-Za-z0-9_.]$/.test(before))
+    const needsRightSpace =
+      after.length > 0 &&
+      (lastText === ''
+        ? /^[A-Za-z0-9_.]/.test(after)
+        : /[A-Za-z0-9_.)]$/.test(lastText) && /^[A-Za-z0-9_.]/.test(after))
+
+    const mergedFirst = `${before}${needsLeftSpace ? ' ' : ''}${firstText}`
+    const mergedLast = `${lastText}${needsRightSpace ? ' ' : ''}${after}`
+    const middleSlots = parsedSnippet.textSlots.slice(1, -1)
+
+    const insertedSlots =
+      parsedSnippet.textSlots.length === 1
+        ? [`${mergedFirst}${mergedLast}`]
+        : [mergedFirst, ...middleSlots, mergedLast]
 
     const nextTextSlots = [
       ...slots.textSlots.slice(0, slotIndex),
-      leftText,
-      rightText,
+      ...insertedSlots,
       ...slots.textSlots.slice(slotIndex + 1),
     ]
     const nextTags = [
       ...slots.tags.slice(0, slotIndex),
-      parsedTag,
+      ...parsedSnippet.tags,
       ...slots.tags.slice(slotIndex),
     ]
     pendingFocusRef.current = {
-      slotIndex: slotIndex + 1,
-      caretPos: needsRightSpace ? 1 : 0,
+      slotIndex: slotIndex + parsedSnippet.tags.length,
+      caretPos: lastText.length + (needsRightSpace ? 1 : 0),
     }
     onChange(buildFormulaFromEditorSlots(nextTextSlots, nextTags))
+  }
+
+  function insertFunctionTemplate(template: string, caretOffsetFromStart: number) {
+    if (disabled) return
+    const { slotIndex, slotValue, caretPos } = resolveInsertionPoint()
+    const before = slotValue.slice(0, caretPos)
+    const after = slotValue.slice(caretPos)
+    const needsLeftSpace = before.length > 0 && /[A-Za-z0-9_.)\]]$/.test(before)
+    const needsRightSpace = after.length > 0 && /^[A-Za-z0-9_.]/.test(after)
+    const prefix = needsLeftSpace ? ' ' : ''
+    const suffix = needsRightSpace ? ' ' : ''
+    const nextTextSlots = [...slots.textSlots]
+    nextTextSlots[slotIndex] = `${before}${prefix}${template}${suffix}${after}`
+    pendingFocusRef.current = {
+      slotIndex,
+      caretPos: before.length + prefix.length + caretOffsetFromStart,
+    }
+    onChange(buildFormulaFromEditorSlots(nextTextSlots, slots.tags))
   }
 
   function insertOperator(op: string) {
@@ -431,6 +465,16 @@ export function FormulaEditorPanel({
             {op}
           </button>
         ))}
+        <button
+          type="button"
+          className="form-builder-formula-op-chip is-fn"
+          disabled={disabled}
+          title="Tính số ngày dương lịch từ 2 trường ngày: DAYS([bắt_đầu], [kết_thúc])"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => insertFunctionTemplate('DAYS(, )', 5)}
+        >
+          DAYS( )
+        </button>
       </div>
 
       {variables.length > 0 ? (
@@ -444,7 +488,13 @@ export function FormulaEditorPanel({
                 key={item.id}
                 type="button"
                 className={`form-builder-formula-var-chip${
-                  item.kind === 'SUM' ? ' is-sum' : ''
+                  item.kind === 'SUM'
+                    ? ' is-sum'
+                    : item.kind === 'DAYS'
+                      ? ' is-days'
+                      : item.kind === 'DATE'
+                        ? ' is-date'
+                        : ''
                 }`}
                 disabled={disabled}
                 title={`Chèn biến ${item.label} (${item.token})`}

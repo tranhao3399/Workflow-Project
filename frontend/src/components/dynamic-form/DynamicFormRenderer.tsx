@@ -168,41 +168,6 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     if (value === undefined || value === '') delete nextValues[fieldKey]
     else nextValues[fieldKey] = value
 
-    const hasLeaveDateRange =
-      fields.some((f) => f.key === 'tu_ngay' && f.type === 'DATE') &&
-      fields.some((f) => f.key === 'den_ngay' && f.type === 'DATE') &&
-      fields.some((f) => f.key === 'so_ngay_nghi' && f.type === 'NUMBER')
-
-    if (hasLeaveDateRange && (fieldKey === 'tu_ngay' || fieldKey === 'den_ngay' || fieldKey === 'hinh_thuc_nghi')) {
-      const durationMode = typeof nextValues.hinh_thuc_nghi === 'string' ? nextValues.hinh_thuc_nghi : 'CA_NGAY'
-      const isHalfDayMode = durationMode === 'NUA_NGAY_SANG' || durationMode === 'NUA_NGAY_CHIEU'
-      let startStr = typeof nextValues.tu_ngay === 'string' ? nextValues.tu_ngay : undefined
-      let endStr = typeof nextValues.den_ngay === 'string' ? nextValues.den_ngay : undefined
-
-      if (isHalfDayMode) {
-        if (fieldKey === 'den_ngay' && endStr) {
-          startStr = endStr
-          nextValues.tu_ngay = endStr
-        } else if (startStr) {
-          endStr = startStr
-          nextValues.den_ngay = startStr
-        }
-        nextValues.so_ngay_nghi = 0.5
-      } else {
-        if (fieldKey === 'tu_ngay' && startStr && (!endStr || endStr < startStr)) {
-          endStr = startStr
-          nextValues.den_ngay = startStr
-        }
-        if (startStr && endStr && /^\d{4}-\d{2}-\d{2}$/.test(startStr) && /^\d{4}-\d{2}-\d{2}$/.test(endStr) && endStr >= startStr) {
-          const calendarDays =
-            Math.round((Date.parse(`${endStr}T00:00:00.000Z`) - Date.parse(`${startStr}T00:00:00.000Z`)) / 86_400_000) + 1
-          nextValues.so_ngay_nghi = durationMode === 'TRU_NUA_NGAY_CUOI'
-            ? Math.max(0.5, calendarDays - 0.5)
-            : calendarDays
-        }
-      }
-    }
-
     const recalculated = evaluateFormCalculations(fields, nextValues)
     setValueState({ sourceKey, values: recalculated })
     onChange?.(recalculated)
@@ -321,22 +286,17 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
             : undefined
           const isTemporalField = field.type === 'DATE' || field.type === 'DATETIME'
           const minDateFieldKey = isTemporalField
-            ? (field.validation?.minDateFieldKey?.trim() || (field.key === 'den_ngay' && field.type === 'DATE' ? 'tu_ngay' : undefined))
+            ? (field.validation?.minDateFieldKey?.trim() || undefined)
             : undefined
           const maxDateFieldKey = isTemporalField
-            ? field.validation?.maxDateFieldKey?.trim()
+            ? (field.validation?.maxDateFieldKey?.trim() || undefined)
             : undefined
-          const isHalfDayLeaveEnd =
-            field.key === 'den_ngay' &&
-            (displayValues.hinh_thuc_nghi === 'NUA_NGAY_SANG' || displayValues.hinh_thuc_nghi === 'NUA_NGAY_CHIEU')
           const resolvedMinDate = minDateFieldKey && visibility.get(minDateFieldKey) !== false && typeof displayValues[minDateFieldKey] === 'string'
             ? (displayValues[minDateFieldKey] as string).slice(0, 10)
             : undefined
-          const resolvedMaxDate = isHalfDayLeaveEnd && typeof displayValues.tu_ngay === 'string'
-            ? (displayValues.tu_ngay as string).slice(0, 10)
-            : maxDateFieldKey && visibility.get(maxDateFieldKey) !== false && typeof displayValues[maxDateFieldKey] === 'string'
-              ? (displayValues[maxDateFieldKey] as string).slice(0, 10)
-              : undefined
+          const resolvedMaxDate = maxDateFieldKey && visibility.get(maxDateFieldKey) !== false && typeof displayValues[maxDateFieldKey] === 'string'
+            ? (displayValues[maxDateFieldKey] as string).slice(0, 10)
+            : undefined
           return (
             <div
               className={`dynamic-form-field dynamic-form-field-${field.type.toLowerCase()}${error && field.type !== 'TABLE' ? ' has-error' : ''}`}
