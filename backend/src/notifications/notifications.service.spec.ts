@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
+import { NotificationsController } from './notifications.controller.js';
 import { NotificationsService } from './notifications.service.js';
 
 const notificationId = new Types.ObjectId('64b64b64b64b64b64b64b640');
@@ -372,8 +374,6 @@ describe('NotificationsService request email dispatch', () => {
   });
 
   it('given controller routes for recipients and notification creation, when invoked, then forwards actor context and enforces scope via service', async () => {
-    const { NotificationsController } = await import('./notifications.controller');
-
     const serviceMock = {
       listRecipients: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: 'notif-1' }),
@@ -390,7 +390,6 @@ describe('NotificationsService request email dispatch', () => {
   });
 
   it('given a scoped manager, when listing recipients or sending notifications, then scopes recipients to managed units and forces SYSTEM without link', async () => {
-    const { ForbiddenException } = await import('@nestjs/common');
     const managerUserId = new Types.ObjectId('64b64b64b64b64b64b64b690');
     const managedEmpId = new Types.ObjectId('64b64b64b64b64b64b64b691');
     const managedUserId = new Types.ObjectId('64b64b64b64b64b64b64b692');

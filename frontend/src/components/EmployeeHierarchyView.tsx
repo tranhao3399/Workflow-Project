@@ -98,7 +98,7 @@ function EmployeeBranch({
           </span>
           <span className="employee-hierarchy-department">
             <small>Phòng ban</small>
-            <strong>{employee.department || 'Chưa thiết lập'}</strong>
+            <strong title={employee.department || undefined}>{employee.department || 'Chưa thiết lập'}</strong>
           </span>
           <span className="employee-hierarchy-row-end">
             {children.length > 0 && (

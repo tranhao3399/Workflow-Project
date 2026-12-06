@@ -707,7 +707,7 @@ export function EmployeeDetailPage({
             ) : (
               <div className="employee-avatar-wrap">{avatar}</div>
             )}
-            {avatarEditable && (employee.avatarUrl || avatarPreview) && (
+            {avatarEditable && Boolean(source) && (
               <button
                 className="employee-avatar-remove"
                 type="button"
