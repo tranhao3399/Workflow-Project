@@ -2493,39 +2493,8 @@ td strong {
   height: 40px;
 }
 .user-roles-table {
-  min-width: 560px;
+  min-width: 620px;
   margin-top: 16px;
-}
-.user-roles-table .user-role-selection {
-  width: 48px;
-  text-align: center;
-}
-.user-roles-table .user-role-number {
-  width: 56px;
-  color: var(--erp-muted);
-  text-align: center;
-}
-.user-roles-table input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  vertical-align: middle;
-  accent-color: var(--erp-primary);
-  cursor: pointer;
-}
-.user-roles-table tbody tr {
-  cursor: pointer;
-}
-.user-roles-table tbody tr:hover {
-  background: var(--erp-surface-subtle);
-}
-.user-roles-table tbody tr.is-selected {
-  background: var(--erp-primary-soft);
-}
-.user-roles-table .user-role-code {
-  color: var(--erp-muted);
-  font-size: 12px;
-  font-weight: 600;
 }
 .user-roles-table .user-role-name {
   color: var(--erp-text);
@@ -4069,32 +4038,66 @@ kbd {
 .new-user-information-grid .new-user-password-field {
   border-bottom: 0;
 }
-.new-user-information-grid .password-input-control input {
+.new-user-information-grid .password-input-control {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
   height: 40px;
-  padding-inline: 12px;
   border: 1px solid var(--erp-border);
-  border-right: 0;
+  border-radius: 8px;
+  background: var(--erp-surface);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.new-user-information-grid .password-input-control:focus-within {
+  border-color: var(--erp-primary);
+  box-shadow: var(--erp-focus-ring);
+}
+.new-user-information-grid .password-input-control:has(input:disabled) {
+  border-color: #dce5eb;
+  background: var(--erp-surface-subtle);
+}
+.new-user-information-grid .password-input-control:has(input[aria-invalid="true"]) {
+  border-color: var(--erp-danger);
+}
+.new-user-information-grid .password-input-control:has(input[aria-invalid="true"]):focus-within {
+  border-color: var(--erp-danger);
+  box-shadow: 0 0 0 3px rgb(202 73 73 / 16%);
+}
+.new-user-information-grid .password-input-control input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 12px;
+  border: 0;
   border-radius: 8px 0 0 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--erp-text);
   font-size: 13px;
   font-weight: 450;
+}
+.new-user-information-grid .password-input-control input:focus {
+  border: 0;
+  outline: 0;
+  box-shadow: none;
 }
 .new-user-information-grid .password-input-control input::placeholder {
   color: #94a3b8;
   font-weight: 450;
 }
-.new-user-information-grid .password-input-control input[aria-invalid="true"],
-.new-user-information-grid .password-input-control input[aria-invalid="true"] + .password-visibility-button {
-  border-color: var(--erp-danger);
-}
 .new-user-information-grid .password-visibility-button {
-  min-width: 44px;
-  height: 40px;
+  flex: 0 0 auto;
+  width: 34px;
+  min-width: 34px;
+  height: 32px;
+  margin-right: 4px;
   display: inline-grid;
   place-items: center;
-  border-color: var(--erp-border);
-  border-radius: 0 8px 8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
   color: var(--erp-muted);
+  background: transparent;
 }
 .new-user-information-grid .password-visibility-button:hover:not(:disabled),
 .new-user-information-grid .password-visibility-button:focus-visible {
@@ -11102,7 +11105,7 @@ td strong,
 }
 .employee-hierarchy-main {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(150px, 220px) 144px;
+  grid-template-columns: minmax(220px, 1fr) minmax(240px, 340px) 144px;
   align-items: center;
   gap: 14px;
   min-width: 0;
