@@ -130,7 +130,9 @@ export function OrganizationManagerSelect({
           <span className="org-parent-select-value">
             <span className="org-parent-trigger-text">
               <strong>
-                {selectedManager.employeeCode} - {selectedManager.fullName}
+                {[selectedManager.employeeCode, selectedManager.fullName]
+                  .filter(Boolean)
+                  .join(' - ')}
               </strong>
             </span>
           </span>

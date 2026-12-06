@@ -609,4 +609,66 @@ describe('DepartmentsService organization hierarchy', () => {
       ),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('given a department whose existing manager lacks APPROVALS.HANDLE, when updating unrelated fields without changing manager, then update succeeds', async () => {
+    const existingDept = {
+      _id: 'dept-store-03',
+      code: 'HCM_STORE_03',
+      name: 'Cửa hàng HCM 03',
+      unitType: OrganizationUnitType.STORE,
+      parentId: 'region-hcm',
+      managerEmployeeId: 'emp-legacy-no-perm',
+      isActive: true,
+    };
+    const departments = {
+      findById: vi.fn((id: string) => {
+        if (id === 'dept-store-03') return { exec: vi.fn().mockResolvedValue(existingDept) };
+        if (id === 'region-hcm') {
+          return {
+            select: () => ({
+              lean: () => ({
+                exec: vi.fn().mockResolvedValue({
+                  _id: 'region-hcm',
+                  unitType: OrganizationUnitType.REGION,
+                  parentId: 'company',
+                }),
+              }),
+            }),
+          };
+        }
+        return query(null);
+      }),
+      findByIdAndUpdate: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue({
+          ...existingDept,
+          name: 'Cửa hàng HCM 03 - Mới',
+          toObject: () => ({ ...existingDept, name: 'Cửa hàng HCM 03 - Mới' }),
+        }),
+      }),
+    };
+    const employees = {
+      findOne: vi.fn().mockReturnValue(query(null)),
+    };
+    const users = { findOne: vi.fn() };
+    const roles = { exists: vi.fn() };
+
+    const service = new DepartmentsService(
+      departments as never,
+      employees as never,
+      {} as never,
+      {} as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      { resolve: vi.fn().mockResolvedValue({ fullAccess: true, managedRootDepartmentIds: [], departmentIds: [] }) } as never,
+      users as never,
+      roles as never,
+    );
+
+    const updated = await service.update({ user: { id: 'admin' } } as never, 'dept-store-03', {
+      name: 'Cửa hàng HCM 03 - Mới',
+      managerEmployeeId: 'emp-legacy-no-perm',
+    });
+
+    expect(updated.name).toBe('Cửa hàng HCM 03 - Mới');
+    expect(employees.findOne).not.toHaveBeenCalled();
+  });
 });

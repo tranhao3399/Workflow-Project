@@ -516,7 +516,16 @@ export class DepartmentsService {
       input.managerEmployeeId === null
         ? undefined
         : (input.managerEmployeeId ?? current.managerEmployeeId?.toString());
-    await this.ensureRelations(id, unitType, parentId, managerId);
+    const isChangingManager =
+      input.managerEmployeeId !== undefined &&
+      input.managerEmployeeId !== null &&
+      input.managerEmployeeId !== current.managerEmployeeId?.toString();
+    await this.ensureRelations(
+      id,
+      unitType,
+      parentId,
+      isChangingManager ? managerId : undefined,
+    );
     if (unitType !== (current.unitType ?? OrganizationUnitType.UNCLASSIFIED)) {
       const children = await this.departments
         .find({ parentId: current._id })
