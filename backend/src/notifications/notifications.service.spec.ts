@@ -371,8 +371,7 @@ describe('NotificationsService request email dispatch', () => {
     );
   });
 
-  it('given non-admin user, when creating notification or listing recipients, then rejects with ForbiddenException', async () => {
-    const { ForbiddenException } = await import('@nestjs/common');
+  it('given controller routes for recipients and notification creation, when invoked, then forwards actor context and enforces scope via service', async () => {
     const { NotificationsController } = await import('./notifications.controller');
 
     const serviceMock = {
@@ -380,26 +379,110 @@ describe('NotificationsService request email dispatch', () => {
       create: vi.fn().mockResolvedValue({ id: 'notif-1' }),
     };
     const controller = new NotificationsController(serviceMock as never);
+    const managerReq = { user: { id: 'u1', role: 'MANAGER', roles: ['MANAGER'] } } as never;
+    const adminReq = { user: { id: 'admin', role: 'ADMIN', roles: ['ADMIN'] } } as never;
+
+    await controller.listRecipients(managerReq);
+    await controller.create(adminReq, { title: 'Thông báo', description: 'Nội dung' } as never);
+
+    expect(serviceMock.listRecipients).toHaveBeenCalledWith({ id: 'u1', role: 'MANAGER', roles: ['MANAGER'] });
+    expect(serviceMock.create).toHaveBeenCalledWith(adminReq, { title: 'Thông báo', description: 'Nội dung' });
+  });
+
+  it('given a scoped manager, when listing recipients or sending notifications, then scopes recipients to managed units and forces SYSTEM without link', async () => {
+    const { ForbiddenException } = await import('@nestjs/common');
+    const managerUserId = new Types.ObjectId('64b64b64b64b64b64b64b690');
+    const managedEmpId = new Types.ObjectId('64b64b64b64b64b64b64b691');
+    const managedUserId = new Types.ObjectId('64b64b64b64b64b64b64b692');
+    const outsiderUserId = new Types.ObjectId('64b64b64b64b64b64b64b693');
+
+    const organizationScope = {
+      resolve: vi.fn().mockResolvedValue({
+        fullAccess: false,
+        employeeId: 'mgr-emp',
+        managedRootDepartmentIds: ['dept-hcm'],
+        departmentIds: ['dept-hcm'],
+      }),
+      employeeFilter: vi.fn().mockResolvedValue({ workUnitId: { $in: ['dept-hcm'] } }),
+    };
+    const employees = {
+      find: vi.fn().mockReturnValue(
+        chainSelectLean([{ _id: managedEmpId, fullName: 'Nhân viên HCM', employeeCode: 'NV-101' }]),
+      ),
+    };
+    const users = {
+      find: vi.fn().mockReturnValue({
+        select: () => ({
+          sort: () => ({
+            lean: () => ({
+              exec: vi.fn().mockResolvedValue([
+                { _id: managedUserId, email: 'nv101@nexasport.vn', displayName: 'NV 101', employeeId: managedEmpId },
+              ]),
+            }),
+          }),
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([{ _id: managedUserId }]),
+          }),
+        }),
+      }),
+    };
+    const notifications = {
+      create: vi.fn().mockResolvedValue({
+        _id: notificationId,
+        targetType: 'PERSONAL',
+        recipientUserId: managedUserId,
+        type: 'SYSTEM',
+        title: 'Họp cửa hàng',
+        message: '14h chiều nay',
+        toObject: () => ({
+          _id: notificationId,
+          targetType: 'PERSONAL',
+          recipientUserId: managedUserId,
+          type: 'SYSTEM',
+          title: 'Họp cửa hàng',
+          message: '14h chiều nay',
+        }),
+      }),
+    };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      undefined,
+      undefined,
+      users as never,
+      employees as never,
+      undefined,
+      undefined,
+      organizationScope as never,
+    );
+
+    const recipients = await service.listRecipients({ id: managerUserId.toString() });
+    expect(recipients).toHaveLength(1);
+    expect(recipients[0]?.id).toBe(managedUserId.toString());
 
     await expect(
-      controller.listRecipients({ user: { userId: 'u1', role: 'MANAGER', roles: ['MANAGER'] } } as never),
-    ).rejects.toThrow(ForbiddenException);
-
-    await expect(
-      controller.create(
-        { user: { userId: 'u1', role: 'EMPLOYEE', roles: ['EMPLOYEE'] } } as never,
-        { title: 'Thông báo', message: 'Nội dung', targetType: 'BROADCAST' } as never,
+      service.create(
+        { user: { id: managerUserId.toString() } } as never,
+        { userIds: [outsiderUserId.toString()], type: 'APPROVAL', title: 'Test', description: 'Test body', link: '/overview' },
       ),
     ).rejects.toThrow(ForbiddenException);
 
-    await controller.listRecipients({ user: { userId: 'admin', role: 'ADMIN', roles: ['ADMIN'] } } as never);
-    await controller.create(
-      { user: { userId: 'admin', role: 'ADMIN', roles: ['ADMIN'] } } as never,
-      { title: 'Thông báo', message: 'Nội dung', targetType: 'BROADCAST' } as never,
+    await service.create(
+      { user: { id: managerUserId.toString() } } as never,
+      { type: 'SLA', title: 'Họp cửa hàng', description: '14h chiều nay', link: '/my-requests' },
     );
 
-    expect(serviceMock.listRecipients).toHaveBeenCalledTimes(1);
-    expect(serviceMock.create).toHaveBeenCalledTimes(1);
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetType: 'PERSONAL',
+        recipientUserId: managedUserId,
+        type: 'SYSTEM',
+        title: 'Họp cửa hàng',
+        message: '14h chiều nay',
+      }),
+    );
+    expect(notifications.create.mock.calls[0]?.[0]).not.toHaveProperty('link');
   });
 
   it('given a new comment notification, when createPersonal runs, then creates in-app notification without dispatching email', async () => {

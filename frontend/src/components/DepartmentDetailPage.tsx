@@ -281,7 +281,7 @@ export function DepartmentDetailPage({
     // oxlint-disable-next-line react/set-state-in-effect
     setHasEmployeeLoadError(false);
     const scopeQuery = workUnitTypes.has(department.unitType)
-      ? { workUnitId: department.id }
+      ? { workUnitId: department.id, includeChildren: false }
       : { departmentId: department.id };
     void getEmployeePage({
       ...scopeQuery,
@@ -1017,9 +1017,7 @@ export function DepartmentDetailPage({
                         {
                           id: department.managerEmployeeId,
                           employeeCode: department.managerEmployeeCode ?? '',
-                          fullName: department.managerName
-                            ? `${department.managerName} (chưa có quyền duyệt)`
-                            : 'Nhân viên hiện tại (chưa có quyền duyệt)',
+                          fullName: department.managerName ?? 'Nhân viên hiện tại',
                         },
                         ...managerOptions,
                       ]
@@ -1223,7 +1221,7 @@ export function DepartmentDetailPage({
                 {departmentEmployees.length === 0 ? (
                   <EmptyTableRow
                     colSpan={3}
-                    message="Chưa có nhân sự nào được phân công vào phòng ban này."
+                    message="Chưa có nhân sự trực thuộc trực tiếp đơn vị này."
                   />
                 ) : (
                   departmentEmployees.map((employee) => (

@@ -158,4 +158,57 @@ describe('EmployeesService company leader display flag', () => {
     expect(rows[1]?.isCompanyLeader).toBe(true);
     expect(rows[2]?.isCompanyLeader).toBeUndefined();
   });
+
+  it('given includeChildren=false, when listing employees by workUnitId, then queries only direct unit without descending into child units', async () => {
+    const findChain = {
+      select: vi.fn(),
+      sort: vi.fn(),
+      skip: vi.fn(),
+      limit: vi.fn(),
+      populate: vi.fn(),
+      lean: vi.fn(),
+      exec: vi.fn().mockResolvedValue([]),
+    };
+    findChain.select.mockReturnValue(findChain);
+    findChain.sort.mockReturnValue(findChain);
+    findChain.skip.mockReturnValue(findChain);
+    findChain.limit.mockReturnValue(findChain);
+    findChain.populate.mockReturnValue(findChain);
+    findChain.lean.mockReturnValue(findChain);
+
+    const employees = {
+      find: vi.fn().mockReturnValue(findChain),
+      countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
+    };
+    const departments = {
+      findById: vi.fn(),
+      find: vi.fn().mockReturnValue(query([])),
+    };
+    const roles = { find: vi.fn().mockReturnValue(query([])) };
+    const service = new EmployeesService(
+      employees as never,
+      departments as never,
+      { find: vi.fn().mockReturnValue(query([])) } as never,
+      {} as never,
+      { findLinksByEmployeeIds: vi.fn().mockResolvedValue(new Map()) } as never,
+      {} as never,
+      { employeeFilter: vi.fn().mockResolvedValue({}) } as never,
+      {} as never,
+      {} as never,
+      undefined,
+      roles as never,
+    );
+
+    await service.findAll('actor-1', {
+      workUnitId: 'region-hcm',
+      includeChildren: false,
+      sortBy: 'fullName',
+      sortOrder: 'asc',
+      page: 1,
+      limit: 10,
+    });
+
+    expect(departments.findById).not.toHaveBeenCalled();
+    expect(employees.find).toHaveBeenCalledWith({ workUnitId: 'region-hcm' });
+  });
 });

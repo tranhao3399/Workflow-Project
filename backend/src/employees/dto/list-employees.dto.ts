@@ -36,6 +36,13 @@ export class ListEmployeesDto {
   workUnitId?: string;
 
   @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  includeChildren?: boolean;
+
+  @IsOptional()
   @IsMongoId()
   positionId?: string;
 

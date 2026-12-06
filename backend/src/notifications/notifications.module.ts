@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogModule } from '../audit-logs/audit-log.module.js';
+import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
 import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Employee, EmployeeSchema } from '../employees/schemas/employee.schema.js';
 import { MailModule } from '../mail/mail.module.js';
@@ -16,6 +17,7 @@ import { NotificationRead, NotificationReadSchema } from './schemas/notification
   imports: [
     AuditLogModule,
     MailModule,
+    OrganizationScopeModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },

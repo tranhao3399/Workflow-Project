@@ -36,10 +36,10 @@ export interface NotificationRecord {
 export interface CreateNotificationInput {
   userId?: string
   userIds?: string[]
-  type: NotificationType
+  type?: NotificationType
   title: string
   description: string
-  link?: string
+  link?: string | null
   dedupeKey?: string
 }
 

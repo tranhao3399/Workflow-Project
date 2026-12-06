@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
@@ -6,6 +6,7 @@ import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
+import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { MailService } from '../mail/mail.service.js';
@@ -71,6 +72,7 @@ export class NotificationsService {
     @Optional() @InjectModel(Employee.name) private readonly employees?: Model<Employee>,
     @Optional() @InjectModel(Request.name) private readonly requests?: Model<Request>,
     @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
+    @Optional() private readonly organizationScope?: OrganizationScopeService,
   ) {}
 
   async findAll(user: SafeUser, query: ListNotificationsDto) {
@@ -96,10 +98,45 @@ export class NotificationsService {
     return this.toResponse(item, await this.readState(user, item));
   }
 
-  async listRecipients() {
+  private async resolveScopedRecipientFilter(
+    actorUserId?: string,
+  ): Promise<{ fullAccess: boolean; userQuery: Record<string, unknown> }> {
+    const userQuery: Record<string, unknown> = { isActive: true };
+    if (!this.organizationScope || !actorUserId) {
+      return { fullAccess: true, userQuery };
+    }
+    const scope = await this.organizationScope.resolve(actorUserId);
+    if (scope.fullAccess) {
+      return { fullAccess: true, userQuery };
+    }
+    if (!this.employees) {
+      return { fullAccess: false, userQuery: { _id: { $in: [] } } };
+    }
+    const employeeFilter = await this.organizationScope.employeeFilter(actorUserId);
+    const matchingEmployees = await this.employees
+      .find({ ...employeeFilter, isActive: true })
+      .select({ _id: 1 })
+      .lean()
+      .exec();
+    const employeeIds = matchingEmployees.map((emp) => emp._id);
+    if (employeeIds.length === 0) {
+      return { fullAccess: false, userQuery: { _id: { $in: [] } } };
+    }
+    userQuery.employeeId = { $in: employeeIds };
+    if (Types.ObjectId.isValid(actorUserId)) {
+      userQuery._id = { $ne: new Types.ObjectId(actorUserId) };
+    }
+    return { fullAccess: false, userQuery };
+  }
+
+  async listRecipients(actor?: Pick<SafeUser, 'id'>) {
     if (!this.users) return [];
+    const { fullAccess, userQuery } = await this.resolveScopedRecipientFilter(actor?.id);
+    if (!fullAccess && '_id' in userQuery && typeof userQuery._id === 'object' && userQuery._id !== null && '$in' in userQuery._id) {
+      return [];
+    }
     const users = await this.users
-      .find({ isActive: true })
+      .find(userQuery)
       .select({ _id: 1, displayName: 1, email: 1, employeeId: 1 })
       .sort({ email: 1 })
       .lean()
@@ -157,17 +194,40 @@ export class NotificationsService {
   }
 
   async create(request: RequestWithContext, input: CreateNotificationDto) {
-    const uniqueUserIds = Array.from(new Set((input.userIds ?? []).filter(Boolean)));
-    if (uniqueUserIds.length > 1) {
+    const manualType: NotificationType = 'SYSTEM';
+    const requestedUserIds = Array.from(
+      new Set([...(input.userIds ?? []), ...(input.userId ? [input.userId] : [])].filter(Boolean)),
+    );
+    const { fullAccess, userQuery } = await this.resolveScopedRecipientFilter(request.user?.id);
+    let targetUserIds = requestedUserIds;
+    if (!fullAccess) {
+      const scopedUsers = this.users
+        ? await this.users.find(userQuery).select({ _id: 1 }).lean().exec()
+        : [];
+      const allowedUserIds = scopedUsers.map((user) => user._id.toString());
+      const allowedSet = new Set(allowedUserIds);
+      if (requestedUserIds.length > 0) {
+        if (requestedUserIds.some((uid) => !allowedSet.has(uid))) {
+          throw new ForbiddenException('Bạn chỉ có thể gửi thông báo cho nhân sự thuộc phạm vi quản lý của mình.');
+        }
+        targetUserIds = requestedUserIds;
+      } else {
+        if (allowedUserIds.length === 0) {
+          throw new BadRequestException('Hiện chưa có nhân sự nào thuộc phạm vi quản lý của bạn đang có tài khoản hoạt động.');
+        }
+        targetUserIds = allowedUserIds;
+      }
+    }
+
+    if (targetUserIds.length > 1) {
       const createdItems = await Promise.all(
-        uniqueUserIds.map((uid) =>
+        targetUserIds.map((uid) =>
           this.notifications.create({
             targetType: 'PERSONAL',
             recipientUserId: new Types.ObjectId(uid),
-            type: input.type,
+            type: manualType,
             title: input.title,
             message: input.description,
-            link: input.link,
             isRead: false,
             createdByUserId: request.user?.id,
           }),
@@ -180,19 +240,18 @@ export class NotificationsService {
         resource: { type: 'NOTIFICATION', id: firstItem.id, code: firstItem.title },
         changes: {
           after: {
-            userIds: uniqueUserIds,
-            recipientCount: uniqueUserIds.length,
+            userIds: targetUserIds,
+            recipientCount: targetUserIds.length,
             type: firstItem.type,
             title: firstItem.title,
             description: firstItem.message,
-            link: firstItem.link,
           },
         },
       });
       return this.toResponse(firstItem.toObject(), false);
     }
 
-    const resolvedUserId = input.userId ?? uniqueUserIds[0];
+    const resolvedUserId = targetUserIds[0];
     const targetType: NotificationTargetType = resolvedUserId ? 'PERSONAL' : 'BROADCAST';
     const recipientUserId = resolvedUserId ? new Types.ObjectId(resolvedUserId) : undefined;
     const dedupeKey = input.dedupeKey?.trim();
@@ -201,10 +260,9 @@ export class NotificationsService {
       item = await this.notifications.create({
         targetType,
         ...(recipientUserId ? { recipientUserId } : {}),
-        type: input.type,
+        type: manualType,
         title: input.title,
         message: input.description,
-        link: input.link,
         isRead: false,
         createdByUserId: request.user?.id,
         ...(dedupeKey ? { dedupeKey } : {}),
@@ -219,7 +277,7 @@ export class NotificationsService {
       action: 'NOTIFICATION.CREATED',
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'NOTIFICATION', id: item.id, code: item.title },
-      changes: { after: { userId: item.recipientUserId?.toString(), type: item.type, title: item.title, description: item.message, link: item.link } },
+      changes: { after: { userId: item.recipientUserId?.toString(), type: item.type, title: item.title, description: item.message } },
     });
     return this.toResponse(item.toObject(), false);
   }
