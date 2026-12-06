@@ -20,7 +20,6 @@ import {
   defaultFieldPlaceholder,
   issueForPath,
   normalizeFieldForType,
-  readFieldColumnSpan,
   updateFieldLabelAndGeneratedKey,
   updateTableColumnLabelAndGeneratedKey,
   type FormBuilderIssue,
@@ -72,13 +71,6 @@ const tableColumnLabels: Record<TableColumnType, string> = {
   BOOLEAN: 'Có / Không',
 }
 
-const columnSpanOptions = [
-  { value: '12', label: '1 cột' },
-  { value: '6', label: '2 cột' },
-  { value: '4', label: '3 cột' },
-  { value: '3', label: '4 cột' },
-]
-
 const fileSizeOptions = [
   { value: '5', label: '5 MB' },
   { value: '10', label: '10 MB' },
@@ -102,7 +94,6 @@ export function FormFieldProperties({
   const path = (suffix: string) => `fields.${fieldIndex}.${suffix}`
   const update = <Key extends keyof FormField>(key: Key, value: FormField[Key]) =>
     onChange({ ...field, [key]: value })
-  const currentSpan = readFieldColumnSpan(field)
   const compatibleAutoFillSources = compatibleAutoFillSourcesForType(field.type)
 
   function updateAutoFillSource(nextSource: string) {
@@ -136,15 +127,6 @@ export function FormFieldProperties({
     }
     if (readOnly) delete next.validation
     onChange(next)
-  }
-
-  function updateColumnSpan(nextSpan: number) {
-    const { newRow: _newRow, ...restLayout } = field.layout ?? {}
-    if (nextSpan >= 12) {
-      update('layout', { ...restLayout, columnSpan: 12 })
-      return
-    }
-    update('layout', { ...(field.layout ?? {}), columnSpan: nextSpan })
   }
 
   function updateTableColumn(columnIndex: number, nextColumn: FormTableColumn) {
@@ -782,7 +764,7 @@ export function FormFieldProperties({
             })),
           ...dateFields.map((other) => ({
             id: `date:${other.key}`,
-            label: `Ngày: ${other.label || other.key}`,
+            label: other.label || other.key,
             token: `[${other.key}]`,
             kind: 'DATE' as const,
           })),
@@ -1082,10 +1064,7 @@ export function FormFieldProperties({
                       )
                       .map((sibling) => ({
                         id: `col:${sibling.key}`,
-                        label:
-                          sibling.type === 'DATE'
-                            ? `Ngày: ${sibling.label || sibling.key}`
-                            : sibling.label || sibling.key,
+                        label: sibling.label || sibling.key,
                         token: `[${sibling.key}]`,
                         kind:
                           sibling.type === 'DATE'
@@ -1366,17 +1345,6 @@ export function FormFieldProperties({
               <strong>Cài đặt nâng cao</strong>
             </summary>
             <div className="form-builder-advanced-section-body">
-              <PropertyField label="Độ rộng trên hàng">
-                <FilterSelect
-                  menuPortal
-                  menuPlacement="auto"
-                  disabled={disabled || field.type === 'TABLE'}
-                  ariaLabel="Độ rộng trường"
-                  value={String(currentSpan)}
-                  options={columnSpanOptions}
-                  onChange={(value) => updateColumnSpan(Number(value))}
-                />
-              </PropertyField>
               <PropertyField
                 label="Mã biến (Field ID)"
                 required={!isLockedKey}

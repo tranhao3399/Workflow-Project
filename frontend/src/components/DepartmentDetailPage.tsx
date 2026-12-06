@@ -523,13 +523,17 @@ export function DepartmentDetailPage({
     try {
       const code = normalizedDraftCode;
       const name = draftName.trim();
+      const managerChanged =
+        draftManagerEmployeeId !== (department.managerEmployeeId ?? '');
       await updateDepartmentFromApi(department.id, {
         code,
         name,
         isActive: draftIsActive,
         unitType: draftUnitType,
         parentId: draftParentId || null,
-        managerEmployeeId: draftManagerEmployeeId || null,
+        ...(managerChanged
+          ? { managerEmployeeId: draftManagerEmployeeId || null }
+          : {}),
         ...(positionsChanged
           ? { positionIds: draftPositions.map((item) => item.id) }
           : {}),
@@ -547,8 +551,12 @@ export function DepartmentDetailPage({
         parentId: draftParentId || undefined,
         parentName: parent?.name,
         managerEmployeeId: draftManagerEmployeeId || undefined,
-        managerEmployeeCode: manager?.employeeCode,
-        managerName: manager?.fullName,
+        managerEmployeeCode: draftManagerEmployeeId
+          ? (manager?.employeeCode ?? department.managerEmployeeCode)
+          : undefined,
+        managerName: draftManagerEmployeeId
+          ? (manager?.fullName ?? department.managerName)
+          : undefined,
       };
       setDepartment(updatedUnit);
       setAllDepartments((current) =>
@@ -998,10 +1006,28 @@ export function DepartmentDetailPage({
             {isEditing && canUpdateDepartment ? (
               <OrganizationManagerSelect
                 ariaLabel="Người quản lý"
-                  options={managerOptions}
+                allowDeselect
+                options={
+                  department.managerEmployeeId &&
+                  draftManagerEmployeeId === department.managerEmployeeId &&
+                  !managerOptions.some(
+                    (item) => item.id === department.managerEmployeeId,
+                  )
+                    ? [
+                        {
+                          id: department.managerEmployeeId,
+                          employeeCode: department.managerEmployeeCode ?? '',
+                          fullName: department.managerName
+                            ? `${department.managerName} (chưa có quyền duyệt)`
+                            : 'Nhân viên hiện tại (chưa có quyền duyệt)',
+                        },
+                        ...managerOptions,
+                      ]
+                    : managerOptions
+                }
                 value={draftManagerEmployeeId}
                 disabled={isSaving}
-                  emptyHint="Chưa có nhân viên đang hoạt động trong hệ thống."
+                emptyHint="Chưa có nhân viên có quyền Phê duyệt phiếu đang hoạt động."
                 onChange={setDraftManagerEmployeeId}
               />
             ) : (

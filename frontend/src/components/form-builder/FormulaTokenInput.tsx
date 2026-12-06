@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react'
-import { Trash2, X } from 'lucide-react'
+import { Calendar, Hash, Trash2, X } from 'lucide-react'
 import type { FormField, FormTableColumn } from '../../types/workflow'
 import {
   buildFormulaFromEditorSlots,
@@ -501,6 +501,11 @@ export function FormulaEditorPanel({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insertVariableToken(item.token)}
               >
+                {item.kind === 'DATE' ? (
+                  <Calendar size={12} className="form-builder-formula-var-icon" aria-hidden="true" />
+                ) : item.kind === 'FIELD' || item.kind === 'SUM' ? (
+                  <Hash size={12} className="form-builder-formula-var-icon" aria-hidden="true" />
+                ) : null}
                 <span>{item.label}</span>
               </button>
             ))}

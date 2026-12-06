@@ -160,7 +160,6 @@ function timeOnly(value: string): string {
 
 type AuditStatusTone = 'active' | 'inactive'
 type AuditOperationMode = 'create' | 'update' | 'delete'
-type AuditActionTone = 'create' | 'update' | 'delete'
 type AuditDiffChip = { raw: string; label: string }
 
 type AuditChangeEntry =
@@ -198,18 +197,6 @@ function auditOperationMode(log: AuditLogRecord): AuditOperationMode {
   const hasAfter = Boolean(log.changes?.after && Object.keys(log.changes.after).length > 0)
   if (hasBefore && !hasAfter) return 'delete'
   if (!hasBefore && hasAfter) return 'create'
-  return 'update'
-}
-
-function auditActionTone(action: string): AuditActionTone {
-  const normalized = action.trim().toUpperCase()
-  const operation = normalized.split('.').at(-1) ?? normalized
-  if (/^(DELETED|REMOVED|VOIDED|DEACTIVATED|REJECTED|CANCELLED|SESSION_REVOKED|LOGIN_FAILED|LOGIN_LOCKED|AVATAR_REMOVED|ROLES_REMOVED|USER_UNLINKED|EMPLOYEE_UNLINKED|POSITIONS_DELETED|POSITION_DELETED|POSITION_REMOVED)$/.test(operation)) {
-    return 'delete'
-  }
-  if (/^(CREATED|DRAFT_CREATED|CLONED|DUPLICATED|PUBLISHED|ACTIVATED|REACTIVATED|APPROVED|COMPLETED|LOGIN_SUCCEEDED|LOGIN_SUCCESS)$/.test(operation)) {
-    return 'create'
-  }
   return 'update'
 }
 
@@ -480,7 +467,6 @@ export function AuditLogCatalogPage() {
         {items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có nhật ký phù hợp với điều kiện tra cứu." /> : items.map((log) => {
           const isExpanded = expandedId === log._id
           const operationMode = auditOperationMode(log)
-          const actionTone = auditActionTone(log.action)
           const changes = changeEntries(log, operationMode)
           const businessDetails = businessMetadataEntries(log)
           const sentenceParts = formatAuditSentenceParts({
@@ -504,7 +490,7 @@ export function AuditLogCatalogPage() {
           const endpoint = log.context?.method && log.context.path ? `${log.context.method} ${log.context.path}` : 'Tác vụ nội bộ'
           const requestCopyKey = `${log._id}:requestId`
           const resourceCopyKey = `${log._id}:resourceId`
-          return <Fragment key={log._id}><tr className={isExpanded ? 'audit-log-row is-expanded' : 'audit-log-row'}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className={`audit-log-action-code is-${actionTone}`}>{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
+          return <Fragment key={log._id}><tr className={isExpanded ? 'audit-log-row is-expanded' : 'audit-log-row'}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
             {isExpanded && <tr className="audit-log-detail-row"><td colSpan={5}><div className="audit-log-detail-panel">
               {hasBusinessSection && (
                 <div className="audit-log-change-list">
