@@ -17,6 +17,7 @@ export interface EmployeeListQuery {
   search?: string;
   departmentId?: string;
   workUnitId?: string;
+  positionId?: string;
   employmentType?: Employee["employmentType"];
   isActive?: boolean;
   hasAccount?: boolean;
@@ -43,9 +44,16 @@ export interface EmployeeFilterOption {
   managerEmployeeId?: string;
 }
 
+export interface EmployeePositionFilterOption {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface EmployeeFilterOptions {
   departments: EmployeeFilterOption[];
   workUnits: EmployeeFilterOption[];
+  positions: EmployeePositionFilterOption[];
 }
 
 function fromApi(value: EmployeeApiResponse): Employee {
@@ -60,6 +68,7 @@ export async function getEmployeePage(query: EmployeeListQuery = {}): Promise<{
   if (query.search?.trim()) parameters.set("search", query.search.trim());
   if (query.departmentId) parameters.set("departmentId", query.departmentId);
   if (query.workUnitId) parameters.set("workUnitId", query.workUnitId);
+  if (query.positionId) parameters.set("positionId", query.positionId);
   if (query.employmentType)
     parameters.set("employmentType", query.employmentType);
   if (query.isActive !== undefined)

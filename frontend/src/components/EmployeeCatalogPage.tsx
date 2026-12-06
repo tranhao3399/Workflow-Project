@@ -28,7 +28,7 @@ interface EmployeeCatalogPageProps {
   onViewModeChange?: (viewMode: ViewMode) => void;
 }
 
-type FilterKey = "workUnit" | "department" | "status" | "accountLink";
+type FilterKey = "workUnit" | "department" | "status" | "position";
 type ViewMode = "LIST" | "TREE";
 type PageSize = 10 | 20 | 50;
 const pageSizes: PageSize[] = [10, 20, 50];
@@ -50,6 +50,7 @@ export function EmployeeCatalogPage({
   const [filterOptions, setFilterOptions] = useState<EmployeeFilterOptions>({
     departments: [],
     workUnits: [],
+    positions: [],
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -71,15 +72,16 @@ export function EmployeeCatalogPage({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isFilterOpen, setIsFilterOpen] = useState(
-    initialStatus !== "ALL" || initialAccountLink !== "ALL",
+    initialStatus !== "ALL",
   );
   const [openSelect, setOpenSelect] = useState<FilterKey | null>(null);
   const [workUnitId, setWorkUnitId] = useState("ALL");
   const [departmentId, setDepartmentId] = useState("ALL");
   const [status, setStatus] = useState<"ALL" | "ACTIVE" | "INACTIVE">(initialStatus);
-  const [accountLink, setAccountLink] = useState<"ALL" | "LINKED" | "UNLINKED">(
-    initialAccountLink,
-  );
+  const [positionId, setPositionId] = useState("ALL");
+  const [accountLinkFilter, setAccountLinkFilter] = useState<
+    "ALL" | "LINKED" | "UNLINKED"
+  >(initialAccountLink);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [sortBy, setSortBy] = useState<EmployeeSortField>("createdAt");
@@ -113,9 +115,12 @@ export function EmployeeCatalogPage({
       search: searchQuery || undefined,
       workUnitId: workUnitId === "ALL" ? undefined : workUnitId,
       departmentId: departmentId === "ALL" ? undefined : departmentId,
+      positionId: positionId === "ALL" ? undefined : positionId,
       isActive: status === "ALL" ? undefined : status === "ACTIVE",
       hasAccount:
-        accountLink === "ALL" ? undefined : accountLink === "LINKED",
+        accountLinkFilter === "ALL"
+          ? undefined
+          : accountLinkFilter === "LINKED",
       sortBy,
       sortOrder,
       page,
@@ -142,10 +147,11 @@ export function EmployeeCatalogPage({
         setIsRefreshing(false);
       });
   }, [
-    accountLink,
+    accountLinkFilter,
     departmentId,
     page,
     pageSize,
+    positionId,
     refreshVersion,
     searchQuery,
     sortBy,
@@ -193,14 +199,15 @@ export function EmployeeCatalogPage({
   const rangeEnd = Math.min(currentPage * pageSize, total);
   const activeFilterCount = viewMode === "TREE"
     ? Number(workUnitId !== "ALL") + Number(departmentId !== "ALL")
-    : Number(workUnitId !== "ALL") + Number(departmentId !== "ALL") + Number(status !== "ALL") + Number(accountLink !== "ALL");
+    : Number(workUnitId !== "ALL") + Number(departmentId !== "ALL") + Number(status !== "ALL") + Number(positionId !== "ALL") + Number(accountLinkFilter !== "ALL");
 
   function resetFilters() {
     setWorkUnitId("ALL");
     setDepartmentId("ALL");
     if (viewMode === "LIST") {
       setStatus("ALL");
-      setAccountLink("ALL");
+      setPositionId("ALL");
+      setAccountLinkFilter("ALL");
     }
     setOpenSelect(null);
     setPage(1);
@@ -428,22 +435,24 @@ export function EmployeeCatalogPage({
                         />
                       </label>
                       <label>
-                        <span>Tài khoản hệ thống</span>
+                        <span>Chức danh</span>
                         <FilterSelect
-                          ariaLabel="Lọc theo liên kết tài khoản"
-                          value={accountLink}
+                          ariaLabel="Lọc theo chức danh"
+                          value={positionId}
                           options={[
-                            { value: "ALL", label: "Tất cả" },
-                            { value: "LINKED", label: "Đã cấp tài khoản" },
-                            { value: "UNLINKED", label: "Chưa cấp tài khoản" },
+                            { value: "ALL", label: "Tất cả chức danh" },
+                            ...filterOptions.positions.map((item) => ({
+                              value: item.id,
+                              label: item.name,
+                            })),
                           ]}
                           onChange={(value) => {
-                            setAccountLink(value as typeof accountLink);
+                            setPositionId(value);
                             setPage(1);
                           }}
-                          isOpen={openSelect === "accountLink"}
+                          isOpen={openSelect === "position"}
                           onOpenChange={(open) =>
-                            setOpenSelect(open ? "accountLink" : null)
+                            setOpenSelect(open ? "position" : null)
                           }
                         />
                       </label>

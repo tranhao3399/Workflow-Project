@@ -14999,12 +14999,6 @@ label.role-permission-button-item:hover {
   display: grid;
   gap: 8px;
 }
-.form-builder-scope-split {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 14px;
-  align-items: stretch;
-}
 .form-builder-scope-box {
   display: flex;
   flex-direction: column;
@@ -15018,106 +15012,24 @@ label.role-permission-button-item:hover {
   border-color: var(--erp-danger);
   box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
 }
-.form-builder-scope-selected-panel {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--erp-border);
-  border-radius: 10px;
-  background: rgb(248 250 252 / 70%);
-  overflow: hidden;
-}
-.form-builder-scope-selected-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--erp-border);
-  color: var(--erp-text);
-  font-size: 12.5px;
-  font-weight: 650;
-}
 .form-builder-scope-clear-btn {
+  flex: 0 0 auto;
+  margin-left: 6px;
   border: 0;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border-radius: 5px;
   background: transparent;
   color: #64748b;
   font: inherit;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 140ms ease, background-color 140ms ease;
 }
 .form-builder-scope-clear-btn:hover:not(:disabled) {
   color: #dc2626;
   background: rgba(220, 38, 38, 0.08);
-}
-.form-builder-scope-clear-btn:disabled {
-  color: #cbd5e1;
-  cursor: not-allowed;
-}
-.form-builder-scope-selected-list {
-  flex: 1 1 auto;
-  max-height: 256px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px;
-}
-.form-builder-scope-selected-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--erp-border);
-  border-radius: 7px;
-  background: var(--erp-surface);
-  color: var(--erp-text);
-  font-size: 12.5px;
-  font-weight: 550;
-}
-.form-builder-scope-selected-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.form-builder-scope-selected-remove {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #64748b;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease;
-}
-.form-builder-scope-selected-remove:hover {
-  color: #dc2626;
-  background: rgba(220, 38, 38, 0.08);
-}
-.form-builder-scope-selected-empty {
-  margin: auto;
-  padding: 20px 12px;
-  color: var(--erp-muted);
-  font-size: 12px;
-  text-align: center;
-}
-@media (max-width: 860px) {
-  .form-builder-scope-split {
-    grid-template-columns: 1fr;
-  }
 }
 .form-builder-access-mode-group {
   display: inline-flex;
@@ -15164,6 +15076,7 @@ label.role-permission-button-item:hover {
   position: relative;
   display: flex;
   align-items: center;
+  gap: 6px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--erp-border);
   background: var(--erp-surface);
@@ -15174,10 +15087,11 @@ label.role-permission-button-item:hover {
   color: var(--erp-muted);
 }
 .form-builder-access-search input {
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   height: 26px;
-  padding: 0 22px 0 8px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: var(--erp-text);
@@ -15194,8 +15108,7 @@ label.role-permission-button-item:hover {
   box-shadow: none;
 }
 .form-builder-access-search-clear {
-  position: absolute;
-  right: 10px;
+  flex: 0 0 auto;
   width: 18px;
   height: 18px;
   display: inline-grid;
