@@ -1,9 +1,26 @@
 .form-builder-request-preview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: 14px;
   padding: 24px;
   background: var(--erp-surface-subtle);
+}
+.form-preview-profile-note {
+  margin: 0;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--erp-border);
+  border-radius: 8px;
+  background: var(--erp-surface);
+  color: var(--erp-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.form-preview-profile-note svg {
+  flex-shrink: 0;
+  color: var(--erp-primary);
 }
 .form-preview-sheet,
 .form-preview-side-card {

@@ -529,4 +529,73 @@ describe('NotificationsService request email dispatch', () => {
       message: '[REQ-006] Phiếu cần xử lý thanh toán.',
     }));
   });
+
+  it('given active users linked to employees, when listing recipients, then includes departmentName resolved from workUnitId or departmentId', async () => {
+    const emp1Id = new Types.ObjectId('64b64b64b64b64b64b64b671');
+    const emp2Id = new Types.ObjectId('64b64b64b64b64b64b64b672');
+    const deptId = new Types.ObjectId('64b64b64b64b64b64b64b681');
+    const workUnitId = new Types.ObjectId('64b64b64b64b64b64b64b682');
+
+    const users = {
+      find: vi.fn().mockReturnValue({
+        select: () => ({
+          sort: () => ({
+            lean: () => ({
+              exec: vi.fn().mockResolvedValue([
+                { _id: userId, email: 'hai@nexasport.vn', displayName: 'Hai', employeeId: emp1Id },
+                { _id: new Types.ObjectId('64b64b64b64b64b64b64b670'), email: 'anh@nexasport.vn', displayName: 'Anh', employeeId: emp2Id },
+              ]),
+            }),
+          }),
+        }),
+      }),
+    };
+    const employees = {
+      find: vi.fn().mockReturnValue(
+        chainSelectLean([
+          { _id: emp1Id, fullName: 'Trần Thanh Hải', employeeCode: 'NV-087', departmentId: deptId, workUnitId },
+          { _id: emp2Id, fullName: 'Nguyễn Minh Anh', employeeCode: 'NV-001', departmentId: deptId },
+        ]),
+      ),
+    };
+    const departments = {
+      find: vi.fn().mockReturnValue(
+        chainSelectLean([
+          { _id: deptId, name: 'Khối Vận hành' },
+          { _id: workUnitId, name: 'Cửa hàng HCM 01' },
+        ]),
+      ),
+    };
+
+    const service = new NotificationsService(
+      {} as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      undefined,
+      users as never,
+      employees as never,
+      undefined,
+      departments as never,
+    );
+
+    const recipients = await service.listRecipients();
+
+    expect(recipients).toEqual([
+      {
+        id: userId.toString(),
+        fullName: 'Trần Thanh Hải',
+        email: 'hai@nexasport.vn',
+        employeeCode: 'NV-087',
+        departmentName: 'Cửa hàng HCM 01',
+      },
+      {
+        id: '64b64b64b64b64b64b64b670',
+        fullName: 'Nguyễn Minh Anh',
+        email: 'anh@nexasport.vn',
+        employeeCode: 'NV-001',
+        departmentName: 'Khối Vận hành',
+      },
+    ]);
+  });
 });

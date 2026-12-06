@@ -1,6 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { MessageSquareText } from 'lucide-react'
-import type { FormDefinition } from '../../types/workflow'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Info, MessageSquareText } from 'lucide-react'
+import { getCurrentUser } from '../../services/auth.service'
+import type { AuthUser } from '../../types/auth'
+import type { FormAutoFillSource, FormDefinition } from '../../types/workflow'
 import { formatDateTime } from '../../utils/formatters'
 import { DynamicFormRenderer } from '../dynamic-form'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -9,19 +11,105 @@ import './form-builder-preview.css'
 interface FormBuilderRequestPreviewProps {
   formDefinition: FormDefinition
   createdAt: string
+  currentUser?: AuthUser
 }
 
 type ChatterTab = 'COMMENT' | 'HISTORY'
 
 const commentMaxHeight = 170
 
+const fallbackSampleAutoFill: Partial<Record<FormAutoFillSource, unknown>> = {
+  REQUESTER_EMPLOYEE_CODE: 'NV-001',
+  REQUESTER_FULL_NAME: 'Nguyễn Minh Anh',
+  REQUESTER_DEPARTMENT_NAME: 'Phòng Nhân sự',
+  REQUESTER_WORK_UNIT_NAME: 'NexaSport',
+  REQUESTER_POSITION_NAME: 'Chuyên viên',
+  REQUESTER_ANNUAL_LEAVE_DAYS: 12,
+  REQUESTER_DIRECT_MANAGER_NAME: 'Nguyễn Văn Minh',
+  REQUESTER_EMAIL: 'minhanh@nexasport.vn',
+  REQUESTER_PHONE: '0901234567',
+}
+
+function resolvePreviewAutoFill(
+  user: AuthUser | undefined,
+  createdAt: string,
+): {
+  hasEmployeeProfile: boolean
+  actorName: string
+  values: Partial<Record<FormAutoFillSource, unknown>>
+} {
+  const hasEmployeeProfile = Boolean(user?.employeeId || user?.employeeCode)
+  const baseValues: Partial<Record<FormAutoFillSource, unknown>> = {
+    REQUEST_CODE: '#PHIẾU-MỚI',
+    REQUEST_STATUS: 'Nháp',
+    CURRENT_DATE: createdAt.slice(0, 10),
+  }
+
+  if (!hasEmployeeProfile || !user) {
+    return {
+      hasEmployeeProfile: false,
+      actorName: user?.fullName || 'Nguyễn Minh Anh',
+      values: {
+        ...baseValues,
+        ...fallbackSampleAutoFill,
+      },
+    }
+  }
+
+  const leaveDays =
+    user.annualLeave?.availableDays ?? user.annualLeave?.remainingDays ?? user.annualLeaveDays
+
+  return {
+    hasEmployeeProfile: true,
+    actorName: user.fullName || user.email,
+    values: {
+      ...baseValues,
+      REQUESTER_EMPLOYEE_CODE: user.employeeCode || 'NV-001',
+      REQUESTER_FULL_NAME: user.fullName || user.email,
+      ...(user.department ? { REQUESTER_DEPARTMENT_NAME: user.department } : {}),
+      ...(user.workUnitName || user.department
+        ? { REQUESTER_WORK_UNIT_NAME: user.workUnitName || user.department }
+        : {}),
+      ...(user.position ? { REQUESTER_POSITION_NAME: user.position } : {}),
+      ...(leaveDays !== undefined ? { REQUESTER_ANNUAL_LEAVE_DAYS: leaveDays } : {}),
+      ...(user.directManager?.fullName
+        ? { REQUESTER_DIRECT_MANAGER_NAME: user.directManager.fullName }
+        : {}),
+      ...(user.workEmail || user.email
+        ? { REQUESTER_EMAIL: user.workEmail || user.email }
+        : {}),
+      ...(user.phone ? { REQUESTER_PHONE: user.phone } : {}),
+    },
+  }
+}
+
 export function FormBuilderRequestPreview({
   formDefinition,
   createdAt,
+  currentUser,
 }: FormBuilderRequestPreviewProps) {
   const [chatterTab, setChatterTab] = useState<ChatterTab>('HISTORY')
   const [comment, setComment] = useState('')
+  const [fetchedUser, setFetchedUser] = useState<AuthUser | null>(null)
   const commentInputRef = useRef<HTMLTextAreaElement>(null)
+  const effectiveUser = fetchedUser ?? currentUser
+
+  useEffect(() => {
+    let cancelled = false
+    void getCurrentUser()
+      .then((user) => {
+        if (!cancelled) {
+          setFetchedUser(user)
+        }
+      })
+      .catch(() => {
+        // Giữ nguyên dữ liệu từ phiên hiện tại nếu làm mới hồ sơ thất bại.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const dynamicDefinition = useMemo<FormDefinition>(
     () => ({
       ...formDefinition,
@@ -29,6 +117,11 @@ export function FormBuilderRequestPreview({
       fields: formDefinition.fields,
     }),
     [formDefinition],
+  )
+
+  const previewAutoFill = useMemo(
+    () => resolvePreviewAutoFill(effectiveUser, createdAt),
+    [effectiveUser, createdAt],
   )
 
   useLayoutEffect(() => {
@@ -42,6 +135,15 @@ export function FormBuilderRequestPreview({
 
   return (
     <div className="form-builder-request-preview">
+      <p className="form-preview-profile-note" role="status">
+        <Info size={14} aria-hidden="true" />
+        <span>
+          {previewAutoFill.hasEmployeeProfile
+            ? `Đang hiển thị dữ liệu tự điền theo hồ sơ tài khoản hiện tại (${previewAutoFill.actorName}${effectiveUser?.employeeCode ? ` · ${effectiveUser.employeeCode}` : ''}).`
+            : 'Tài khoản hiện tại chưa gắn hồ sơ nhân viên — đang dùng dữ liệu mẫu chuẩn định dạng (NV-001).'}
+        </span>
+      </p>
+
       <section className="form-preview-sheet" aria-label="Tờ phiếu xem trước">
         <header className="form-preview-sheet-header">
           <div className="form-preview-heading-copy">
@@ -54,20 +156,7 @@ export function FormBuilderRequestPreview({
           <DynamicFormRenderer
             formDefinition={dynamicDefinition}
             mode="preview"
-            systemAutoFillValues={{
-              REQUEST_CODE: '#PHIẾU-MỚI',
-              REQUEST_STATUS: 'Nháp',
-              REQUESTER_EMPLOYEE_CODE: 'NV001',
-              REQUESTER_FULL_NAME: 'Trần Chí Hào',
-              REQUESTER_DEPARTMENT_NAME: 'Phòng Công nghệ thông tin',
-              REQUESTER_WORK_UNIT_NAME: 'NexaSport',
-              REQUESTER_POSITION_NAME: 'Chuyên viên phân tích nghiệp vụ',
-              REQUESTER_ANNUAL_LEAVE_DAYS: 12,
-              REQUESTER_DIRECT_MANAGER_NAME: 'Nguyễn Văn Minh',
-              REQUESTER_EMAIL: 'tranchihao@nexasport.vn',
-              REQUESTER_PHONE: '0901234567',
-              CURRENT_DATE: createdAt.slice(0, 10),
-            }}
+            systemAutoFillValues={previewAutoFill.values}
           />
         </section>
       </section>
@@ -132,7 +221,7 @@ export function FormBuilderRequestPreview({
                 <span className="request-timeline-marker" aria-hidden="true" />
                 <div>
                   <span className="request-timeline-summary">
-                    <strong className="request-timeline-actor">Trần Chí Hào</strong>
+                    <strong className="request-timeline-actor">{previewAutoFill.actorName}</strong>
                     {' tạo phiếu nháp'}
                   </span>
                   <time>{formatDateTime(createdAt, 'date-first')}</time>

@@ -97,6 +97,7 @@ import { ORGANIZATION_UNIT_TYPE_LABELS } from '../../utils/organization-tree';
 import { DefinitionStatusBadge } from '../StatusBadge';
 import { ErrorState, LoadingState } from '../DataStates';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import type { AuthUser } from '../../types/auth';
 import { FilterSelect } from '../ui/FilterSelect';
 import { SurfaceCard } from '../ui/SurfaceCard';
 import { FormFieldProperties } from './FormFieldProperties';
@@ -106,6 +107,7 @@ import { FormGroupFormModal } from './FormGroupFormModal';
 interface FormBuilderEditorPageProps {
   formDefinitionId?: string;
   initialGroupId?: string;
+  currentUser?: AuthUser;
   canCreate: boolean;
   canUpdate: boolean;
   canDeleteDraft: boolean;
@@ -209,6 +211,7 @@ const spanIcons: Record<FieldColumnSpan, LucideIcon> = {
 export function FormBuilderEditorPage({
   formDefinitionId,
   initialGroupId,
+  currentUser,
   canCreate,
   canUpdate,
   canDeleteDraft,
@@ -237,6 +240,7 @@ export function FormBuilderEditorPage({
   );
   const [tab, setTab] = useState<EditorTab>('DESIGN');
   const [isInfoCollapsed, setIsInfoCollapsed] = useState(false);
+  const [isScopeCollapsed, setIsScopeCollapsed] = useState(false);
   const [isLoading, setIsLoading] = useState(Boolean(formDefinitionId));
   const [loadError, setLoadError] = useState(false);
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -262,15 +266,12 @@ export function FormBuilderEditorPage({
   const [serverIssues, setServerIssues] = useState<FormBuilderIssue[]>([]);
   const [generalError, setGeneralError] = useState('');
   const [deptSearch, setDeptSearch] = useState('');
-  const [isAccessDropdownOpen, setIsAccessDropdownOpen] = useState(false);
   const [collapsedScopeIds, setCollapsedScopeIds] = useState<Set<string>>(() => new Set());
   const [dragSource, setDragSource] = useState<DragSource | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(
     null,
   );
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const accessDropdownRef = useRef<HTMLDivElement>(null);
-  const accessSearchInputRef = useRef<HTMLInputElement>(null);
   const duplicateCodeInputRef = useRef<HTMLInputElement>(null);
   const duplicateNameInputRef = useRef<HTMLInputElement>(null);
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -310,7 +311,7 @@ export function FormBuilderEditorPage({
         setOriginalFingerprint(fingerprint(next));
         setSelectedIndex(item.fields.length ? 0 : null);
         setDeptSearch('');
-        setIsAccessDropdownOpen(false);
+        setIsScopeCollapsed(false);
         setLoadError(false);
       })
       .catch(() => {
@@ -392,36 +393,6 @@ export function FormBuilderEditorPage({
     (touchedFields.groupId
       ? clientIssues.find((issue) => issue.path === 'groupId')?.message
       : undefined);
-  useEffect(() => {
-    if (!isAccessDropdownOpen) return;
-    const frameId = window.requestAnimationFrame(() => {
-      accessSearchInputRef.current?.focus();
-    });
-    function closeDropdown() {
-      setIsAccessDropdownOpen(false);
-      setTouchedFields((current) => ({ ...current, accessScope: true }));
-    }
-    function handlePointerDown(event: MouseEvent) {
-      if (
-        accessDropdownRef.current &&
-        !accessDropdownRef.current.contains(event.target as Node)
-      ) {
-        closeDropdown();
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        closeDropdown();
-      }
-    }
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.cancelAnimationFrame(frameId);
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isAccessDropdownOpen]);
 
   const isAllScope = draft.settings.accessScope !== 'RESTRICTED';
   const selectedDeptIds = useMemo(
@@ -577,7 +548,6 @@ export function FormBuilderEditorPage({
 
   const setAccessScopeMode = (mode: 'ALL' | 'RESTRICTED') => {
     if (mode === 'ALL') {
-      setIsAccessDropdownOpen(false);
       setDeptSearch('');
       setTouchedFields((current) => ({ ...current, accessScope: false }));
       changeDraft({
@@ -590,6 +560,7 @@ export function FormBuilderEditorPage({
       return;
     }
 
+    setIsScopeCollapsed(false);
     setTouchedFields((current) => ({ ...current, accessScope: false }));
     changeDraft({
       settings: {
@@ -598,9 +569,6 @@ export function FormBuilderEditorPage({
         allowedDepartmentIds: selectedDeptIds,
       },
     });
-    if (selectedDeptIds.length === 0) {
-      setIsAccessDropdownOpen(true);
-    }
   };
 
   const toggleAllowedDepartmentId = (id: string) => {
@@ -617,16 +585,6 @@ export function FormBuilderEditorPage({
       for (const targetId of subtreeIds) nextEffective.add(targetId);
     }
 
-    applyEffectiveDepartmentSelection(nextEffective);
-  };
-
-  const removeAllowedDepartmentTag = (id: string) => {
-    const nextEffective = new Set(effectiveSelectedSet);
-    const subtreeIds = [id, ...(departmentHierarchy.descendantsById.get(id) ?? [])];
-    for (const targetId of subtreeIds) nextEffective.delete(targetId);
-    for (const ancestorId of departmentHierarchy.ancestorsById.get(id) ?? []) {
-      nextEffective.delete(ancestorId);
-    }
     applyEffectiveDepartmentSelection(nextEffective);
   };
 
@@ -889,7 +847,9 @@ export function FormBuilderEditorPage({
     if (submitIssues.length) {
       setShowValidation(true);
       setTab('DESIGN');
-      if (isTopFormIssuePath(submitIssues[0].path)) {
+      if (submitIssues[0].path === 'settings.accessScope') {
+        setIsScopeCollapsed(false);
+      } else if (isTopFormIssuePath(submitIssues[0].path)) {
         setIsInfoCollapsed(false);
       }
       focusIssue(submitIssues[0], setSelectedIndex);
@@ -971,7 +931,9 @@ export function FormBuilderEditorPage({
       setServerIssues([issue]);
       setShowValidation(true);
       setTab('DESIGN');
-      if (isTopFormIssuePath(issue.path)) {
+      if (issue.path === 'settings.accessScope') {
+        setIsScopeCollapsed(false);
+      } else if (isTopFormIssuePath(issue.path)) {
         setIsInfoCollapsed(false);
       }
       focusIssue(issue, setSelectedIndex);
@@ -1148,13 +1110,7 @@ export function FormBuilderEditorPage({
   const currentGroupLabel =
     formGroups.find((group) => group.id === draft.groupId)?.name
     ?? (definition?.group?.id === draft.groupId ? definition.group?.name : undefined);
-  const collapsedSummaryText = `${draft.code.trim() || 'CHƯA CÓ MÃ'} · ${currentGroupLabel || 'Chưa chọn nhóm'} · ${
-    isAllScope
-      ? 'Toàn công ty'
-      : selectedDepartments.length > 0
-        ? `${effectiveSelectedSet.size} đơn vị`
-        : 'Đơn vị cụ thể (chưa chọn)'
-  }`;
+  const collapsedSummaryText = `${draft.code.trim() || 'CHƯA CÓ MÃ'} · ${currentGroupLabel || 'Chưa chọn nhóm'}`;
 
   return (
     <>
@@ -1172,7 +1128,7 @@ export function FormBuilderEditorPage({
 
       <section className="department-detail-summary form-builder-detail-summary">
         <div className="department-detail-summary-main form-builder-summary-main">
-          <h1>{pageTitle}</h1>
+          <h1>{pageTitle}{isEditable && isDirty ? ' (*)' : ''}</h1>
           <div className="form-builder-summary-badges">
             {definition && (
               <span className="form-builder-version-pill">
@@ -1180,9 +1136,6 @@ export function FormBuilderEditorPage({
               </span>
             )}
             <DefinitionStatusBadge status={definition?.status ?? 'DRAFT'} />
-            {isEditable && isDirty && (
-              <span className="form-builder-unsaved-pill">Chưa lưu</span>
-            )}
           </div>
         </div>
 
@@ -1353,9 +1306,7 @@ export function FormBuilderEditorPage({
         </p>
       )}
 
-      <SurfaceCard
-        className={`form-builder-info-card${isAccessDropdownOpen ? ' is-scope-open' : ''}`}
-      >
+      <SurfaceCard className="form-builder-info-card">
         <div
           className={`form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}
         >
@@ -1461,377 +1412,294 @@ export function FormBuilderEditorPage({
               {groupError && <small className="field-error">{groupError}</small>}
             </div>
 
-            <div className="form-builder-info-secondary-row">
-              <label className="form-builder-top-field form-builder-top-field-description">
-                <span>Mô tả</span>
-                <textarea
-                  ref={descriptionTextareaRef}
-                  placeholder="Mục đích hoặc phạm vi áp dụng của biểu mẫu"
-                  value={draft.description}
-                  disabled={!isEditable}
-                  rows={2}
-                  maxLength={2000}
-                  onChange={(event) =>
-                    changeDraft({ description: event.target.value })
-                  }
-                />
-              </label>
-
-              <div
-                className="form-builder-access-section"
-                data-form-property="settings.accessScope"
-                data-invalid={accessScopeError ? 'true' : undefined}
-                tabIndex={-1}
-              >
-                <div className="form-builder-access-header">
-                  <span
-                    className={`form-builder-access-section-label${!isAllScope ? ' required-field-label' : ''}`}
-                  >
-                    Phạm vi sử dụng biểu mẫu
-                  </span>
-                  <div
-                    className="form-builder-access-mode-group"
-                    role="radiogroup"
-                    aria-label="Phạm vi sử dụng biểu mẫu"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={isAllScope}
-                      disabled={!isEditable}
-                      className={`form-builder-access-mode-btn${isAllScope ? ' is-active' : ''}`}
-                      onClick={() => setAccessScopeMode('ALL')}
-                    >
-                      Toàn công ty
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={!isAllScope}
-                      disabled={!isEditable}
-                      className={`form-builder-access-mode-btn${!isAllScope ? ' is-active' : ''}`}
-                      onClick={() => setAccessScopeMode('RESTRICTED')}
-                    >
-                      Đơn vị cụ thể
-                    </button>
-                  </div>
-                </div>
-
-                {isAllScope ? (
-                  <p className="form-builder-access-mode-hint">
-                    Tất cả nhân viên trong công ty đều có thể nhìn thấy và tạo phiếu từ biểu mẫu này.
-                  </p>
-                ) : (
-                  <div
-                    ref={accessDropdownRef}
-                    className="form-builder-access-dropdown"
-                  >
-                    <div
-                      role="combobox"
-                      tabIndex={isEditable ? 0 : -1}
-                      aria-expanded={isEditable ? isAccessDropdownOpen : false}
-                      aria-haspopup="dialog"
-                      aria-controls="form-builder-access-popover"
-                      aria-disabled={!isEditable}
-                      aria-label="Chọn đơn vị áp dụng biểu mẫu"
-                      className={`form-builder-access-trigger${isAccessDropdownOpen ? ' is-open' : ''}${!isEditable ? ' is-disabled' : ''}${accessScopeError ? ' is-invalid' : ''}`}
-                      onClick={() => {
-                        if (!isEditable) return;
-                        setIsAccessDropdownOpen((open) => {
-                          if (open) {
-                            setTouchedFields((current) => ({ ...current, accessScope: true }));
-                          }
-                          return !open;
-                        });
-                      }}
-                      onKeyDown={(event) => {
-                        if (!isEditable) return;
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          setIsAccessDropdownOpen((open) => {
-                            if (open) {
-                              setTouchedFields((current) => ({ ...current, accessScope: true }));
-                            }
-                            return !open;
-                          });
-                        } else if (
-                          event.key === 'ArrowDown' &&
-                          !isAccessDropdownOpen
-                        ) {
-                          event.preventDefault();
-                          setIsAccessDropdownOpen(true);
-                        }
-                      }}
-                    >
-                      <div className="form-builder-access-trigger-values">
-                        {selectedDepartments.length === 0 ? (
-                          <span className="form-builder-access-placeholder">
-                            Chọn đơn vị áp dụng...
-                          </span>
-                        ) : (
-                          <div className="form-builder-access-tags">
-                            {selectedDepartments.slice(0, 2).map((department) => (
-                              <span
-                                key={department.id}
-                                className="form-builder-access-tag"
-                              >
-                                <span className="form-builder-access-tag-label">
-                                  {department.name}
-                                </span>
-                                {isEditable && (
-                                  <button
-                                    type="button"
-                                    className="form-builder-access-tag-remove"
-                                    aria-label={`Bỏ ${department.name}`}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      removeAllowedDepartmentTag(department.id);
-                                    }}
-                                  >
-                                    ×
-                                  </button>
-                                )}
-                              </span>
-                            ))}
-                            {selectedDepartments.length > 2 && (
-                              <span
-                                className="form-builder-access-more-tag"
-                                title={selectedDepartments
-                                  .slice(2)
-                                  .map((item) => item.name)
-                                  .join(', ')}
-                              >
-                                +{selectedDepartments.length - 2} đơn vị khác
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="form-builder-access-trigger-actions">
-                        {isEditable && selectedDepartments.length > 0 && (
-                          <button
-                            type="button"
-                            className="form-builder-access-clear-all"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              clearAllowedDepartments();
-                            }}
-                          >
-                            Xóa tất cả
-                          </button>
-                        )}
-                        {isEditable && (
-                          <ChevronDown
-                            size={16}
-                            strokeWidth={1.9}
-                            className={`form-builder-access-chevron${isAccessDropdownOpen ? ' is-open' : ''}`}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {isEditable && isAccessDropdownOpen && (
-                      <div
-                        id="form-builder-access-popover"
-                        className="form-builder-access-popover"
-                        role="dialog"
-                        aria-label="Chọn đơn vị sử dụng biểu mẫu"
-                      >
-                        <div className="form-builder-access-search">
-                          <Search size={13} strokeWidth={1.9} aria-hidden="true" />
-                          <input
-                            ref={accessSearchInputRef}
-                            type="text"
-                            value={deptSearch}
-                            placeholder="Tìm đơn vị, cửa hàng..."
-                            aria-label="Tìm đơn vị hoặc cửa hàng"
-                            onChange={(event) => setDeptSearch(event.target.value)}
-                          />
-                          {deptSearch && (
-                            <button
-                              type="button"
-                              className="form-builder-access-search-clear"
-                              aria-label="Xóa tìm kiếm đơn vị"
-                              onClick={() => setDeptSearch('')}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </div>
-                        <div className="form-builder-access-checklist">
-                          {referenceData.departments.length === 0 ? (
-                            <p className="form-builder-access-empty">
-                              Chưa có danh sách đơn vị.
-                            </p>
-                          ) : visibleDepartments.length === 0 ? (
-                            <p className="form-builder-access-empty">
-                              Không tìm thấy đơn vị phù hợp.
-                            </p>
-                          ) : (
-                            visibleDepartments.map(
-                              ({ department, depth, ancestorIds, parentTrail }) => {
-                                const checkState = departmentCheckStateMap.get(
-                                  department.id,
-                                ) ?? { checked: false, indeterminate: false };
-                                const hasChildren =
-                                  (departmentHierarchy.childrenByParent.get(department.id)
-                                    ?.length ?? 0) > 0;
-                                const isBranchCollapsed = collapsedScopeIds.has(department.id);
-                                const inheritedFromParent =
-                                  !selectedDeptSet.has(department.id) &&
-                                  ancestorIds.some((ancestorId) =>
-                                    selectedDeptSet.has(ancestorId),
-                                  );
-                                const typeLabel = unitTypeLabel(department.unitType);
-                                return (
-                                  <label
-                                    key={department.id}
-                                    className={`form-builder-access-option${checkState.checked ? ' is-selected' : ''}`}
-                                    title={
-                                      parentTrail
-                                        ? `${department.name} (${parentTrail})`
-                                        : department.name
-                                    }
-                                  >
-                                    {!normalizedDeptSearch && depth > 0 && (
-                                      <span
-                                        className="form-builder-access-guides"
-                                        aria-hidden="true"
-                                      >
-                                        {Array.from({ length: depth }).map(
-                                          (_, guideIdx) => (
-                                            <span
-                                              key={guideIdx}
-                                              className="form-builder-access-guide"
-                                            />
-                                          ),
-                                        )}
-                                      </span>
-                                    )}
-                                    {!normalizedDeptSearch && (
-                                      hasChildren ? (
-                                        <button
-                                          type="button"
-                                          className="form-builder-access-tree-toggle"
-                                          aria-label={
-                                            isBranchCollapsed
-                                              ? `Mở rộng ${department.name}`
-                                              : `Thu gọn ${department.name}`
-                                          }
-                                          onClick={(event) => {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            toggleScopeNodeCollapse(department.id);
-                                          }}
-                                        >
-                                          {isBranchCollapsed ? (
-                                            <ChevronRight size={13} strokeWidth={2.2} aria-hidden="true" />
-                                          ) : (
-                                            <ChevronDown size={13} strokeWidth={2.2} aria-hidden="true" />
-                                          )}
-                                        </button>
-                                      ) : (
-                                        <span
-                                          className="form-builder-access-tree-spacer"
-                                          aria-hidden="true"
-                                        />
-                                      )
-                                    )}
-                                    <ScopeTreeCheckbox
-                                      checked={checkState.checked}
-                                      indeterminate={checkState.indeterminate}
-                                      onChange={() =>
-                                        toggleAllowedDepartmentId(department.id)
-                                      }
-                                    />
-                                    <span className="form-builder-access-option-label">
-                                      <span className="form-builder-access-option-name">
-                                        {department.name}
-                                      </span>
-                                      {typeLabel && (
-                                        <span className="form-builder-access-unit-type">
-                                          {typeLabel}
-                                        </span>
-                                      )}
-                                      {normalizedDeptSearch && parentTrail && (
-                                        <small className="form-builder-access-parent-hint">
-                                          ({parentTrail})
-                                        </small>
-                                      )}
-                                    </span>
-                                    {inheritedFromParent && (
-                                      <em className="form-builder-access-inherited">
-                                        Theo đơn vị cha
-                                      </em>
-                                    )}
-                                  </label>
-                                );
-                              },
-                            )
-                          )}
-                        </div>
-                        {isAllUnitsSelected && (
-                          <div className="form-builder-access-all-banner">
-                            <span>Đã chọn toàn bộ đơn vị.</span>
-                            <button
-                              type="button"
-                              className="form-builder-access-switch-all"
-                              onClick={() => setAccessScopeMode('ALL')}
-                            >
-                              Chuyển sang Toàn công ty
-                            </button>
-                          </div>
-                        )}
-                        <div className="form-builder-access-footer">
-                          <span className="form-builder-access-footer-count">
-                            {effectiveSelectedSet.size > 0 ? (
-                              <>
-                                Đã chọn <strong>{effectiveSelectedSet.size}</strong> đơn vị
-                              </>
-                            ) : (
-                              'Chưa chọn đơn vị nào'
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            className="form-builder-access-footer-clear"
-                            disabled={effectiveSelectedSet.size === 0}
-                            onClick={clearAllowedDepartments}
-                          >
-                            Bỏ chọn tất cả
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {!isAllScope && isAllUnitsSelected && !isAccessDropdownOpen && (
-                  <p className="form-builder-access-all-inline-hint">
-                    Đang áp dụng cho toàn bộ đơn vị trong cây.{' '}
-                    {isEditable && (
-                      <button
-                        type="button"
-                        className="form-builder-access-switch-all"
-                        onClick={() => setAccessScopeMode('ALL')}
-                      >
-                        Chuyển sang Toàn công ty
-                      </button>
-                    )}
-                  </p>
-                )}
-
-                {accessScopeError && (
-                  <small className="field-error form-builder-access-error">
-                    {accessScopeError}
-                  </small>
-                )}
-              </div>
-            </div>
+            <label className="form-builder-top-field form-builder-top-field-description">
+              <span>Mô tả</span>
+              <textarea
+                ref={descriptionTextareaRef}
+                placeholder="Mục đích hoặc phạm vi áp dụng của biểu mẫu"
+                value={draft.description}
+                disabled={!isEditable}
+                rows={2}
+                maxLength={2000}
+                onChange={(event) =>
+                  changeDraft({ description: event.target.value })
+                }
+              />
+            </label>
           </div>
         )}
+      </SurfaceCard>
+
+      <SurfaceCard className="form-builder-scope-card">
+        <div
+          className="form-builder-access-section"
+          data-form-property="settings.accessScope"
+          data-invalid={accessScopeError ? 'true' : undefined}
+          tabIndex={-1}
+        >
+          <div
+            className={`form-builder-scope-header${isAllScope || isScopeCollapsed ? ' is-compact' : ''}`}
+          >
+            <div className="form-builder-scope-title-wrap">
+              <h2 className={!isAllScope ? 'required-field-label' : undefined}>
+                Phạm vi sử dụng biểu mẫu
+              </h2>
+              {isAllScope ? (
+                <span className="form-builder-scope-summary">Toàn công ty</span>
+              ) : isScopeCollapsed && accessScopeError && effectiveSelectedSet.size === 0 ? (
+                <span className="form-builder-scope-summary is-error" role="alert">
+                  {accessScopeError}
+                </span>
+              ) : (
+                <span className="form-builder-scope-summary">
+                  {effectiveSelectedSet.size > 0
+                    ? `Đã chọn ${effectiveSelectedSet.size} đơn vị`
+                    : 'Chưa chọn đơn vị nào'}
+                </span>
+              )}
+              {!isAllScope && isScopeCollapsed && selectedDepartments.length > 0 && (
+                <div className="form-builder-access-tags form-builder-scope-collapsed-tags">
+                  {selectedDepartments.slice(0, 2).map((department) => (
+                    <span key={department.id} className="form-builder-access-tag">
+                      <span className="form-builder-access-tag-label">
+                        {department.name}
+                      </span>
+                    </span>
+                  ))}
+                  {selectedDepartments.length > 2 && (
+                    <span className="form-builder-access-more-tag">
+                      +{selectedDepartments.length - 2} đơn vị khác
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="form-builder-scope-header-actions">
+              <div
+                className="form-builder-access-mode-group"
+                role="radiogroup"
+                aria-label="Phạm vi sử dụng biểu mẫu"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isAllScope}
+                  disabled={!isEditable}
+                  className={`form-builder-access-mode-btn${isAllScope ? ' is-active' : ''}`}
+                  onClick={() => setAccessScopeMode('ALL')}
+                >
+                  Toàn công ty
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!isAllScope}
+                  disabled={!isEditable}
+                  className={`form-builder-access-mode-btn${!isAllScope ? ' is-active' : ''}`}
+                  onClick={() => setAccessScopeMode('RESTRICTED')}
+                >
+                  Đơn vị cụ thể
+                </button>
+              </div>
+              {!isAllScope && (
+                <button
+                  className="form-builder-info-toggle"
+                  type="button"
+                  aria-expanded={!isScopeCollapsed}
+                  aria-controls="form-builder-scope-body"
+                  onClick={() => setIsScopeCollapsed((current) => !current)}
+                >
+                  {isScopeCollapsed ? 'Mở rộng' : 'Thu gọn'}
+                  {isScopeCollapsed ? (
+                    <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronUp size={15} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!isAllScope && !isScopeCollapsed && (
+            <div id="form-builder-scope-body" className="form-builder-scope-body">
+              <div
+                className={`form-builder-scope-box${accessScopeError ? ' is-invalid' : ''}`}
+              >
+                <div className="form-builder-access-search">
+                  <Search size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={deptSearch}
+                    disabled={!isEditable}
+                    placeholder="Tìm đơn vị, cửa hàng..."
+                    aria-label="Tìm đơn vị hoặc cửa hàng"
+                    onChange={(event) => setDeptSearch(event.target.value)}
+                  />
+                  {deptSearch && (
+                    <button
+                      type="button"
+                      className="form-builder-access-search-clear"
+                      aria-label="Xóa tìm kiếm đơn vị"
+                      onClick={() => setDeptSearch('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div className="form-builder-access-checklist">
+                  {referenceData.departments.length === 0 ? (
+                    <p className="form-builder-access-empty">
+                      Chưa có danh sách đơn vị.
+                    </p>
+                  ) : visibleDepartments.length === 0 ? (
+                    <p className="form-builder-access-empty">
+                      Không tìm thấy đơn vị phù hợp.
+                    </p>
+                  ) : (
+                    visibleDepartments.map(
+                      ({ department, depth, ancestorIds, parentTrail }) => {
+                        const checkState = departmentCheckStateMap.get(
+                          department.id,
+                        ) ?? { checked: false, indeterminate: false };
+                        const hasChildren =
+                          (departmentHierarchy.childrenByParent.get(department.id)
+                            ?.length ?? 0) > 0;
+                        const isBranchCollapsed = collapsedScopeIds.has(department.id);
+                        const inheritedFromParent =
+                          !selectedDeptSet.has(department.id) &&
+                          ancestorIds.some((ancestorId) =>
+                            selectedDeptSet.has(ancestorId),
+                          );
+                        const typeLabel = unitTypeLabel(department.unitType);
+                        return (
+                          <label
+                            key={department.id}
+                            className={`form-builder-access-option${checkState.checked ? ' is-selected' : ''}${!isEditable ? ' is-disabled' : ''}`}
+                            title={
+                              parentTrail
+                                ? `${department.name} (${parentTrail})`
+                                : department.name
+                            }
+                          >
+                            {!normalizedDeptSearch && depth > 0 && (
+                              <span
+                                className="form-builder-access-guides"
+                                aria-hidden="true"
+                              >
+                                {Array.from({ length: depth }).map(
+                                  (_, guideIdx) => (
+                                    <span
+                                      key={guideIdx}
+                                      className="form-builder-access-guide"
+                                    />
+                                  ),
+                                )}
+                              </span>
+                            )}
+                            {!normalizedDeptSearch &&
+                              (hasChildren ? (
+                                <button
+                                  type="button"
+                                  className="form-builder-access-tree-toggle"
+                                  aria-label={
+                                    isBranchCollapsed
+                                      ? `Mở rộng ${department.name}`
+                                      : `Thu gọn ${department.name}`
+                                  }
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    toggleScopeNodeCollapse(department.id);
+                                  }}
+                                >
+                                  {isBranchCollapsed ? (
+                                    <ChevronRight size={13} strokeWidth={2.2} aria-hidden="true" />
+                                  ) : (
+                                    <ChevronDown size={13} strokeWidth={2.2} aria-hidden="true" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span
+                                  className="form-builder-access-tree-spacer"
+                                  aria-hidden="true"
+                                />
+                              ))}
+                            <ScopeTreeCheckbox
+                              checked={checkState.checked}
+                              indeterminate={checkState.indeterminate}
+                              disabled={!isEditable}
+                              onChange={() =>
+                                toggleAllowedDepartmentId(department.id)
+                              }
+                            />
+                            <span className="form-builder-access-option-label">
+                              <span className="form-builder-access-option-name">
+                                {department.name}
+                              </span>
+                              {typeLabel && (
+                                <span className="form-builder-access-unit-type">
+                                  {typeLabel}
+                                </span>
+                              )}
+                              {normalizedDeptSearch && parentTrail && (
+                                <small className="form-builder-access-parent-hint">
+                                  ({parentTrail})
+                                </small>
+                              )}
+                            </span>
+                            {inheritedFromParent && (
+                              <em className="form-builder-access-inherited">
+                                Theo đơn vị cha
+                              </em>
+                            )}
+                          </label>
+                        );
+                      },
+                    )
+                  )}
+                </div>
+                {isAllUnitsSelected && isEditable && (
+                  <div className="form-builder-access-all-banner">
+                    <span>Đã chọn toàn bộ đơn vị.</span>
+                    <button
+                      type="button"
+                      className="form-builder-access-switch-all"
+                      onClick={() => setAccessScopeMode('ALL')}
+                    >
+                      Chuyển sang Toàn công ty
+                    </button>
+                  </div>
+                )}
+                <div className="form-builder-access-footer">
+                  <span className="form-builder-access-footer-count">
+                    {effectiveSelectedSet.size > 0 ? (
+                      <>
+                        Đã chọn <strong>{effectiveSelectedSet.size}</strong> đơn vị
+                      </>
+                    ) : (
+                      'Chưa chọn đơn vị nào'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="form-builder-access-footer-clear"
+                    disabled={!isEditable || effectiveSelectedSet.size === 0}
+                    onClick={clearAllowedDepartments}
+                  >
+                    Bỏ chọn tất cả
+                  </button>
+                </div>
+              </div>
+
+              {accessScopeError && (
+                <small className="field-error form-builder-access-error" role="alert">
+                  {accessScopeError}
+                </small>
+              )}
+            </div>
+          )}
+        </div>
       </SurfaceCard>
 
       <SurfaceCard className="form-builder-editor-card">
@@ -1868,6 +1736,7 @@ export function FormBuilderEditorPage({
           <FormBuilderRequestPreview
             formDefinition={previewDefinition}
             createdAt={previewCreatedAt}
+            currentUser={currentUser}
           />
         ) : (
           <div className="form-builder-editor-layout">
@@ -3083,10 +2952,12 @@ function unitTypeLabel(unitType?: string): string | undefined {
 function ScopeTreeCheckbox({
   checked,
   indeterminate,
+  disabled = false,
   onChange,
 }: {
   checked: boolean;
   indeterminate: boolean;
+  disabled?: boolean;
   onChange: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -3100,6 +2971,7 @@ function ScopeTreeCheckbox({
       ref={inputRef}
       type="checkbox"
       checked={checked}
+      disabled={disabled}
       onChange={onChange}
     />
   );

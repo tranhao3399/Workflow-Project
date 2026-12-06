@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogModule } from '../audit-logs/audit-log.module.js';
+import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Employee, EmployeeSchema } from '../employees/schemas/employee.schema.js';
 import { MailModule } from '../mail/mail.module.js';
 import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
@@ -22,6 +23,7 @@ import { NotificationRead, NotificationReadSchema } from './schemas/notification
       { name: User.name, schema: UserSchema },
       { name: Employee.name, schema: EmployeeSchema },
       { name: Request.name, schema: RequestSchema },
+      { name: Department.name, schema: DepartmentSchema },
     ]),
   ],
   controllers: [NotificationsController],

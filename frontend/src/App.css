@@ -4216,7 +4216,6 @@ td strong,
   color: var(--erp-success);
 }
 
-.status-draft,
 .status-cancelled,
 .status-voided,
 .status-archived,
@@ -4226,6 +4225,27 @@ td strong,
 .workflow-status-draft {
   color: var(--erp-muted);
   background: var(--erp-surface-subtle);
+}
+.status-badge.status-draft,
+.status-badge.status-published {
+  gap: 6px;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  background: #ffffff;
+}
+.status-badge.status-draft::before,
+.status-badge.status-published::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.status-badge.status-draft::before {
+  background: #94a3b8;
+}
+.status-badge.status-published::before {
+  background: #10b981;
 }
 .status-pending,
 .status-temporary,
@@ -4243,7 +4263,6 @@ td strong,
   background: var(--erp-primary-soft);
 }
 .status-approved,
-.status-published,
 .status-attached,
 .status-clean,
 .account-status-active,
@@ -9883,6 +9902,12 @@ td strong,
   gap: 10px;
   align-items: start;
 }
+.form-builder-rule-grid .form-builder-property-field input {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
 .form-builder-rule-grid-errors {
   grid-column: 1 / -1;
   display: flex;
@@ -14782,37 +14807,14 @@ label.role-permission-button-item:hover {
   background: var(--erp-surface-subtle);
   font-weight: 650;
 }
-.form-builder-unsaved-pill {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  min-height: 24px;
-  padding: 0 10px;
-  border: 1px solid #fed7aa;
-  border-radius: 999px;
-  color: #c2410c;
-  background: #fff7ed;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
 .form-builder-summary-badges .status-badge {
   gap: 6px;
 }
-.form-builder-summary-badges .status-badge.status-draft {
-  border: 1px solid #fde68a;
-  color: #b45309;
-  background: #fffbeb;
-}
-.form-builder-summary-badges .status-badge.status-draft::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #d97706;
-  flex: 0 0 auto;
+.form-builder-summary-badges .status-badge.status-draft,
+.form-builder-summary-badges .status-badge.status-published {
+  border-color: #e2e8f0;
+  color: #334155;
+  background: #ffffff;
 }
 .form-builder-header-btn {
   display: inline-flex;
@@ -14850,12 +14852,11 @@ label.role-permission-button-item:hover {
 }
 .form-builder-info-card {
   position: relative;
-  z-index: 6;
   margin-bottom: 16px;
-  overflow: visible;
 }
-.form-builder-info-card.is-scope-open {
-  z-index: 40;
+.form-builder-scope-card {
+  position: relative;
+  margin-bottom: 16px;
 }
 .form-builder-info-heading {
   display: flex;
@@ -14927,15 +14928,8 @@ label.role-permission-button-item:hover {
   gap: 14px 18px;
   padding: 14px 20px 16px;
 }
-.form-builder-info-secondary-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(260px, 1.15fr) minmax(300px, 1fr);
-  align-items: start;
-  gap: 14px 20px;
-}
 .form-builder-top-field-description {
-  grid-column: auto;
+  grid-column: 1 / -1;
 }
 .form-builder-advanced-block {
   grid-column: 1 / -1;
@@ -14947,23 +14941,68 @@ label.role-permission-button-item:hover {
 .form-builder-access-section {
   display: grid;
   align-content: start;
-  gap: 6px;
 }
 .form-builder-access-section:focus {
   outline: none;
 }
-.form-builder-access-header {
+.form-builder-scope-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  min-height: 22px;
+  gap: 10px 16px;
+  padding: 14px 20px;
 }
-.form-builder-access-section-label {
+.form-builder-scope-header:not(.is-compact) {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--erp-border);
+}
+.form-builder-scope-title-wrap {
+  min-width: 0;
+  flex: 1 1 280px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.form-builder-scope-title-wrap h2 {
+  margin: 0;
   color: var(--erp-text);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 16px;
+}
+.form-builder-scope-summary {
+  color: var(--erp-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.form-builder-scope-summary.is-error {
+  color: var(--erp-danger);
+  font-weight: 600;
+}
+.form-builder-scope-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+}
+.form-builder-scope-body {
+  padding: 14px 20px 18px;
+  display: grid;
+  gap: 8px;
+}
+.form-builder-scope-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--erp-border);
+  border-radius: 10px;
+  background: var(--erp-surface);
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.form-builder-scope-box.is-invalid {
+  border-color: var(--erp-danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
 }
 .form-builder-access-mode-group {
   display: inline-flex;
@@ -14999,83 +15038,6 @@ label.role-permission-button-item:hover {
   opacity: 0.7;
   cursor: not-allowed;
 }
-.form-builder-access-mode-hint {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  min-height: 52px;
-  margin: 0;
-  padding: 8px 12px;
-  border: 1px dashed var(--erp-border);
-  border-radius: 8px;
-  background: #f8fafc;
-  color: var(--erp-muted);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.form-builder-access-dropdown {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-}
-.form-builder-access-placeholder {
-  color: #94a3b8;
-  font-size: 12.5px;
-  font-weight: 500;
-}
-.form-builder-access-trigger {
-  min-height: 40px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 5px 12px;
-  border: 1px solid var(--erp-border);
-  border-radius: 8px;
-  background: var(--erp-surface);
-  cursor: pointer;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-.form-builder-access-trigger:hover {
-  border-color: var(--erp-border-strong);
-}
-.form-builder-access-trigger.is-open,
-.form-builder-access-trigger:focus-visible {
-  border-color: var(--erp-primary);
-  outline: none;
-  box-shadow: var(--erp-focus-ring);
-}
-.form-builder-access-trigger.is-disabled {
-  background: var(--erp-surface-subtle);
-  cursor: default;
-}
-.form-builder-access-trigger.is-disabled:hover {
-  border-color: var(--erp-border);
-}
-.form-builder-access-trigger.is-invalid {
-  border-color: var(--erp-danger);
-}
-.form-builder-access-trigger-values {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.form-builder-access-all-summary {
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-.form-builder-access-all-summary strong {
-  color: var(--erp-text);
-  font-size: 13px;
-  font-weight: 600;
-}
-.form-builder-access-all-summary small {
-  color: var(--erp-muted);
-  font-size: 12px;
-  font-weight: 450;
-}
 .form-builder-access-tags {
   display: flex;
   flex-wrap: wrap;
@@ -15087,13 +15049,13 @@ label.role-permission-button-item:hover {
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  min-height: 26px;
+  min-height: 24px;
   padding: 0 8px;
   border: 1px solid var(--erp-primary-border);
   border-radius: 6px;
   background: var(--erp-primary-soft);
   color: var(--erp-primary-hover);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 .form-builder-access-tag-label {
@@ -15102,28 +15064,10 @@ label.role-permission-button-item:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.form-builder-access-tag-remove {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-.form-builder-access-tag-remove:hover {
-  background: rgba(11, 79, 138, 0.12);
-}
 .form-builder-access-more-tag {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
+  min-height: 24px;
   padding: 0 8px;
   border: 1px solid var(--erp-border);
   border-radius: 6px;
@@ -15132,55 +15076,6 @@ label.role-permission-button-item:hover {
   font-size: 11.5px;
   font-weight: 650;
   white-space: nowrap;
-}
-.form-builder-access-trigger-actions {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.form-builder-access-clear-all {
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  border: 0;
-  padding: 0 6px;
-  border-radius: 4px;
-  color: var(--erp-danger);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.form-builder-access-clear-all:hover {
-  background: var(--erp-danger-soft);
-}
-.form-builder-access-chevron {
-  flex: 0 0 auto;
-  color: var(--erp-muted);
-  transition: transform 140ms ease, color 140ms ease;
-}
-.form-builder-access-chevron.is-open {
-  color: var(--erp-primary);
-  transform: rotate(180deg);
-}
-.form-builder-access-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  z-index: 50;
-  max-height: 310px;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--erp-border);
-  border-radius: 10px;
-  background: var(--erp-surface);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
-  overflow: hidden;
 }
 .form-builder-access-error {
   display: block;
@@ -15242,8 +15137,7 @@ label.role-permission-button-item:hover {
   background: var(--erp-border);
 }
 .form-builder-access-checklist {
-  flex: 1 1 auto;
-  min-height: 0;
+  max-height: 256px;
   overflow-y: auto;
   scrollbar-gutter: stable;
   display: grid;
@@ -15464,11 +15358,6 @@ label.role-permission-button-item:hover {
   padding: 8px;
   color: var(--erp-muted);
   font-size: 12px;
-}
-@media (max-width: 960px) {
-  .form-builder-info-secondary-row {
-    grid-template-columns: 1fr;
-  }
 }
 .form-builder-advanced-toggle {
   display: flex;
@@ -17582,17 +17471,6 @@ button.dashboard-metric-card:focus-visible {
   display: grid;
   gap: 6px;
 }
-.dynamic-table-formula-badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #e0f2fe;
-  color: #0369a1;
-  font-size: 10px;
-  font-weight: 700;
-  vertical-align: middle;
-}
 
 .reassign-task-dialog {
   width: min(620px, calc(100vw - 32px));
@@ -17649,13 +17527,32 @@ button.dashboard-metric-card:focus-visible {
   border-color: var(--erp-primary);
   box-shadow: var(--erp-focus-ring);
 }
-.reassign-search-box input {
+.reassign-search-box input,
+.reassign-search-box .reassign-search-input {
   flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  margin: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   color: var(--erp-text);
   font-size: 13px;
+}
+.reassign-search-box input:hover,
+.reassign-search-box input:focus,
+.reassign-search-box input:focus-visible,
+.reassign-search-box .reassign-search-input:hover,
+.reassign-search-box .reassign-search-input:focus,
+.reassign-search-box .reassign-search-input:focus-visible {
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
 }
 .reassign-search-clear {
   width: 22px;
@@ -17728,6 +17625,34 @@ button.dashboard-metric-card:focus-visible {
   border-color: var(--erp-primary);
   background: #eff6ff;
   box-shadow: 0 1px 4px rgb(37 99 235 / 12%);
+}
+.reassign-candidate-container.is-flat {
+  padding: 0;
+  background: #ffffff;
+  max-height: 290px;
+}
+.reassign-candidate-container.is-flat .reassign-candidate-list {
+  gap: 0;
+}
+.reassign-candidate-container.is-flat .reassign-candidate-item {
+  padding: 11px 14px;
+  border: 0;
+  border-bottom: 1px solid #f1f5f9;
+  border-radius: 0;
+  background: #ffffff;
+  box-shadow: none;
+}
+.reassign-candidate-container.is-flat .reassign-candidate-item:last-child {
+  border-bottom: 0;
+}
+.reassign-candidate-container.is-flat .reassign-candidate-item:hover:not(:disabled) {
+  border-color: #f1f5f9;
+  background: #f8fafc;
+}
+.reassign-candidate-container.is-flat .reassign-candidate-item.is-selected {
+  border-color: #f1f5f9;
+  background: rgb(239 246 255 / 60%);
+  box-shadow: none;
 }
 .reassign-candidate-avatar {
   width: 36px;
@@ -18421,12 +18346,31 @@ button.dashboard-metric-card:focus-visible {
   font-family: inherit;
 }
 
+.notification-create-field input[type="text"]:focus,
+.notification-create-field textarea:focus {
+  border-color: var(--erp-primary);
+  outline: 0;
+  box-shadow: var(--erp-focus-ring);
+}
+
 .notification-create-field .filter-select-trigger {
   height: 38px;
   border: 1px solid var(--erp-border-strong);
   border-radius: 8px;
   background-color: var(--erp-surface);
   font-size: 13px;
+}
+
+.notification-create-field .filter-select-trigger:hover {
+  border-color: var(--erp-primary-border);
+}
+
+.notification-create-field .filter-select-trigger:focus,
+.notification-create-field .filter-select-trigger:focus-visible,
+.notification-create-field .filter-select.is-open .filter-select-trigger {
+  border-color: var(--erp-primary);
+  outline: 0;
+  box-shadow: var(--erp-focus-ring);
 }
 
 .notification-create-field textarea {
@@ -18446,10 +18390,21 @@ button.dashboard-metric-card:focus-visible {
   box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
 }
 
+.notification-recipient-field {
+  margin-bottom: 4px;
+}
+
 .notification-selected-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  padding: 8px 10px;
+  max-height: 76px;
+  overflow-y: auto;
+  border: 1px solid var(--erp-border);
+  border-radius: 10px;
+  background: #f8fafc;
 }
 
 .notification-selected-chip {
@@ -18623,8 +18578,38 @@ button.dashboard-metric-card:focus-visible {
   line-height: 1.45;
 }
 
-.notification-picker-backdrop {
-  z-index: 1050;
+.notification-picker-header {
+  align-items: flex-start;
+}
+
+.notification-picker-header-main {
+  display: grid;
+  gap: 6px;
+}
+
+.notification-picker-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--erp-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notification-picker-back:hover,
+.notification-picker-back:focus-visible {
+  text-decoration: underline;
+  outline: none;
+}
+
+.notification-picker-body {
+  padding: 16px 22px;
+  gap: 12px;
 }
 
 .notification-picker-bulk {
@@ -18651,6 +18636,7 @@ button.dashboard-metric-card:focus-visible {
   padding: 14px 22px 18px;
   border-top: 1px solid var(--erp-border);
   background: var(--erp-surface);
+  flex-shrink: 0;
 }
 
 .notification-picker-footer .secondary-button,

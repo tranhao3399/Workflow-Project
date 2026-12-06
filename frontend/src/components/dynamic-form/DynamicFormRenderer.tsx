@@ -515,7 +515,7 @@ function EditableTableField({
         column.required && !column.formula?.trim() ? 'required-field-label' : '',
         isNumericTableColumn(column) ? 'is-numeric' : '',
       ].filter(Boolean).join(' ') || undefined
-      return <th key={column.key} className={headerClass}>{column.label}{mode === 'preview' && Boolean(column.formula?.trim()) && <small className="dynamic-table-formula-badge">Tự động tính</small>}</th>
+      return <th key={column.key} className={headerClass}>{column.label}</th>
     })}{config.allowRemoveRows && <th className="dynamic-table-action">Thao tác</th>}</tr></thead><tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}><td className="dynamic-table-index">{rowIndex + 1}</td>{columns.map((column) => {
       const isFormulaColumn = Boolean(column.formula?.trim())
       const cellHasError = Boolean(!isFormulaColumn && tableCellErrors?.[`${field.key}.${rowIndex}.${column.key}`])

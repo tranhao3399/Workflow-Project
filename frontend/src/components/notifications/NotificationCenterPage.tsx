@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Search, Send, Users, X } from 'lucide-react'
+import { Pencil, Plus, Send, User, UserPlus, Users, X } from 'lucide-react'
 import { createNotification, listNotificationRecipients, listNotifications, markAllNotificationsRead, setNotificationRead, toSystemNotification } from '../../services/notifications.service'
 import type { NotificationRecipientOption, NotificationRecord, NotificationType, SystemNotification } from '../../types/notifications'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
@@ -117,13 +117,21 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
     if (!isCreateOpen) return
     createModalRef.current?.focus()
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !isSubmittingCreate && !isRecipientPickerOpen) {
-        setIsCreateOpen(false)
+      if (event.key !== 'Escape' || isSubmittingCreate) return
+      if (isRecipientPickerOpen) {
+        setIsRecipientPickerOpen(false)
+        return
       }
+      setIsCreateOpen(false)
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [isCreateOpen, isRecipientPickerOpen, isSubmittingCreate])
+
+  const canSubmitCreate =
+    createTitle.trim().length > 0 &&
+    createDescription.trim().length > 0 &&
+    (recipientScope === 'BROADCAST' || selectedUserIds.length > 0)
 
   const selectedRecipients = useMemo(() => {
     if (!selectedUserIds.length) return []
@@ -317,6 +325,27 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
           aria-labelledby="notification-create-title"
           onClick={(event) => event.stopPropagation()}
         >
+          {isRecipientPickerOpen ? (
+            <NotificationRecipientPickerDialog
+              recipients={recipients}
+              isLoading={isRecipientsLoading}
+              selectedUserIds={selectedUserIds}
+              onBack={() => setIsRecipientPickerOpen(false)}
+              onClose={() => {
+                if (isSubmittingCreate) return
+                setIsRecipientPickerOpen(false)
+                setIsCreateOpen(false)
+              }}
+              onConfirm={(nextIds) => {
+                setSelectedUserIds(nextIds)
+                setIsRecipientPickerOpen(false)
+                if (nextIds.length > 0) {
+                  setCreateTouched((current) => ({ ...current, recipients: false }))
+                }
+              }}
+            />
+          ) : (
+            <>
           <header className="notification-create-header">
             <div>
               <h3 id="notification-create-title">Tạo và gửi thông báo</h3>
@@ -354,7 +383,7 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
                       }
                     }}
                   >
-                    <Send size={16} />
+                    <User size={16} />
                     <div>
                       <strong>Chọn người nhận cụ thể</strong>
                       <small>Gửi riêng cho 1 hoặc nhiều tài khoản</small>
@@ -364,10 +393,10 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
               </div>
 
               {recipientScope === 'PERSONAL' && (
-                <div className="notification-create-field">
+                <div className="notification-create-field notification-recipient-field">
                   <div className="notification-recipient-toolbar">
                     <span className="notification-create-label required-field-label">
-                      Người nhận đã chọn ({selectedUserIds.length})
+                      Người nhận đã chọn ({selectedUserIds.length} / {recipients.length} tài khoản)
                     </span>
                     <div className="notification-recipient-actions">
                       {selectedUserIds.length > 0 && (
@@ -384,21 +413,25 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
                           setIsRecipientPickerOpen(true)
                         }}
                       >
-                        <Search size={14} aria-hidden="true" />
+                        {selectedUserIds.length > 0 ? (
+                          <Pencil size={14} aria-hidden="true" />
+                        ) : (
+                          <UserPlus size={14} aria-hidden="true" />
+                        )}
                         <span>{selectedUserIds.length > 0 ? 'Thay đổi' : 'Tìm & chọn nhân viên'}</span>
                       </button>
                     </div>
                   </div>
                   {selectedRecipients.length > 0 ? (
                     <div className="notification-selected-chips" aria-label="Người nhận đã chọn">
-                      {selectedRecipients.slice(0, 6).map((recipient) => (
+                      {selectedRecipients.slice(0, 3).map((recipient) => (
                         <span className="notification-selected-chip" key={recipient.id}>
                           <span>{recipient.employeeCode ? `${recipient.employeeCode} — ${recipient.fullName}` : recipient.fullName}</span>
                           <button type="button" aria-label={`Bỏ chọn ${recipient.fullName}`} onClick={() => removeRecipient(recipient.id)}>×</button>
                         </span>
                       ))}
-                      {selectedRecipients.length > 6 && (
-                        <span className="notification-selected-more">+{selectedRecipients.length - 6} người khác</span>
+                      {selectedRecipients.length > 3 && (
+                        <span className="notification-selected-more">+{selectedRecipients.length - 3} người khác</span>
                       )}
                     </div>
                   ) : (
@@ -487,31 +520,18 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
               <button
                 className="primary-button"
                 type="submit"
-                disabled={isSubmittingCreate}
+                disabled={isSubmittingCreate || !canSubmitCreate}
               >
                 <Send size={15} aria-hidden="true" />
                 <span>{isSubmittingCreate ? 'Đang gửi...' : 'Gửi thông báo'}</span>
               </button>
             </footer>
           </form>
+            </>
+          )}
         </section>
       </div>,
       document.body,
-    )}
-    {isCreateOpen && isRecipientPickerOpen && (
-      <NotificationRecipientPickerDialog
-        recipients={recipients}
-        isLoading={isRecipientsLoading}
-        selectedUserIds={selectedUserIds}
-        onCancel={() => setIsRecipientPickerOpen(false)}
-        onConfirm={(nextIds) => {
-          setSelectedUserIds(nextIds)
-          setIsRecipientPickerOpen(false)
-          if (nextIds.length > 0) {
-            setCreateTouched((current) => ({ ...current, recipients: false }))
-          }
-        }}
-      />
     )}
   </>
 }

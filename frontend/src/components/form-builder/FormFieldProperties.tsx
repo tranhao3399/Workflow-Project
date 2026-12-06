@@ -1041,11 +1041,13 @@ export function FormFieldProperties({
                     menuPlacement="auto"
                       disabled={disabled}
                       ariaLabel={`Kiểu dữ liệu cột ${columnIndex + 1}`}
-                      value={column.type}
-                      options={tableColumnTypes.map((type) => ({
-                        value: type,
-                        label: tableColumnLabels[type],
-                      }))}
+                      value={column.type === 'CURRENCY' ? 'NUMBER' : column.type}
+                      options={tableColumnTypes
+                        .filter((type) => type !== 'CURRENCY')
+                        .map((type) => ({
+                          value: type,
+                          label: tableColumnLabels[type],
+                        }))}
                       onChange={(value) =>
                         updateTableColumn(
                           columnIndex,
