@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Check, Search, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowLeft, Check, Search, X } from 'lucide-react'
 import type { NotificationRecipientOption } from '../../types/notifications'
-import { normalizeSearchText } from '../../utils/formatters'
 
 interface NotificationRecipientPickerDialogProps {
   recipients: NotificationRecipientOption[]
   isLoading: boolean
   selectedUserIds: string[]
-  onCancel: () => void
-  onConfirm: (userIds: string[]) => void
+  onBack: () => void
+  onClose: () => void
+  onConfirm: (nextSelectedUserIds: string[]) => void
 }
 
-function initialsOf(fullName: string): string {
+function normalizeText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+}
+
+function getInitials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return 'NV'
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
@@ -23,154 +31,131 @@ export function NotificationRecipientPickerDialog({
   recipients,
   isLoading,
   selectedUserIds,
-  onCancel,
+  onBack,
+  onClose,
   onConfirm,
 }: NotificationRecipientPickerDialogProps) {
-  const [search, setSearch] = useState('')
-  const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>(() => [...selectedUserIds])
-  const searchInputRef = useRef<HTMLInputElement>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [draftIds, setDraftIds] = useState<string[]>(selectedUserIds)
 
-  useEffect(() => {
-    const frameId = window.requestAnimationFrame(() => {
-      searchInputRef.current?.focus()
-    })
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onCancel()
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown, true)
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      document.removeEventListener('keydown', handleKeyDown, true)
-    }
-  }, [onCancel])
+  const selectedSet = useMemo(() => new Set(draftIds), [draftIds])
 
   const filteredRecipients = useMemo(() => {
-    const keyword = normalizeSearchText(search.trim())
+    const keyword = normalizeText(searchQuery)
     if (!keyword) return recipients
-    return recipients.filter(
-      (item) =>
-        normalizeSearchText(item.employeeCode ?? '').includes(keyword) ||
-        normalizeSearchText(item.fullName).includes(keyword) ||
-        normalizeSearchText(item.email).includes(keyword),
-    )
-  }, [recipients, search])
+    return recipients.filter((recipient) => {
+      const haystack = normalizeText(
+        [
+          recipient.employeeCode ?? '',
+          recipient.fullName,
+          recipient.email,
+          recipient.departmentName ?? '',
+        ].join(' '),
+      )
+      return haystack.includes(keyword)
+    })
+  }, [recipients, searchQuery])
 
-  function toggleUser(userId: string) {
-    setDraftSelectedIds((current) =>
-      current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId],
+  const allFilteredSelected =
+    filteredRecipients.length > 0 && filteredRecipients.every((item) => selectedSet.has(item.id))
+
+  const toggleRecipient = (id: string) => {
+    setDraftIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     )
   }
 
-  return createPortal(
-    <div
-      className="modal-backdrop notification-picker-backdrop"
-      role="presentation"
-      onClick={onCancel}
-    >
-      <section
-        className="confirm-panel reassign-task-dialog notification-picker-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="notification-picker-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="reassign-dialog-header">
-          <div>
-            <p className="state-kicker">NGƯỜI NHẬN THÔNG BÁO</p>
-            <h2 id="notification-picker-title">Tìm &amp; chọn nhân viên</h2>
-            <p className="reassign-dialog-subtitle">
-              Tìm theo mã nhân viên, họ tên hoặc email để chọn người nhận cụ thể.
-            </p>
-          </div>
-          <button
-            className="reassign-dialog-close"
-            type="button"
-            aria-label="Đóng hộp thoại chọn người nhận"
-            onClick={onCancel}
-          >
-            <X size={18} aria-hidden="true" />
+  const handleToggleAllFiltered = () => {
+    const filteredIds = filteredRecipients.map((item) => item.id)
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredIds)
+      setDraftIds((current) => current.filter((id) => !filteredSet.has(id)))
+      return
+    }
+    setDraftIds((current) => {
+      const merged = new Set(current)
+      for (const id of filteredIds) {
+        merged.add(id)
+      }
+      return recipients.filter((item) => merged.has(item.id)).map((item) => item.id)
+    })
+  }
+
+  return (
+    <>
+      <div className="notification-create-header notification-picker-header">
+        <div className="notification-picker-header-main">
+          <button type="button" className="notification-picker-back" onClick={onBack}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Quay lại</span>
           </button>
-        </div>
-
-        <div className="reassign-toolbar">
-          <div className="reassign-search-box">
-            <Search size={15} aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={search}
-              disabled={isLoading}
-              placeholder="Tìm theo mã nhân viên (NV-...), họ tên hoặc email..."
-              aria-label="Tìm kiếm nhân viên nhận thông báo"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            {search && (
-              <button
-                className="reassign-search-clear"
-                type="button"
-                aria-label="Xóa từ khóa tìm kiếm"
-                onClick={() => {
-                  setSearch('')
-                  searchInputRef.current?.focus()
-                }}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          <div className="notification-picker-bulk">
-            <span className="notification-picker-count">
-              Đã chọn <strong>{draftSelectedIds.length}</strong> / {recipients.length}
-            </span>
-            <div className="notification-recipient-actions">
-              {filteredRecipients.length > 0 && (
-                <button
-                  type="button"
-                  className="text-action-button"
-                  onClick={() => {
-                    const visibleIds = filteredRecipients.map((item) => item.id)
-                    setDraftSelectedIds((current) => Array.from(new Set([...current, ...visibleIds])))
-                  }}
-                >
-                  Chọn tất cả
-                </button>
-              )}
-              {draftSelectedIds.length > 0 && (
-                <button
-                  type="button"
-                  className="text-action-button"
-                  onClick={() => setDraftSelectedIds([])}
-                >
-                  Bỏ chọn
-                </button>
-              )}
-            </div>
+          <div>
+            <h3 id="notification-create-title">Tìm &amp; chọn nhân viên</h3>
+            <p>Chọn các tài khoản nhận thông báo trực tiếp.</p>
           </div>
         </div>
+        <button
+          type="button"
+          className="reassign-dialog-close"
+          onClick={onClose}
+          aria-label="Đóng hộp thoại"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
 
-        <div className="reassign-candidate-container" role="listbox" aria-multiselectable="true" aria-label="Danh sách nhân viên">
+      <div className="notification-create-body notification-picker-body">
+        <div className="reassign-search-box">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="text"
+            className="reassign-search-input"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Tìm mã NV, họ tên hoặc email..."
+            aria-label="Tìm mã nhân viên, họ tên hoặc email"
+            autoFocus
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              className="reassign-search-clear"
+              onClick={() => setSearchQuery('')}
+              aria-label="Xóa từ khóa tìm kiếm"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="notification-picker-bulk">
+          <span className="notification-picker-count">
+            Đã chọn <strong>{draftIds.length}</strong> / {recipients.length} tài khoản
+          </span>
+          {filteredRecipients.length > 0 ? (
+            <button type="button" className="text-action-button" onClick={handleToggleAllFiltered}>
+              {allFilteredSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="reassign-candidate-container is-flat">
           {isLoading ? (
             <div className="reassign-empty-state">
-              <span>Đang tải danh sách tài khoản...</span>
-            </div>
-          ) : recipients.length === 0 ? (
-            <div className="reassign-empty-state">
-              <strong>Chưa có tài khoản nào khả dụng</strong>
-              <span>Không tìm thấy người dùng đang hoạt động để gửi thông báo.</span>
+              <p>Đang tải danh sách nhân viên...</p>
             </div>
           ) : filteredRecipients.length === 0 ? (
             <div className="reassign-empty-state">
               <strong>Không tìm thấy nhân viên phù hợp</strong>
-              <span>Thử tìm lại với tên, mã nhân viên hoặc email khác.</span>
+              <p>Thử từ khóa khác theo mã NV, họ tên, đơn vị hoặc email.</p>
             </div>
           ) : (
-            <div className="reassign-candidate-list">
+            <div className="reassign-candidate-list" role="listbox" aria-multiselectable="true">
               {filteredRecipients.map((recipient) => {
-                const isSelected = draftSelectedIds.includes(recipient.id)
+                const isSelected = selectedSet.has(recipient.id)
+                const subtitle = recipient.departmentName
+                  ? `${recipient.departmentName} · ${recipient.email}`
+                  : recipient.email
                 return (
                   <button
                     key={recipient.id}
@@ -178,25 +163,25 @@ export function NotificationRecipientPickerDialog({
                     role="option"
                     aria-selected={isSelected}
                     className={`reassign-candidate-item${isSelected ? ' is-selected' : ''}`}
-                    onClick={() => toggleUser(recipient.id)}
+                    onClick={() => toggleRecipient(recipient.id)}
                   >
                     <span className="reassign-candidate-avatar" aria-hidden="true">
-                      {initialsOf(recipient.fullName)}
+                      {getInitials(recipient.fullName)}
                     </span>
                     <span className="reassign-candidate-info">
                       <span className="reassign-candidate-title-row">
                         <strong>{recipient.fullName}</strong>
-                        {recipient.employeeCode && (
+                        {recipient.employeeCode ? (
                           <span className="reassign-candidate-code">{recipient.employeeCode}</span>
-                        )}
+                        ) : null}
                       </span>
-                      <span className="reassign-candidate-meta">{recipient.email}</span>
+                      <span className="reassign-candidate-meta">{subtitle}</span>
                     </span>
                     <span
                       className={`reassign-candidate-check${isSelected ? ' is-selected' : ''}`}
                       aria-hidden="true"
                     >
-                      {isSelected && <Check size={14} />}
+                      {isSelected ? <Check size={13} strokeWidth={2.75} /> : null}
                     </span>
                   </button>
                 )
@@ -204,21 +189,20 @@ export function NotificationRecipientPickerDialog({
             </div>
           )}
         </div>
+      </div>
 
-        <div className="notification-picker-footer">
-          <button className="secondary-button" type="button" onClick={onCancel}>
-            Hủy
-          </button>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => onConfirm(draftSelectedIds)}
-          >
-            Xác nhận ({draftSelectedIds.length})
-          </button>
-        </div>
-      </section>
-    </div>,
-    document.body,
+      <div className="notification-picker-footer">
+        <button type="button" className="secondary-button" onClick={onBack}>
+          Quay lại
+        </button>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => onConfirm(draftIds)}
+        >
+          Xác nhận
+        </button>
+      </div>
+    </>
   )
 }

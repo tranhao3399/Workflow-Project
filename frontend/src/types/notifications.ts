@@ -48,6 +48,7 @@ export interface NotificationRecipientOption {
   fullName: string
   email: string
   employeeCode?: string
+  departmentName?: string
 }
 
 export interface SystemNotification {

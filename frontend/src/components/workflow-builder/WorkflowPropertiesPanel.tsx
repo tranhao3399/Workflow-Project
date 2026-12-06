@@ -288,7 +288,6 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
               options={revisionFlowOptions}
               onChange={(value) => update({ revisionFlow: value })}
             />
-            <small className="workflow-field-hint">Mặc định quay lại bước hiện tại, hoặc nối thêm nhánh tới bước khác trên sơ đồ.</small>
           </PropertyField>
         )}
       </section>

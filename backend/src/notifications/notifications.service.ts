@@ -6,6 +6,7 @@ import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
+import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { MailService } from '../mail/mail.service.js';
 import { Request, type RequestStatus } from '../requests/schemas/request.schema.js';
@@ -69,6 +70,7 @@ export class NotificationsService {
     @Optional() @InjectModel(User.name) private readonly users?: Model<User>,
     @Optional() @InjectModel(Employee.name) private readonly employees?: Model<Employee>,
     @Optional() @InjectModel(Request.name) private readonly requests?: Model<Request>,
+    @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
   ) {}
 
   async findAll(user: SafeUser, query: ListNotificationsDto) {
@@ -105,27 +107,51 @@ export class NotificationsService {
     const employeeIds = users
       .map((item) => item.employeeId)
       .filter((item): item is Types.ObjectId => Boolean(item));
-    const employeeMap = new Map<string, { fullName?: string; employeeCode?: string }>();
+    const employeeMap = new Map<
+      string,
+      { fullName?: string; employeeCode?: string; departmentId?: string }
+    >();
+    const departmentIds = new Set<string>();
     if (this.employees && employeeIds.length > 0) {
       const employees = await this.employees
         .find({ _id: { $in: employeeIds } })
-        .select({ _id: 1, fullName: 1, employeeCode: 1 })
+        .select({ _id: 1, fullName: 1, employeeCode: 1, departmentId: 1, workUnitId: 1 })
         .lean()
         .exec();
       for (const emp of employees) {
+        const unitId = (emp.workUnitId ?? emp.departmentId)?.toString();
+        if (unitId) {
+          departmentIds.add(unitId);
+        }
         employeeMap.set(emp._id.toString(), {
           fullName: emp.fullName,
           employeeCode: emp.employeeCode,
+          departmentId: unitId,
         });
+      }
+    }
+    const departmentNameMap = new Map<string, string>();
+    if (this.departments && departmentIds.size > 0) {
+      const departments = await this.departments
+        .find({ _id: { $in: Array.from(departmentIds, (id) => new Types.ObjectId(id)) } })
+        .select({ _id: 1, name: 1 })
+        .lean()
+        .exec();
+      for (const dept of departments) {
+        if (dept.name?.trim()) {
+          departmentNameMap.set(dept._id.toString(), dept.name.trim());
+        }
       }
     }
     return users.map((user) => {
       const emp = user.employeeId ? employeeMap.get(user.employeeId.toString()) : undefined;
+      const departmentName = emp?.departmentId ? departmentNameMap.get(emp.departmentId) : undefined;
       return {
         id: user._id.toString(),
         fullName: emp?.fullName?.trim() || user.displayName?.trim() || user.email,
         email: user.email,
         ...(emp?.employeeCode ? { employeeCode: emp.employeeCode } : {}),
+        ...(departmentName ? { departmentName } : {}),
       };
     });
   }
