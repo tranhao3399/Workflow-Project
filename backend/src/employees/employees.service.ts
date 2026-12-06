@@ -114,6 +114,7 @@ export class EmployeesService {
       filter.workUnitId = {
         $in: await this.descendantUnitIds(query.workUnitId),
       };
+    if (query.positionId) filter.positionId = query.positionId;
     if (query.employmentType) filter.employmentType = query.employmentType;
     if (query.isActive === false) filter.isActive = false;
     if (query.isActive === true) filter.isActive = { $ne: false };
@@ -204,7 +205,7 @@ export class EmployeesService {
       },
       ...(allowedWorkUnitIds ? { _id: { $in: allowedWorkUnitIds } } : {}),
     };
-    const [departments, workUnits] = await Promise.all([
+    const [departments, workUnits, positions] = await Promise.all([
       this.departmentModel
         .find({
           isActive: true,
@@ -237,6 +238,12 @@ export class EmployeesService {
         })
         .lean()
         .exec(),
+      this.positionModel
+        .find({ isActive: true })
+        .sort({ name: 1 })
+        .select({ code: 1, name: 1 })
+        .lean()
+        .exec(),
     ]);
     const toOption = (
       item: Record<string, unknown> & { _id: { toString(): string } },
@@ -265,6 +272,11 @@ export class EmployeesService {
           },
         ),
       ),
+      positions: positions.map((item) => ({
+        id: item._id.toString(),
+        code: item.code,
+        name: item.name,
+      })),
     };
   }
 

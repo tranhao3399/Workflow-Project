@@ -145,6 +145,7 @@ describe('Employee DTO validation', () => {
   it('given server-side employee filters, when query values are transformed, then work unit, employment type and pagination remain valid', async () => {
     const dto = plainToInstance(ListEmployeesDto, {
       workUnitId: '64b64b64b64b64b64b64b601',
+      positionId: '64b64b64b64b64b64b64b603',
       employmentType: 'FULL_TIME',
       page: '2',
       limit: '100',
@@ -153,5 +154,15 @@ describe('Employee DTO validation', () => {
     expect(await validate(dto)).toHaveLength(0);
     expect(dto.page).toBe(2);
     expect(dto.limit).toBe(100);
+  });
+
+  it('given an invalid positionId filter, when query DTO is validated, then validation rejects positionId', async () => {
+    const dto = plainToInstance(ListEmployeesDto, {
+      positionId: 'invalid-id',
+    });
+
+    expect((await validate(dto)).map((error) => error.property)).toContain(
+      'positionId',
+    );
   });
 });

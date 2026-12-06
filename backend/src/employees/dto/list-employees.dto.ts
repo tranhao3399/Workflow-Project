@@ -36,6 +36,10 @@ export class ListEmployeesDto {
   workUnitId?: string;
 
   @IsOptional()
+  @IsMongoId()
+  positionId?: string;
+
+  @IsOptional()
   @IsEnum(EmploymentType)
   employmentType?: EmploymentType;
 
