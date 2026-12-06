@@ -15,7 +15,7 @@ import {
   emitNotificationUnreadExact,
   type NotificationUnreadSyncDetail,
 } from '../../utils/notification-events'
-import { notificationSemanticTone, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
+import { notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 
 interface TopBarProps {
   user: AuthUser
@@ -247,10 +247,16 @@ export function TopBar({
           <button className="notification-trigger" type="button" aria-label="Thông báo" aria-haspopup="menu" aria-expanded={isNotificationsOpen} aria-controls="notification-popover" onClick={() => setIsNotificationsOpen((current) => !current)}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></svg>{unreadNotificationCount > 0 && <span className="notification-badge" aria-label={`${unreadNotificationCount} thông báo chưa đọc`}>{unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}</span>}</button>
           <AnimatePresence initial={false}>{isNotificationsOpen && <motion.section className="notification-popover" id="notification-popover" role="menu" aria-label="Thông báo" initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.98, y: -6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.98, y: shouldReduceMotion ? 0 : -4 }} transition={shouldReduceMotion ? { duration: 0 } : transition.menu} style={{ transformOrigin: 'top right' }}>
             <header className="notification-popover-header"><div><h2>Thông báo</h2><span>{unreadNotificationCount} chưa đọc</span></div>{unreadNotificationCount > 0 && <button className="text-action-button" type="button" disabled={isMarkingAll} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đánh dấu tất cả đã đọc'}</button>}</header>
-            <div className="notification-list">{isNotificationsLoading ? <p className="search-no-results">Đang tải thông báo...</p> : hasNotificationError ? <button className="notification-retry" type="button" onClick={() => { setIsNotificationsLoading(true); void loadNotifications() }}>Không thể tải thông báo. Thử lại</button> : notifications.length === 0 ? <p className="search-no-results">Bạn chưa có thông báo nào.</p> : notifications.map((notification) => {
-              const tone = notificationSemanticTone(notification)
-              return <button className={notification.isRead ? `notification-item notification-tone-${tone}` : `notification-item notification-tone-${tone} is-unread`} type="button" role="menuitem" disabled={busyNotificationId === notification.id} key={notification.id} onClick={() => void openNotification(notification)}><span className="notification-dot" aria-hidden="true" /><span className="notification-content"><span className="notification-item-head"><strong>{notification.title}</strong><span className={`notification-kind notification-kind-compact notification-tone-${tone}`}>{notificationTypeLabel(notification.type)}</span></span><span>{notification.description}</span><time dateTime={notification.createdAt}>{notification.relativeTime}</time></span></button>
-            })}</div>
+            <div className="notification-list">{isNotificationsLoading ? <p className="search-no-results">Đang tải thông báo...</p> : hasNotificationError ? <button className="notification-retry" type="button" onClick={() => { setIsNotificationsLoading(true); void loadNotifications() }}>Không thể tải thông báo. Thử lại</button> : notifications.length === 0 ? <p className="search-no-results">Bạn chưa có thông báo nào.</p> : notifications.map((notification) => (
+              <button className={notification.isRead ? 'notification-item' : 'notification-item is-unread'} type="button" role="menuitem" disabled={busyNotificationId === notification.id} key={notification.id} onClick={() => void openNotification(notification)}>
+                <span className="notification-dot" aria-hidden="true" />
+                <span className="notification-content">
+                  <strong>{notification.title}</strong>
+                  <span>{notification.description}</span>
+                  <time dateTime={notification.createdAt}>{`${notification.relativeTime} · ${notificationTypeLabel(notification.type)}`}</time>
+                </span>
+              </button>
+            ))}</div>
             <footer className="notification-popover-footer"><button type="button" onClick={() => { setIsNotificationsOpen(false); onOpenNotifications() }}>Xem tất cả thông báo</button></footer>
           </motion.section>}</AnimatePresence>
         </div>}
