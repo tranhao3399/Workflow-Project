@@ -17,6 +17,7 @@ export interface EmployeeListQuery {
   search?: string;
   departmentId?: string;
   workUnitId?: string;
+  includeChildren?: boolean;
   positionId?: string;
   employmentType?: Employee["employmentType"];
   isActive?: boolean;
@@ -68,6 +69,8 @@ export async function getEmployeePage(query: EmployeeListQuery = {}): Promise<{
   if (query.search?.trim()) parameters.set("search", query.search.trim());
   if (query.departmentId) parameters.set("departmentId", query.departmentId);
   if (query.workUnitId) parameters.set("workUnitId", query.workUnitId);
+  if (query.includeChildren !== undefined)
+    parameters.set("includeChildren", String(query.includeChildren));
   if (query.positionId) parameters.set("positionId", query.positionId);
   if (query.employmentType)
     parameters.set("employmentType", query.employmentType);

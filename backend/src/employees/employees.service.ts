@@ -111,9 +111,12 @@ export class EmployeesService {
       filter.departmentId = department._id;
     }
     if (query.workUnitId)
-      filter.workUnitId = {
-        $in: await this.descendantUnitIds(query.workUnitId),
-      };
+      filter.workUnitId =
+        query.includeChildren === false
+          ? query.workUnitId
+          : {
+              $in: await this.descendantUnitIds(query.workUnitId),
+            };
     if (query.positionId) filter.positionId = query.positionId;
     if (query.employmentType) filter.employmentType = query.employmentType;
     if (query.isActive === false) filter.isActive = false;

@@ -6709,13 +6709,13 @@ td strong,
   display: inline-flex;
   min-height: 22px;
   align-items: center;
-  padding: 0 8px;
-  border: 1px solid var(--erp-primary-border);
+  padding: 0 9px;
+  border: 1px solid #e2e8f0;
   border-radius: 999px;
-  color: var(--erp-primary);
-  background: var(--erp-primary-soft);
-  font-size: 11px;
-  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 11.5px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .department-employee-state {
@@ -18436,12 +18436,6 @@ button.dashboard-metric-card:focus-visible {
   color: var(--erp-text);
 }
 
-.notification-create-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .notification-scope-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -18629,7 +18623,6 @@ button.dashboard-metric-card:focus-visible {
 }
 
 @media (max-width: 640px) {
-  .notification-create-row,
   .notification-scope-cards {
     grid-template-columns: minmax(0, 1fr);
   }

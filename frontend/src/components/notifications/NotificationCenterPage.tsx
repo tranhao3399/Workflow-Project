@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { createPortal } from 'react-dom'
 import { Pencil, Plus, Send, User, UserPlus, Users, X } from 'lucide-react'
 import { createNotification, listNotificationRecipients, listNotifications, markAllNotificationsRead, setNotificationRead, toSystemNotification } from '../../services/notifications.service'
-import type { NotificationRecipientOption, NotificationRecord, NotificationType, SystemNotification } from '../../types/notifications'
+import type { NotificationRecipientOption, NotificationRecord, SystemNotification } from '../../types/notifications'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
 import { formatDateTime } from '../../utils/formatters'
 import {
@@ -12,7 +12,6 @@ import {
 } from '../../utils/notification-events'
 import { notificationSemanticTone, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 import { ErrorState, LoadingState } from '../DataStates'
-import { FilterSelect } from '../ui/FilterSelect'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { TablePagination } from '../ui/TablePagination'
@@ -23,6 +22,7 @@ type RecipientScopeMode = 'BROADCAST' | 'PERSONAL'
 
 interface NotificationCenterPageProps {
   canCreate?: boolean
+  hasFullRecipientScope?: boolean
   onOpenNotification: (notification: SystemNotification) => void
   onNotify: (message: string, tone?: 'success' | 'warning' | 'error') => void
 }
@@ -33,24 +33,7 @@ const tabs: Array<{ value: NotificationTab; label: string; isRead?: boolean }> =
   { value: 'read', label: 'Đã đọc', isRead: true },
 ]
 
-const createTypeOptions: Array<{ value: string; label: string }> = [
-  { value: 'SYSTEM', label: 'Thông báo hệ thống' },
-  { value: 'APPROVAL', label: 'Phê duyệt (Nhắc duyệt phiếu)' },
-  { value: 'REVISION', label: 'Bổ sung (Yêu cầu cập nhật thông tin)' },
-  { value: 'DECISION', label: 'Kết quả (Thông báo kết quả xử lý)' },
-  { value: 'SLA', label: 'Thời hạn SLA (Cảnh báo tiến độ)' },
-]
-
-const linkPresets: Array<{ value: string; label: string }> = [
-  { value: '', label: 'Không đính kèm đường dẫn' },
-  { value: '/overview', label: 'Bàn làm việc tổng quan (/overview)' },
-  { value: '/my-requests', label: 'Danh sách phiếu của tôi (/my-requests)' },
-  { value: '/approval-inbox', label: 'Hộp thư chờ phê duyệt (/approval-inbox)' },
-  { value: '/notifications', label: 'Trung tâm thông báo (/notifications)' },
-  { value: '/settings', label: 'Cài đặt tài khoản & hệ thống (/settings)' },
-]
-
-export function NotificationCenterPage({ canCreate = false, onOpenNotification, onNotify }: NotificationCenterPageProps) {
+export function NotificationCenterPage({ canCreate = false, hasFullRecipientScope = false, onOpenNotification, onNotify }: NotificationCenterPageProps) {
   const [items, setItems] = useState<NotificationRecord[]>([])
   const [tab, setTab] = useState<NotificationTab>('all')
   const [page, setPage] = useState(1)
@@ -69,10 +52,8 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
   const [recipients, setRecipients] = useState<NotificationRecipientOption[]>([])
   const [isRecipientsLoading, setIsRecipientsLoading] = useState(false)
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
-  const [createType, setCreateType] = useState<NotificationType>('SYSTEM')
   const [createTitle, setCreateTitle] = useState('')
   const [createDescription, setCreateDescription] = useState('')
-  const [createLink, setCreateLink] = useState('')
   const [isSubmittingCreate, setIsSubmittingCreate] = useState(false)
   const createModalRef = useRef<HTMLElement | null>(null)
   const recipientPickerTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -157,10 +138,8 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
     setRecipientScope('BROADCAST')
     setIsRecipientPickerOpen(false)
     setSelectedUserIds([])
-    setCreateType('SYSTEM')
     setCreateTitle('')
     setCreateDescription('')
-    setCreateLink('')
     setCreateTouched({})
     setIsCreateOpen(true)
     void loadRecipientsIfNeeded()
@@ -175,7 +154,6 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
     if (isSubmittingCreate) return
     const trimmedTitle = createTitle.trim()
     const trimmedDescription = createDescription.trim()
-    const trimmedLink = createLink.trim()
     const missingRecipients = recipientScope === 'PERSONAL' && selectedUserIds.length === 0
     if (!trimmedTitle || !trimmedDescription || missingRecipients) {
       setCreateTouched({
@@ -205,10 +183,10 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
     try {
       await createNotification({
         ...(recipientScope === 'PERSONAL' ? { userIds: selectedUserIds } : {}),
-        type: createType,
+        type: 'SYSTEM',
         title: trimmedTitle,
         description: trimmedDescription,
-        ...(trimmedLink ? { link: trimmedLink } : {}),
+        link: null,
       })
       setIsRecipientPickerOpen(false)
       setIsCreateOpen(false)
@@ -216,7 +194,9 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
       emitNotificationsRefresh()
       onNotify(
         recipientScope === 'BROADCAST'
-          ? 'Đã tạo và gửi thông báo đến tất cả người dùng.'
+          ? (hasFullRecipientScope
+              ? 'Đã tạo và gửi thông báo đến tất cả người dùng.'
+              : 'Đã gửi thông báo đến toàn bộ nhân sự thuộc phạm vi của bạn.')
           : `Đã gửi thông báo đến ${selectedUserIds.length} người dùng.`,
       )
     } catch (error) {
@@ -349,7 +329,11 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
           <header className="notification-create-header">
             <div>
               <h3 id="notification-create-title">Tạo và gửi thông báo</h3>
-              <p>Gửi thông báo trực tiếp đến toàn bộ người dùng hoặc các tài khoản được chọn.</p>
+              <p>
+                {hasFullRecipientScope
+                  ? 'Gửi thông báo trực tiếp đến toàn bộ người dùng hoặc các tài khoản được chọn.'
+                  : 'Gửi thông báo trực tiếp đến nhân sự thuộc phạm vi quản lý của bạn.'}
+              </p>
             </div>
             <button className="icon-close" type="button" aria-label="Đóng" disabled={isSubmittingCreate} onClick={() => setIsCreateOpen(false)}>
               <X size={16} />
@@ -368,8 +352,12 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
                   >
                     <Users size={16} />
                     <div>
-                      <strong>Tất cả người dùng</strong>
-                      <small>Gửi đến toàn bộ tài khoản đang hoạt động</small>
+                      <strong>{hasFullRecipientScope ? 'Tất cả người dùng' : 'Tất cả nhân sự của tôi'}</strong>
+                      <small>
+                        {hasFullRecipientScope
+                          ? 'Gửi đến toàn bộ tài khoản đang hoạt động'
+                          : 'Gửi đến nhân sự thuộc đơn vị bạn quản lý'}
+                      </small>
                     </div>
                   </button>
                   <button
@@ -446,32 +434,6 @@ export function NotificationCenterPage({ canCreate = false, onOpenNotification, 
                   )}
                 </div>
               )}
-
-              <div className="notification-create-row">
-                <div className="notification-create-field">
-                  <span className="notification-create-label">Phân loại thông báo</span>
-                  <FilterSelect
-                    ariaLabel="Phân loại thông báo"
-                    menuPortal
-                    menuPlacement="auto"
-                    value={createType}
-                    options={createTypeOptions}
-                    onChange={(value) => setCreateType(value as NotificationType)}
-                  />
-                </div>
-
-                <div className="notification-create-field">
-                  <span className="notification-create-label">Liên kết đính kèm (tùy chọn)</span>
-                  <FilterSelect
-                    ariaLabel="Liên kết đính kèm"
-                    menuPortal
-                    menuPlacement="auto"
-                    value={createLink}
-                    options={linkPresets}
-                    onChange={setCreateLink}
-                  />
-                </div>
-              </div>
 
               <label className="notification-create-field">
                 <span className="notification-create-label required-field-label">Tiêu đề thông báo</span>
