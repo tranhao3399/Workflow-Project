@@ -531,9 +531,6 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
           options={conditionTargetOptions}
           onChange={handleTargetChange}
         />
-        <small className="workflow-field-hint">
-          Chỉ rẽ nhánh được theo các trường đang có trên biểu mẫu (bao gồm các trường tự động điền như Phòng ban, Chức danh...).
-        </small>
       </PropertyField>
       {showOperatorAndValue && (
         <>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import { createUser, getUserEmployeeOptions } from '../services/administration.service'
 import type { UserFormValues } from '../types/administration'
 import { getReferenceData } from '../services/reference-data.service'
@@ -39,6 +40,7 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false)
   const [roles, setRoles] = useState<RoleOption[]>([])
   const [temporaryPassword, setTemporaryPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [isRoleDialogOpen, setIsRoleDialogOpen] = useState(false)
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([])
   const [roleIdsToRemove, setRoleIdsToRemove] = useState<string[]>([])
@@ -86,6 +88,14 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
   function removeSelectedRoles() {
     setForm((current) => ({ ...current, roleIds: current.roleIds.filter((roleId) => !roleIdsToRemove.includes(roleId)) }))
     setRoleIdsToRemove([])
+  }
+  function toggleAssignedRole(roleId: string) {
+    if (isSaving) return
+    setRoleIdsToRemove((current) => (current.includes(roleId) ? current.filter((id) => id !== roleId) : [...current, roleId]))
+  }
+  function toggleDialogRole(roleId: string) {
+    if (isSaving) return
+    setSelectedRoleIds((current) => (current.includes(roleId) ? current.filter((id) => id !== roleId) : [...current, roleId]))
   }
   function requestBack() { if (isDirty) setShowDiscardConfirm(true); else onBack() }
   function selectEmployee(employeeId: string) {
@@ -152,8 +162,39 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
         <div className="detail-facts user-detail-form user-information-grid new-user-information-grid is-editing">
           <label><span className="required-field-label">Email</span><input ref={emailInputRef} className={selectedEmployee ? 'readonly-field' : undefined} type="email" value={form.email} placeholder="VD: minhanh@nexasport.vn" onChange={(event) => { const email = event.target.value; setEmailConflict(''); setForm((current) => ({ ...current, email })); if (fieldErrors.email) setFieldErrors((current) => ({ ...current, email: emailErrorMessage(email) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, email: emailErrorMessage(form.email) }))} autoComplete="email" aria-invalid={Boolean(emailConflict || fieldErrors.email)} readOnly={Boolean(selectedEmployee)} disabled={isSaving} />{(emailConflict || fieldErrors.email) && <small className="field-error" role="alert">{emailConflict || fieldErrors.email}</small>}</label>
           <div className="user-info-field"><span>Hồ sơ nhân viên</span><EmployeeLinkSelect employees={employees} value={form.employeeId} unlinkedLabel="Không liên kết nhân viên" ariaLabel="Chọn hồ sơ nhân viên" disabled={isSaving || Boolean(initialEmployeeId)} onChange={selectEmployee} /></div>
+          <label className="new-user-password-field">
+            <span className="required-field-label">Mật khẩu</span>
+            <div className="password-input-control">
+              <input
+                ref={passwordInputRef}
+                type={showPassword ? 'text' : 'password'}
+                value={temporaryPassword}
+                placeholder="Nhập mật khẩu ban đầu"
+                onChange={(event) => {
+                  const password = event.target.value
+                  setTemporaryPassword(password)
+                  if (fieldErrors.password) setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(password) }))
+                }}
+                onBlur={() => setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(temporaryPassword) }))}
+                autoComplete="new-password"
+                aria-invalid={Boolean(fieldErrors.password)}
+                disabled={isSaving}
+              />
+              <button
+                className="password-visibility-button"
+                type="button"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((shown) => !shown)}
+                disabled={isSaving}
+              >
+                {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
+              </button>
+            </div>
+            {fieldErrors.password && <small className="field-error" role="alert">{fieldErrors.password}</small>}
+          </label>
           <div className="detail-status"><span>Trạng thái</span><FilterSelect ariaLabel="Trạng thái tài khoản" value={String(form.isActive)} options={[{ value: 'true', label: 'Hoạt động' }, { value: 'false', label: 'Ngưng hoạt động' }]} onChange={(value) => setForm((current) => ({ ...current, isActive: value === 'true' }))} disabled={isSaving} /></div>
-          <label className="new-user-password-field"><span className="required-field-label">Mật khẩu</span><input ref={passwordInputRef} type="password" value={temporaryPassword} placeholder="Nhập mật khẩu ban đầu" onChange={(event) => { const password = event.target.value; setTemporaryPassword(password); if (fieldErrors.password) setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(password) })) }} onBlur={() => setFieldErrors((current) => ({ ...current, password: passwordErrorMessage(temporaryPassword) }))} autoComplete="new-password" aria-invalid={Boolean(fieldErrors.password)} disabled={isSaving} />{fieldErrors.password && <small className="field-error" role="alert">{fieldErrors.password}</small>}</label>
         </div>
         {error && <p className="field-error new-user-form-error" role="alert">{error}</p>}
       </SurfaceCard>
@@ -163,12 +204,12 @@ export function NewUserPage({ onBack, onCreated, initialEmployeeId }: NewUserPag
         {fieldErrors.roleIds && <p className="field-error new-user-role-error" role="alert">{fieldErrors.roleIds}</p>}
         {assignedRoles.length === 0 ? <p className="department-position-empty">Chưa có vai trò nào được gán cho tài khoản này.</p> : <DataTable className="admin-table user-roles-table">
           <thead><tr><th className="user-role-selection"><input ref={selectAllRolesRef} type="checkbox" aria-label="Chọn tất cả vai trò đã gán" checked={allRolesSelected} disabled={isSaving} onChange={() => setRoleIdsToRemove(allRolesSelected ? [] : assignedRoles.map((role) => role.id))} /></th><th className="user-role-number">#</th><th>Mã vai trò</th><th>Tên vai trò</th></tr></thead>
-        <tbody>{assignedRoles.map((role, index) => <tr className={roleIdsToRemove.includes(role.id) ? 'is-selected' : ''} key={role.id}><td className="user-role-selection"><input type="checkbox" aria-label={`Chọn ${role.name}`} checked={roleIdsToRemove.includes(role.id)} disabled={isSaving} onChange={() => setRoleIdsToRemove((current) => current.includes(role.id) ? current.filter((id) => id !== role.id) : [...current, role.id])} /></td><td className="user-role-number">{index + 1}</td><td className="user-role-code">{role.key}</td><td className="user-role-name"><strong>{role.name}</strong></td></tr>)}</tbody>
+        <tbody>{assignedRoles.map((role, index) => <tr className={roleIdsToRemove.includes(role.id) ? 'is-selected' : ''} key={role.id} onClick={() => toggleAssignedRole(role.id)}><td className="user-role-selection" onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Chọn ${role.name}`} checked={roleIdsToRemove.includes(role.id)} disabled={isSaving} onChange={() => toggleAssignedRole(role.id)} /></td><td className="user-role-number">{index + 1}</td><td className="user-role-code">{role.key}</td><td className="user-role-name"><strong>{role.name}</strong></td></tr>)}</tbody>
         </DataTable>}
       </SurfaceCard>
     </form>}
 
-    {isRoleDialogOpen && <div className="modal-backdrop department-job-title-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !isSaving) setIsRoleDialogOpen(false) }}><section className="modal-panel department-job-title-modal" role="dialog" aria-modal="true" aria-labelledby="new-user-role-dialog-title"><header className="modal-header"><div><h2 id="new-user-role-dialog-title">Gán vai trò</h2></div><button className="icon-button" type="button" aria-label="Đóng hộp thoại" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>×</button></header><div className="department-job-title-modal-content">{availableRoles.length === 0 ? <p className="department-job-title-modal-empty">Tất cả vai trò hoạt động đã được gán cho tài khoản này.</p> : <DataTable className="department-job-title-selection-table user-role-selection-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả vai trò" checked={availableRoles.length > 0 && availableRoles.every((role) => selectedRoleIds.includes(role.id))} onChange={() => setSelectedRoleIds(availableRoles.every((role) => selectedRoleIds.includes(role.id)) ? [] : availableRoles.map((role) => role.id))} disabled={isSaving} /></th><th>Mã vai trò</th><th>Tên vai trò</th></tr></thead><tbody>{availableRoles.map((role) => <tr className={selectedRoleIds.includes(role.id) ? 'is-selected' : ''} key={role.id}><td><input type="checkbox" checked={selectedRoleIds.includes(role.id)} aria-label={`Chọn ${role.name}`} onChange={() => setSelectedRoleIds((current) => current.includes(role.id) ? current.filter((id) => id !== role.id) : [...current, role.id])} disabled={isSaving} /></td><td className="user-role-code"><span>{role.key}</span></td><td className="user-role-name"><strong>{role.name}</strong></td></tr>)}</tbody></DataTable>}</div><footer className="modal-actions"><button className="secondary-button" type="button" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>Hủy</button><button className="primary-button" type="button" onClick={applyRoles} disabled={selectedRoleIds.length === 0 || isSaving}>Áp dụng{selectedRoleIds.length ? ` (${selectedRoleIds.length})` : ''}</button></footer></section></div>}
+    {isRoleDialogOpen && <div className="modal-backdrop department-job-title-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !isSaving) setIsRoleDialogOpen(false) }}><section className="modal-panel department-job-title-modal" role="dialog" aria-modal="true" aria-labelledby="new-user-role-dialog-title"><header className="modal-header"><div><h2 id="new-user-role-dialog-title">Gán vai trò</h2></div><button className="icon-button" type="button" aria-label="Đóng hộp thoại" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>×</button></header><div className="department-job-title-modal-content">{availableRoles.length === 0 ? <p className="department-job-title-modal-empty">Tất cả vai trò hoạt động đã được gán cho tài khoản này.</p> : <DataTable className="department-job-title-selection-table user-role-selection-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả vai trò" checked={availableRoles.length > 0 && availableRoles.every((role) => selectedRoleIds.includes(role.id))} onChange={() => setSelectedRoleIds(availableRoles.every((role) => selectedRoleIds.includes(role.id)) ? [] : availableRoles.map((role) => role.id))} disabled={isSaving} /></th><th>Mã vai trò</th><th>Tên vai trò</th></tr></thead><tbody>{availableRoles.map((role) => <tr className={selectedRoleIds.includes(role.id) ? 'is-selected' : ''} key={role.id} onClick={() => toggleDialogRole(role.id)}><td onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={selectedRoleIds.includes(role.id)} aria-label={`Chọn ${role.name}`} onChange={() => toggleDialogRole(role.id)} disabled={isSaving} /></td><td className="user-role-code"><span>{role.key}</span></td><td className="user-role-name"><strong>{role.name}</strong></td></tr>)}</tbody></DataTable>}</div><footer className="modal-actions"><button className="secondary-button" type="button" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>Hủy</button><button className="primary-button" type="button" onClick={applyRoles} disabled={selectedRoleIds.length === 0 || isSaving}>Áp dụng{selectedRoleIds.length ? ` (${selectedRoleIds.length})` : ''}</button></footer></section></div>}
 
       {showDiscardConfirm && <ConfirmDialog title="Chưa lưu thay đổi" description="Thông tin tài khoản đang nhập chưa được lưu. Bạn có chắc chắn muốn rời khỏi trang?" confirmLabel="Rời khỏi trang" variant="discard-changes" onCancel={() => setShowDiscardConfirm(false)} onConfirm={onBack} />}
   </>

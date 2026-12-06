@@ -10,7 +10,7 @@ import {
   emitNotificationUnreadExact,
   emitNotificationsRefresh,
 } from '../../utils/notification-events'
-import { notificationSemanticTone, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
+import { notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 import { ErrorState, LoadingState } from '../DataStates'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -40,6 +40,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
   const [limit, setLimit] = useState(10)
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
+  const [unreadCount, setUnreadCount] = useState<number | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [hasError, setHasError] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -68,10 +69,16 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
   const load = useCallback(async () => {
     const selectedTab = tabs.find((item) => item.value === tab)
     try {
-      const result = await listNotifications({ page, limit, isRead: selectedTab?.isRead })
+      const [result, unreadResult] = await Promise.all([
+        listNotifications({ page, limit, isRead: selectedTab?.isRead }),
+        selectedTab?.value === 'unread'
+          ? Promise.resolve(null)
+          : listNotifications({ page: 1, limit: 1, isRead: false }),
+      ])
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
+      setUnreadCount(selectedTab?.value === 'unread' ? result.pagination.total : (unreadResult?.pagination.total ?? 0))
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
@@ -119,6 +126,14 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     const byId = new Map(recipients.map((item) => [item.id, item]))
     return selectedUserIds.map((id) => byId.get(id)).filter((item): item is NotificationRecipientOption => Boolean(item))
   }, [recipients, selectedUserIds])
+
+  const remainingRecipientsTooltip = useMemo(() => {
+    if (selectedRecipients.length <= 3) return ''
+    return selectedRecipients
+      .slice(3)
+      .map((recipient) => (recipient.employeeCode ? `${recipient.employeeCode} — ${recipient.fullName}` : recipient.fullName))
+      .join('\n')
+  }, [selectedRecipients])
 
   const loadRecipientsIfNeeded = useCallback(async () => {
     if (recipients.length > 0 || isRecipientsLoading) return
@@ -219,6 +234,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     try {
       const updated = await setNotificationRead(item._id, true)
       setItems((current) => current.map((entry) => entry._id === updated._id ? updated : entry))
+      setUnreadCount((current) => (current === null ? null : Math.max(0, current - 1)))
       emitNotificationUnreadDelta(-1, [updated._id])
       const systemNotification = toSystemNotification(updated)
       if (openAfter && resolveNotificationTarget(systemNotification)) {
@@ -238,6 +254,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     setIsMarkingAll(true)
     try {
       const result = await markAllNotificationsRead()
+      setUnreadCount(0)
       await load()
       emitNotificationUnreadExact(0, true)
       onNotify(result.updatedCount > 0 ? 'Đã đánh dấu tất cả thông báo là đã đọc.' : 'Không có thông báo chưa đọc.')
@@ -268,7 +285,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
       }
     />
     <SurfaceCard className="notification-center">
-      <div className="notification-center-tabs" role="tablist" aria-label="Lọc thông báo">{tabs.map((item) => <button className={tab === item.value ? 'is-active' : ''} type="button" role="tab" aria-selected={tab === item.value} key={item.value} onClick={() => { setTab(item.value); setPage(1); setIsLoading(true) }}>{item.label}</button>)}</div>
+      <div className="notification-center-tabs" role="tablist" aria-label="Lọc thông báo">{tabs.map((item) => <button className={tab === item.value ? 'is-active' : ''} type="button" role="tab" aria-selected={tab === item.value} key={item.value} onClick={() => { setTab(item.value); setPage(1); setIsLoading(true) }}><span>{item.label}</span>{item.value === 'unread' && unreadCount !== null && <span className="notification-tab-count">{unreadCount}</span>}</button>)}</div>
       {isLoading && !items.length ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : <>
         <div className="notification-center-list" aria-live="polite">{items.length === 0 ? <section className="notification-center-empty"><strong>Không có thông báo</strong><span>Các cập nhật mới sẽ xuất hiện tại đây.</span></section> : items.map((item) => <article
           className={item.isRead ? 'notification-center-item is-clickable' : 'notification-center-item is-clickable is-unread'}
@@ -284,7 +301,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
           }}
         >
           <div className="notification-center-main">
-            <span className={`notification-kind notification-tone-${notificationSemanticTone(item)}`}>{notificationTypeLabel(item.type)}</span>
+            <span className="notification-kind">{notificationTypeLabel(item.type)}</span>
             <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.createdAt}>{formatDateTime(item.createdAt, 'date-first')}</time></span>
             {!item.isRead && <span className="notification-unread-marker" aria-label="Chưa đọc" />}
           </div>
@@ -388,7 +405,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
                     </span>
                     <div className="notification-recipient-actions">
                       {selectedUserIds.length > 0 && (
-                        <button type="button" className="text-action-button" onClick={() => setSelectedUserIds([])}>
+                        <button type="button" className="text-action-button notification-clear-selection" onClick={() => setSelectedUserIds([])}>
                           Bỏ chọn tất cả
                         </button>
                       )}
@@ -419,7 +436,17 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
                         </span>
                       ))}
                       {selectedRecipients.length > 3 && (
-                        <span className="notification-selected-more">+{selectedRecipients.length - 3} người khác</span>
+                        <button
+                          type="button"
+                          className="notification-selected-more"
+                          title={remainingRecipientsTooltip}
+                          onClick={() => {
+                            void loadRecipientsIfNeeded()
+                            setIsRecipientPickerOpen(true)
+                          }}
+                        >
+                          +{selectedRecipients.length - 3} người khác
+                        </button>
                       )}
                     </div>
                   ) : (
