@@ -4216,6 +4216,7 @@ td strong,
   color: var(--erp-success);
 }
 
+.status-draft,
 .status-cancelled,
 .status-voided,
 .status-archived,
@@ -4225,27 +4226,6 @@ td strong,
 .workflow-status-draft {
   color: var(--erp-muted);
   background: var(--erp-surface-subtle);
-}
-.status-badge.status-draft,
-.status-badge.status-published {
-  gap: 6px;
-  border: 1px solid #e2e8f0;
-  color: #334155;
-  background: #ffffff;
-}
-.status-badge.status-draft::before,
-.status-badge.status-published::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-}
-.status-badge.status-draft::before {
-  background: #94a3b8;
-}
-.status-badge.status-published::before {
-  background: #10b981;
 }
 .status-pending,
 .status-temporary,
@@ -4263,6 +4243,7 @@ td strong,
   background: var(--erp-primary-soft);
 }
 .status-approved,
+.status-published,
 .status-attached,
 .status-clean,
 .account-status-active,
@@ -14815,6 +14796,20 @@ label.role-permission-button-item:hover {
   border-color: #e2e8f0;
   color: #334155;
   background: #ffffff;
+}
+.form-builder-summary-badges .status-badge.status-draft::before,
+.form-builder-summary-badges .status-badge.status-published::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.form-builder-summary-badges .status-badge.status-draft::before {
+  background: #94a3b8;
+}
+.form-builder-summary-badges .status-badge.status-published::before {
+  background: #10b981;
 }
 .form-builder-header-btn {
   display: inline-flex;
