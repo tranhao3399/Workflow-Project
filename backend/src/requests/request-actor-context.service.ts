@@ -90,7 +90,7 @@ export class RequestActorContextService {
         .exec(),
       this.positions
         .findById(employee.positionId)
-        .select({ name: 1 })
+        .select({ code: 1, name: 1 })
         .session(querySession)
         .lean()
         .exec(),
@@ -180,6 +180,7 @@ export class RequestActorContextService {
           ? { workUnitId: employee.workUnitId, workUnitName: workUnit.name }
           : {}),
         positionId: employee.positionId,
+        ...(position.code ? { positionCode: position.code } : {}),
         positionName: position.name,
         managerEmployeeId: employee.managerId,
       },

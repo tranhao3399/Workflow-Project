@@ -4,6 +4,7 @@ export interface FormAccessActorProfile {
   departmentId?: Types.ObjectId | string;
   workUnitId?: Types.ObjectId | string;
   positionId?: Types.ObjectId | string;
+  positionCode?: string;
 }
 
 export interface DepartmentHierarchyNode {
@@ -21,6 +22,15 @@ function normalizeIdList(value: unknown): string[] {
     value
       .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
       .map((item) => item.trim()),
+  )];
+}
+
+function normalizeCodeList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(
+    value
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((item) => item.trim().toUpperCase()),
   )];
 }
 
@@ -52,26 +62,11 @@ export function buildDepartmentAncestorMap(
   return ancestorsById;
 }
 
-/**
- * Checks whether an employee matches a form's settings.accessScope configuration.
- * Defaults to true when accessScope is 'ALL' or unspecified.
- */
-export function canActorAccessForm(
-  settings: unknown,
-  actor: FormAccessActorProfile | null | undefined,
+function actorMatchesDepartment(
+  actor: FormAccessActorProfile,
+  allowedDepartmentIds: ReadonlySet<string>,
   ancestorIdsByDeptId?: ReadonlyMap<string, ReadonlySet<string>>,
 ): boolean {
-  if (!isRecord(settings) || settings.accessScope !== 'RESTRICTED') {
-    return true;
-  }
-  const allowedDepartmentIds = new Set(normalizeIdList(settings.allowedDepartmentIds));
-  if (allowedDepartmentIds.size === 0) {
-    return false;
-  }
-  if (!actor) {
-    return false;
-  }
-
   const unitCandidates = [
     actor.departmentId?.toString(),
     actor.workUnitId?.toString(),
@@ -91,4 +86,38 @@ export function canActorAccessForm(
     }
   }
   return false;
+}
+
+/**
+ * Checks whether an employee matches a form's settings.accessScope configuration.
+ * Defaults to true when accessScope is 'ALL' or unspecified.
+ * When RESTRICTED, requires matching both allowedDepartmentIds and allowedPositionCodes.
+ */
+export function canActorAccessForm(
+  settings: unknown,
+  actor: FormAccessActorProfile | null | undefined,
+  ancestorIdsByDeptId?: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  if (!isRecord(settings) || settings.accessScope !== 'RESTRICTED') {
+    return true;
+  }
+  const allowedDepartmentIds = new Set(normalizeIdList(settings.allowedDepartmentIds));
+  const allowedPositionCodes = new Set(normalizeCodeList(settings.allowedPositionCodes));
+  if (allowedDepartmentIds.size === 0 || allowedPositionCodes.size === 0) {
+    return false;
+  }
+  if (!actor) {
+    return false;
+  }
+
+  const matchesDepartment = actorMatchesDepartment(
+    actor,
+    allowedDepartmentIds,
+    ancestorIdsByDeptId,
+  );
+  const positionCode =
+    typeof actor.positionCode === 'string' ? actor.positionCode.trim().toUpperCase() : '';
+  const matchesPosition = Boolean(positionCode && allowedPositionCodes.has(positionCode));
+
+  return matchesDepartment && matchesPosition;
 }

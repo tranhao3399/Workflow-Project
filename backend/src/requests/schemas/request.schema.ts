@@ -36,6 +36,7 @@ export class RequesterSnapshot {
     required: true,
   })
   positionId: Types.ObjectId;
+  @Prop({ required: false, trim: true, maxlength: 40 }) positionCode?: string;
   @Prop({ required: true, trim: true, maxlength: 160 }) positionName: string;
   @Prop({
     type: MongooseSchema.Types.ObjectId,

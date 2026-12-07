@@ -9,8 +9,8 @@ describe('form-access-scope.helper', () => {
   const regionHcmId = '6ae393e29df5d3ba85308107';
   const storeHcm1Id = '6ae393e29df5d3ba85308109';
   const purchasingDeptId = '6ae3317e7be995352491de86';
-  const storeManagerPosId = '6b02a1f47b5f4fc90a928001';
-  const specialistPosId = '6b02a1f47b5f4fc90a928002';
+  const storeManagerPosCode = 'STORE_MANAGER';
+  const specialistPosCode = 'PURCHASING_SPECIALIST';
 
   const ancestorMap = buildDepartmentAncestorMap([
     { _id: hqId, parentId: null },
@@ -24,46 +24,57 @@ describe('form-access-scope.helper', () => {
     expect(canActorAccessForm({ accessScope: 'ALL' }, null, ancestorMap)).toBe(true);
   });
 
-  it('given legacy RESTRICTED form with only allowedPositionIds and empty allowedDepartmentIds, when evaluated, then legacy position list is ignored and access is denied', () => {
-    const settings = {
-      accessScope: 'RESTRICTED',
-      allowedDepartmentIds: [],
-      allowedPositionIds: [storeManagerPosId],
-    };
-
+  it('given RESTRICTED form with empty allowedDepartmentIds or empty allowedPositionCodes, when evaluated, then access is denied', () => {
     expect(
       canActorAccessForm(
-        settings,
-        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionId: storeManagerPosId },
+        {
+          accessScope: 'RESTRICTED',
+          allowedDepartmentIds: [],
+          allowedPositionCodes: [storeManagerPosCode],
+        },
+        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionCode: storeManagerPosCode },
         ancestorMap,
       ),
     ).toBe(false);
+
     expect(
       canActorAccessForm(
-        settings,
-        { departmentId: purchasingDeptId, workUnitId: hqId, positionId: specialistPosId },
+        {
+          accessScope: 'RESTRICTED',
+          allowedDepartmentIds: [regionHcmId],
+          allowedPositionCodes: [],
+        },
+        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionCode: storeManagerPosCode },
         ancestorMap,
       ),
     ).toBe(false);
   });
 
-  it('given RESTRICTED form allowing a region unit, when a store employee under that region checks access, then ancestor match grants access', () => {
+  it('given RESTRICTED form allowing a region unit and a position code, when evaluated, then actor must match both department hierarchy and positionCode', () => {
     const settings = {
       accessScope: 'RESTRICTED',
       allowedDepartmentIds: [regionHcmId],
+      allowedPositionCodes: [storeManagerPosCode],
     };
 
     expect(
       canActorAccessForm(
         settings,
-        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionId: specialistPosId },
+        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionCode: storeManagerPosCode },
         ancestorMap,
       ),
     ).toBe(true);
     expect(
       canActorAccessForm(
         settings,
-        { departmentId: purchasingDeptId, workUnitId: hqId, positionId: specialistPosId },
+        { departmentId: storeHcm1Id, workUnitId: storeHcm1Id, positionCode: specialistPosCode },
+        ancestorMap,
+      ),
+    ).toBe(false);
+    expect(
+      canActorAccessForm(
+        settings,
+        { departmentId: purchasingDeptId, workUnitId: hqId, positionCode: storeManagerPosCode },
         ancestorMap,
       ),
     ).toBe(false);

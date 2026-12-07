@@ -4,6 +4,7 @@ import { createFormGroup, deleteFormGroup, updateFormGroup } from '../../service
 import type { FormGroup } from '../../types/workflow'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { FilterSelect } from '../ui/FilterSelect'
+import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 
 interface FormGroupFormModalProps {
   group?: FormGroup | null
@@ -157,15 +158,14 @@ export function FormGroupFormModal({
             <div className="form-group-editor-grid">
               <label>
                 <span className="required-field-label">Mã nhóm</span>
-                <input
+                <UppercaseCodeInput
                   ref={codeInputRef}
                   value={draft.code}
                   disabled={isEditing || isBusy}
                   maxLength={80}
                   placeholder="VD: IT_SUPPORT"
                   aria-invalid={Boolean(errors.code)}
-                  onChange={(event) => {
-                    const value = event.target.value.toUpperCase()
+                  onValueChange={(value) => {
                     const nextDraft = { ...draft, code: value }
                     setDraft(nextDraft)
                     if (touched.code || errors.code) {

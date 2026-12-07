@@ -175,6 +175,8 @@ export class FormSettings {
   accessScope?: FormAccessScope;
   @Prop({ type: [String], required: false, default: undefined })
   allowedDepartmentIds?: string[];
+  @Prop({ type: [String], required: false, default: undefined })
+  allowedPositionCodes?: string[];
 }
 export const FormSettingsSchema = SchemaFactory.createForClass(FormSettings);
 

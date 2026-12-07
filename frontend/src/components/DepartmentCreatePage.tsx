@@ -28,6 +28,7 @@ import { FilterSelect } from './ui/FilterSelect';
 import { OrganizationManagerSelect } from './ui/OrganizationManagerSelect';
 import { OrganizationParentSelect } from './ui/OrganizationParentSelect';
 import { SurfaceCard } from './ui/SurfaceCard';
+import { UppercaseCodeInput } from './ui/UppercaseCodeInput';
 
 interface DepartmentCreatePageProps {
   onBack: () => void;
@@ -410,10 +411,10 @@ export function DepartmentCreatePage({
             >
               Mã phòng ban
             </label>
-            <input
+            <UppercaseCodeInput
               id="department-create-code"
               value={form.code}
-              onChange={(event) => updateField('code', event.target.value)}
+              onValueChange={(value) => updateField('code', value)}
               onBlur={() => validateOnBlur('code')}
               autoCapitalize="characters"
               disabled={isSaving}

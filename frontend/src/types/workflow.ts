@@ -159,10 +159,18 @@ export interface FormSettings {
   leaveDeduction?: FormLeaveDeductionSettings
   accessScope?: FormAccessScope
   allowedDepartmentIds?: string[]
+  allowedPositionCodes?: string[]
 }
 
 export interface FormBuilderReferenceData {
-  departments: Array<{ id: string; code: string; name: string; unitType?: string; parentId?: string }>
+  departments: Array<{
+    id: string
+    code: string
+    name: string
+    unitType?: string
+    parentId?: string
+    positionCodes?: string[]
+  }>
   positions: Array<{ id: string; code: string; name: string }>
 }
 

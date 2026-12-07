@@ -11,6 +11,7 @@ import { Employee } from '../employees/schemas/employee.schema.js';
 import { FormDefinition } from '../form-definitions/schemas/form-definition.schema.js';
 import { FormGroup } from '../form-definitions/schemas/form-group.schema.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { Position } from '../positions/schemas/position.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
@@ -81,6 +82,7 @@ export class RequestQueryService {
     @Optional() @InjectModel(User.name) private readonly users?: Model<User>,
     @Optional() @InjectModel(ApprovalTask.name) private readonly approvalTasks?: Model<ApprovalTask>,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() @InjectModel(Position.name) private readonly positions?: Model<Position>,
   ) {}
 
   async availableForms(userId?: string) {
@@ -175,10 +177,14 @@ export class RequestQueryService {
     const employee = await this.employees.findOne({ _id: user.employeeId, isActive: true })
       .select({ departmentId: 1, workUnitId: 1, positionId: 1 }).lean().exec();
     if (!employee) return null;
+    const position = employee.positionId && this.positions
+      ? await this.positions.findById(employee.positionId).select({ code: 1 }).lean().exec()
+      : null;
     return {
       departmentId: employee.departmentId,
       workUnitId: employee.workUnitId,
       positionId: employee.positionId,
+      ...(position?.code ? { positionCode: position.code } : {}),
     };
   }
 

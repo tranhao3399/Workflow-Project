@@ -21,6 +21,7 @@ import { ErrorState, LoadingState } from '../DataStates'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { FilterSelect } from '../ui/FilterSelect'
 import { SurfaceCard } from '../ui/SurfaceCard'
+import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 import { defaultWorkflowBpmnXml, selectionKindTitle, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
 import { WorkflowGraphCanvas, type WorkflowGraphCanvasHandle } from './WorkflowGraphCanvas'
 import { WorkflowPropertiesPanel } from './WorkflowPropertiesPanel'
@@ -487,7 +488,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       {!isInfoCollapsed && <div id="workflow-builder-general-information" className="form-builder-info-grid">
         <label className="form-builder-top-field">
           <span className="required-field-label">Mã quy trình</span>
-          <input data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!isEditable || Boolean(definition)} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onChange={(event) => changeDraft({ code: event.target.value.toUpperCase() })} onBlur={() => { if (!definition) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
+          <UppercaseCodeInput data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!isEditable || Boolean(definition)} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onValueChange={(value) => changeDraft({ code: value })} onBlur={() => { if (!definition) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
           {metadataIssue('code') && <small className="field-error">{metadataIssue('code')}</small>}
         </label>
         <label className="form-builder-top-field">
@@ -506,6 +507,8 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
           <FilterSelect
             disabled={!isEditable || Boolean(definition)}
             invalid={Boolean(metadataIssue('formDefinitionId'))}
+            menuPortal
+            menuPlacement="auto"
             ariaLabel="Chọn biểu mẫu liên kết"
             placeholder="Chọn biểu mẫu"
             value={draft.formDefinitionId}

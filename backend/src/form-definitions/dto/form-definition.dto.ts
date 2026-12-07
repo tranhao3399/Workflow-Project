@@ -327,6 +327,18 @@ export class FormSettingsDto {
   @IsArray()
   @IsMongoId({ each: true })
   allowedDepartmentIds?: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((item) => (typeof item === 'string' ? item.trim().toUpperCase() : item))
+      : value,
+  )
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  allowedPositionCodes?: string[];
 }
 
 export class CreateFormDefinitionDto {
