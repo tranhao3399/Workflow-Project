@@ -20,6 +20,7 @@ function createService() {
   const workflows = {
     find: vi.fn(),
     findById: vi.fn(),
+    findOneAndUpdate: vi.fn(),
     updateOne: vi.fn(),
     exists: vi.fn(),
     create: vi.fn(),
@@ -238,5 +239,96 @@ describe('WorkflowDefinitionsService', () => {
     ])).rejects.toMatchObject({
       response: { code: 'APPROVER_USER_MISSING_PERMISSION' },
     });
+  });
+
+  it('given a version 1 DRAFT workflow, when updating code and formDefinitionId, then it updates both and recompiles against the target form', async () => {
+    const { service, workflows, forms } = createService();
+    const actorId = new Types.ObjectId();
+    const wfId = new Types.ObjectId();
+    const oldFormId = new Types.ObjectId();
+    const newFormId = new Types.ObjectId();
+
+    const storedDraft = {
+      _id: wfId,
+      code: 'WF_OLD',
+      version: 1,
+      name: 'Quy trình cũ',
+      formDefinitionId: oldFormId,
+      status: 'DRAFT',
+      bpmnXml: '<bpmn:definitions />',
+      startStepKey: 'END_APPROVED',
+      steps: [],
+      createdBy: actorId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    workflows.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(storedDraft) });
+    workflows.exists.mockResolvedValue(null);
+    forms.findById.mockReturnValue(query({
+      _id: newFormId,
+      code: 'FORM_NEW',
+      name: 'Biểu mẫu mới',
+      version: 1,
+      status: 'DRAFT',
+      fields: [],
+    }));
+    forms.find.mockReturnValue(query([
+      { _id: newFormId, code: 'FORM_NEW', name: 'Biểu mẫu mới', version: 1, status: 'DRAFT' },
+    ]));
+    workflows.findOneAndUpdate.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({
+        ...storedDraft,
+        code: 'WF_NEW',
+        formDefinitionId: newFormId,
+        __v: 1,
+      }),
+    });
+
+    const result = await service.update({ user: { id: actorId.toString() } } as never, wfId.toString(), {
+      expectedRevision: 0,
+      code: 'wf_new',
+      formDefinitionId: newFormId.toString(),
+    });
+
+    expect(workflows.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: wfId, status: 'DRAFT', __v: 0 },
+      {
+        $set: expect.objectContaining({
+          code: 'WF_NEW',
+          formDefinitionId: newFormId,
+        }),
+        $inc: { __v: 1 },
+      },
+      { returnDocument: 'after', runValidators: true },
+    );
+    expect(result).toMatchObject({
+      code: 'WF_NEW',
+      formDefinitionId: newFormId.toString(),
+    });
+  });
+
+  it('given a version 2 DRAFT workflow, when trying to change code or formDefinitionId, then ConflictException is thrown', async () => {
+    const { service, workflows } = createService();
+    const wfId = new Types.ObjectId();
+    workflows.findById.mockReturnValue({
+      exec: vi.fn().mockResolvedValue({
+        _id: wfId,
+        code: 'WF_LOCKED',
+        version: 2,
+        previousVersionId: new Types.ObjectId(),
+        formDefinitionId: new Types.ObjectId(),
+        status: 'DRAFT',
+      }),
+    });
+
+    await expect(service.update({ user: { id: new Types.ObjectId().toString() } } as never, wfId.toString(), {
+      expectedRevision: 0,
+      code: 'WF_OTHER',
+    })).rejects.toBeInstanceOf(ConflictException);
+
+    await expect(service.update({ user: { id: new Types.ObjectId().toString() } } as never, wfId.toString(), {
+      expectedRevision: 0,
+      formDefinitionId: new Types.ObjectId().toString(),
+    })).rejects.toBeInstanceOf(ConflictException);
   });
 });
