@@ -388,9 +388,6 @@ function ActionProperties({ selection, form, error, disabled, options, reference
               )}
             </>
           )}
-          <small className="workflow-field-hint">
-            Hệ thống chỉ trừ khi quỹ phép còn đủ và tự động hoàn phép nếu phiếu bị từ chối, hủy hoặc vô hiệu hóa.
-          </small>
         </PropertyField>
       )}
 

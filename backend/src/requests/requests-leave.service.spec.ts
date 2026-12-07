@@ -279,4 +279,137 @@ describe('RequestsService leave balance guard and void refund', () => {
     );
     expect(result).toEqual({ id: requestId.toString(), status: 'IN_PROGRESS' });
   });
+
+  it('given zero annual leave and gateway branching before BALANCE_DEDUCT, when submitting non-annual leave vs annual leave, then non-annual succeeds while annual leave throws INSUFFICIENT_ANNUAL_LEAVE', async () => {
+    const workflow = {
+      _id: new Types.ObjectId(),
+      status: 'PUBLISHED',
+      version: 1,
+      startStepKey: 'APPROVAL_1',
+      steps: [
+        {
+          stepKey: 'APPROVAL_1',
+          name: 'Quản lý phê duyệt',
+          type: 'APPROVAL',
+          approvalMode: 'ANY',
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          onNextStepKey: 'CONDITION_LEAVE_TYPE',
+        },
+        {
+          stepKey: 'CONDITION_LEAVE_TYPE',
+          name: 'Loại nghỉ phép năm?',
+          type: 'CONDITION',
+          condition: {
+            source: 'FORM_FIELD',
+            fieldKey: 'loai_nghi_phep',
+            operator: 'EQUALS',
+            value: 'PHEP_NAM',
+          },
+          onTrueStepKey: 'ACTION_DEDUCT',
+          onFalseStepKey: 'END_APPROVED',
+        },
+        {
+          stepKey: 'ACTION_DEDUCT',
+          name: 'Trừ quỹ ngày phép năm',
+          type: 'ACTION',
+          actionConfig: { actionType: 'BALANCE_DEDUCT', fieldKey: 'so_ngay_nghi' },
+          onNextStepKey: 'END_APPROVED',
+        },
+        { stepKey: 'END_APPROVED', name: 'Kết thúc', type: 'END', endResult: 'APPROVED' },
+      ],
+    };
+
+    const formId = new Types.ObjectId();
+    const formDoc = {
+      _id: formId,
+      status: 'PUBLISHED',
+      fields: [
+        { key: 'loai_nghi_phep', label: 'Loại hình nghỉ', type: 'SELECT', required: true, order: 10 },
+        { key: 'so_ngay_nghi', label: 'Số ngày nghỉ', type: 'NUMBER', required: true, order: 20 },
+      ],
+      settings: { leaveDeduction: { enabled: true, fieldKey: 'so_ngay_nghi', allowNegative: false } },
+    };
+
+    const session = {
+      withTransaction: vi.fn(async (work: () => Promise<void>) => {
+        await work();
+      }),
+      endSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const unpaidRequestDoc = {
+      _id: new Types.ObjectId(),
+      requestNo: 'LEAVE-0010',
+      title: 'Nghỉ việc riêng',
+      status: 'DRAFT',
+      formDefinitionId: formId,
+      workflowDefinitionId: workflow._id,
+      formData: { loai_nghi_phep: 'VIEC_RIENG', so_ngay_nghi: 2 },
+      markModified: vi.fn(),
+    };
+    const runtime = { start: vi.fn().mockResolvedValue(undefined) };
+    const queryService = {
+      findOne: vi.fn().mockResolvedValue({ id: unpaidRequestDoc._id.toString(), status: 'IN_PROGRESS' }),
+      listApprovalParticipants: vi.fn(),
+      assertActorCanAccessForm: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new RequestsService(
+      { startSession: vi.fn().mockResolvedValue(session) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { assertFormDataValid: vi.fn() } as never,
+      { assertRequestFileReferencesValid: vi.fn().mockResolvedValue(undefined) } as never,
+      runtime as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      { record: vi.fn().mockResolvedValue(undefined) } as never,
+      {} as never,
+      queryService as never,
+      { ownedRequest: vi.fn().mockResolvedValue(unpaidRequestDoc) } as never,
+      {
+        resolve: vi.fn().mockResolvedValue({
+          userId: new Types.ObjectId(),
+          employeeId: new Types.ObjectId(),
+          requesterSnapshot: { employeeCode: 'NV001', fullName: 'Nguyễn A' },
+          autoFillProfile: {
+            annualLeaveDays: 0,
+            pendingHeldLeaveDays: 0,
+            availableAnnualLeaveDays: 0,
+          },
+        }),
+      } as never,
+      {
+        createFormSnapshot: vi.fn().mockReturnValue(formDoc),
+        createWorkflowSnapshot: vi.fn().mockReturnValue(workflow),
+      } as never,
+      {} as never,
+      {} as never,
+    );
+    vi.spyOn(service as never, 'publishedPackage' as never).mockResolvedValue({
+      form: formDoc,
+      workflow,
+    } as never);
+
+    const submitResult = await service.submit(
+      {} as never,
+      new Types.ObjectId().toString(),
+      unpaidRequestDoc._id.toString(),
+    );
+    expect(submitResult).toEqual({ id: unpaidRequestDoc._id.toString(), status: 'IN_PROGRESS' });
+    expect(runtime.start).toHaveBeenCalledWith(unpaidRequestDoc, session);
+
+    unpaidRequestDoc.status = 'DRAFT';
+    unpaidRequestDoc.formData = { loai_nghi_phep: 'PHEP_NAM', so_ngay_nghi: 2 };
+    await expect(
+      service.submit({} as never, new Types.ObjectId().toString(), unpaidRequestDoc._id.toString()),
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toEqual({
+        code: 'INSUFFICIENT_ANNUAL_LEAVE',
+        message: 'Quỹ phép năm còn lại không đủ để trừ (còn 0 ngày).',
+      });
+      return true;
+    });
+  });
 });

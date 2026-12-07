@@ -17,7 +17,7 @@ describe('WorkflowRuntimeService annual leave deduction on completion', () => {
       {} as never,
       employeesModel as never,
       assigneeResolver as never,
-      {} as never,
+      new ConditionEvaluatorService(),
       history as never,
       notifications as never,
       requestsModel as never,
@@ -855,5 +855,88 @@ describe('WorkflowRuntimeService annual leave deduction on completion', () => {
       }),
       session,
     );
+  });
+
+  it('given a workflow containing BALANCE_DEDUCT behind a condition gateway and form leaveDeduction enabled, when non-annual leave bypasses BALANCE_DEDUCT to END_APPROVED, then END_APPROVED does not fall back to deducting annualLeaveDays', async () => {
+    const employees = {
+      findOneAndUpdate: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue({ annualLeaveDays: 0 }),
+        }),
+      }),
+    };
+    const { service } = createRuntime(employees);
+    const snapshot = {
+      startStepKey: 'APPROVAL_1',
+      steps: [
+        {
+          stepKey: 'APPROVAL_1',
+          name: 'Quản lý phê duyệt',
+          type: 'APPROVAL',
+          approvalMode: 'ANY',
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          onNextStepKey: 'CONDITION_LEAVE_TYPE',
+        },
+        {
+          stepKey: 'CONDITION_LEAVE_TYPE',
+          name: 'Nghỉ phép năm?',
+          type: 'CONDITION',
+          condition: {
+            source: 'FORM_FIELD',
+            fieldKey: 'loai_nghi_phep',
+            operator: 'EQUALS',
+            value: 'PHEP_NAM',
+          },
+          onTrueStepKey: 'ACTION_DEDUCT',
+          onFalseStepKey: 'END_APPROVED',
+        },
+        {
+          stepKey: 'ACTION_DEDUCT',
+          name: 'Trừ quỹ ngày phép năm',
+          type: 'ACTION',
+          actionConfig: {
+            actionType: 'BALANCE_DEDUCT',
+            fieldKey: 'so_ngay_nghi',
+            allowNegative: false,
+          },
+          onNextStepKey: 'END_APPROVED',
+        },
+        { stepKey: 'END_APPROVED', name: 'Kết thúc', type: 'END', endResult: 'APPROVED' },
+      ],
+    };
+    const unpaidRequest = makeRequest({
+      currentStepKey: 'CONDITION_LEAVE_TYPE',
+      formData: { loai_nghi_phep: 'KHONG_LUONG', so_ngay_nghi: 2 },
+      workflowSnapshot: snapshot as never,
+    });
+
+    const unpaidOutcome = await service.advance(unpaidRequest, 'CONDITION_LEAVE_TYPE', {} as ClientSession);
+
+    expect(unpaidOutcome).toEqual({ state: 'COMPLETED', requestStatus: 'APPROVED' });
+    expect(employees.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(unpaidRequest.leaveDeductionApplied).toBeUndefined();
+
+    const paidEmployees = {
+      findOneAndUpdate: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue({ annualLeaveDays: 10 }),
+        }),
+      }),
+    };
+    const { service: paidRuntime } = createRuntime(paidEmployees);
+    const paidRequest = makeRequest({
+      currentStepKey: 'CONDITION_LEAVE_TYPE',
+      formData: { loai_nghi_phep: 'PHEP_NAM', so_ngay_nghi: 2 },
+      workflowSnapshot: snapshot as never,
+    });
+
+    const paidOutcome = await paidRuntime.advance(paidRequest, 'CONDITION_LEAVE_TYPE', {} as ClientSession);
+
+    expect(paidOutcome).toEqual({ state: 'COMPLETED', requestStatus: 'APPROVED' });
+    expect(paidEmployees.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(paidRequest.leaveDeductionApplied).toEqual(expect.objectContaining({
+      fieldKey: 'so_ngay_nghi',
+      days: 2,
+    }));
   });
 });

@@ -500,7 +500,10 @@ export class RequestsService {
     request.markModified('formData');
     this.dynamicFormValidator.assertFormDataValid({ fields: form.fields }, request.formData);
     await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields: form.fields }, session);
-    this.assertLeaveBalanceSufficient(form.settings, workflow.steps, request.formData, actor.autoFillProfile);
+    this.assertLeaveBalanceSufficient(form.settings, workflow.steps, request.formData, actor.autoFillProfile, {
+      requesterSnapshot: actor.requesterSnapshot,
+      startStepKey: workflow.startStepKey,
+    });
 
     request.requesterEmployeeId = actor.employeeId;
     request.requesterSnapshot = actor.requesterSnapshot;
@@ -549,8 +552,15 @@ export class RequestsService {
       }
       const formSnapshot = this.snapshots.requireSnapshot(request.formSnapshot, 'Form Snapshot');
       const fields = Array.isArray(formSnapshot.fields) ? formSnapshot.fields : [];
-      const workflowSteps = (request.workflowSnapshot as { steps?: unknown } | undefined)?.steps;
-      const leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps);
+      const workflowSnapshot = request.workflowSnapshot as
+        | { steps?: unknown; startStepKey?: unknown }
+        | undefined;
+      const workflowSteps = workflowSnapshot?.steps;
+      const leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps, {
+        formData: request.formData,
+        requesterSnapshot: request.requesterSnapshot,
+        startStepKey: workflowSnapshot?.startStepKey,
+      });
       const needsActor = hasLockedAutoFillFields(fields) || Boolean(leaveConfig?.enabled);
       const actor = needsActor
         ? await this.actorContext.resolve(userId, session, { excludeRequestId: request._id })
@@ -574,7 +584,16 @@ export class RequestsService {
       }
       await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields }, session);
       if (actor) {
-        this.assertLeaveBalanceSufficient(formSnapshot.settings, workflowSteps, request.formData, actor.autoFillProfile);
+        this.assertLeaveBalanceSufficient(
+          formSnapshot.settings,
+          workflowSteps,
+          request.formData,
+          actor.autoFillProfile,
+          {
+            requesterSnapshot: actor.requesterSnapshot,
+            startStepKey: workflowSnapshot?.startStepKey,
+          },
+        );
       }
       if (request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt) {
         const nextDays = extractLeaveDaysFromFormData(
@@ -941,8 +960,16 @@ export class RequestsService {
     workflowSteps: unknown,
     formData: Record<string, unknown>,
     profile: RequestActorAutoFillProfile,
+    context?: {
+      requesterSnapshot?: unknown;
+      startStepKey?: unknown;
+    },
   ): void {
-    const config = extractEffectiveLeaveDeductionConfig(settings, workflowSteps);
+    const config = extractEffectiveLeaveDeductionConfig(settings, workflowSteps, {
+      formData,
+      requesterSnapshot: context?.requesterSnapshot,
+      startStepKey: context?.startStepKey,
+    });
     if (!config?.enabled) return;
     const days = extractLeaveDaysFromFormData(formData, config.fieldKey);
     if (days === undefined) {

@@ -162,8 +162,10 @@ export async function buildEmployeeAnnualLeaveSummary(
       title: 1,
       status: 1,
       formData: 1,
+      requesterSnapshot: 1,
       'formSnapshot.settings.leaveDeduction': 1,
       'workflowSnapshot.steps': 1,
+      'workflowSnapshot.startStepKey': 1,
       leaveDeductionApplied: 1,
       submittedAt: 1,
       completedAt: 1,
@@ -179,8 +181,15 @@ export async function buildEmployeeAnnualLeaveSummary(
 
   for (const req of leaveRequests) {
     const formSettings = (req.formSnapshot as { settings?: unknown } | undefined)?.settings;
-    const workflowSteps = (req.workflowSnapshot as { steps?: unknown } | undefined)?.steps;
-    const config = extractEffectiveLeaveDeductionConfig(formSettings, workflowSteps);
+    const workflowSnapshot = req.workflowSnapshot as
+      | { steps?: unknown; startStepKey?: unknown }
+      | undefined;
+    const workflowSteps = workflowSnapshot?.steps;
+    const config = extractEffectiveLeaveDeductionConfig(formSettings, workflowSteps, {
+      formData: req.formData,
+      requesterSnapshot: req.requesterSnapshot,
+      startStepKey: workflowSnapshot?.startStepKey,
+    });
     const applied = req.leaveDeductionApplied;
     if (!applied && !config?.enabled) continue;
 
