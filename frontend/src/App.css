@@ -9915,11 +9915,29 @@ td strong,
   gap: 10px;
   align-items: start;
 }
-.form-builder-rule-grid .form-builder-property-field input {
+.form-builder-rule-grid .form-builder-property-field input,
+.form-builder-visibility-fields .form-builder-property-field input {
   height: 36px;
   min-height: 36px;
   padding: 0 10px;
   border-radius: 8px;
+}
+.form-builder-visibility-fields {
+  display: grid;
+  gap: 10px;
+}
+.form-builder-visibility-fields .date-picker,
+.form-builder-visibility-fields .date-time-picker {
+  height: 36px;
+  min-height: 36px;
+  border-radius: 8px;
+}
+.form-builder-visibility-fields .date-picker-text,
+.form-builder-visibility-fields .date-time-picker-text {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 38px 0 10px !important;
+  font-size: 12px;
 }
 .form-builder-rule-grid-errors {
   grid-column: 1 / -1;
@@ -10690,6 +10708,9 @@ td strong,
   padding: 10px;
   border: 1px solid var(--erp-border);
   border-radius: 7px;
+}
+.workflow-checkbox-collection.has-error {
+  border-color: #ef4444;
 }
 .workflow-checkbox-collection legend {
   padding: 0 5px;

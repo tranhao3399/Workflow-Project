@@ -64,10 +64,14 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
   const isNodeFieldTouched = (field: string) =>
     Boolean(touchedNodes[`${selection.elementId}:${field}`])
 
-  const elementError = (suffix?: string) => {
-    const serverMessage = issues.find((item) => item.elementId === selection.elementId && (!suffix || item.path.endsWith(suffix)))?.message
+  const elementError = (...fields: string[]) => {
+    const serverMessage = issues.find((item) => {
+      if (item.elementId !== selection.elementId) return false
+      if (fields.length === 0) return false
+      return fields.some((field) => item.path === field || item.path.endsWith(`.${field}`))
+    })?.message
     if (serverMessage) return serverMessage
-    if (!suffix && isNodeFieldTouched('name') && !selection.name.trim()) {
+    if (fields.includes('name') && isNodeFieldTouched('name') && !selection.name.trim()) {
       return 'Tên hiển thị là bắt buộc.'
     }
     return undefined
@@ -78,7 +82,7 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
     {selection.kind === 'SEQUENCE_FLOW' && (
       <section className="workflow-property-section is-first">
         <h3>Thông tin đường nối</h3>
-        <PropertyField label="Tên hiển thị" error={elementError()}>
+        <PropertyField label="Tên hiển thị" error={elementError('name')}>
           <input
             value={selection.name}
             disabled={disabled}
@@ -93,7 +97,7 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
     {selection.kind === 'START' && (
       <section className="workflow-property-section is-first">
         <h3>Thông tin bước</h3>
-        <PropertyField label="Tên hiển thị" required error={elementError()}>
+        <PropertyField label="Tên hiển thị" required error={elementError('name')}>
           <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Bắt đầu" onChange={(event) => onNodeChange({ name: event.target.value })} onBlur={() => touchNodeField('name')} />
         </PropertyField>
       </section>
@@ -140,7 +144,7 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
     {selection.kind === 'END' && (
       <section className="workflow-property-section is-first">
         <h3>Thông tin bước</h3>
-        <PropertyField label="Tên hiển thị" required error={elementError()}>
+        <PropertyField label="Tên hiển thị" required error={elementError('name')}>
           <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Kết thúc" onChange={(event) => onNodeChange({ name: event.target.value })} onBlur={() => touchNodeField('name')} />
         </PropertyField>
       </section>
@@ -160,7 +164,7 @@ const defaultActionStepNames = new Set([
 
 function ApprovalProperties({ selection, error, disabled, options, referenceData, update, onBlurName }: {
   selection: BpmnNodeSelection
-  error: (suffix?: string) => string | undefined
+  error: (...fields: string[]) => string | undefined
   disabled: boolean
   options: Array<{ value: string; label: string }>
   referenceData: WorkflowBuilderReferenceData
@@ -209,7 +213,7 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
   return <>
     <section className="workflow-property-section is-first">
       <h3>Thông tin bước</h3>
-      <PropertyField label="Tên hiển thị" required error={error()}>
+      <PropertyField label="Tên hiển thị" required error={error('name')}>
         <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Quản lý trực tiếp duyệt" onChange={(event) => update({ name: event.target.value })} onBlur={onBlurName} />
       </PropertyField>
     </section>
@@ -298,7 +302,7 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
 function ActionProperties({ selection, form, error, disabled, options, referenceData, update, onBlurName }: {
   selection: BpmnNodeSelection
   form?: FormDefinition
-  error: (suffix?: string) => string | undefined
+  error: (...fields: string[]) => string | undefined
   disabled: boolean
   options: Array<{ value: string; label: string }>
   referenceData: WorkflowBuilderReferenceData
@@ -333,7 +337,7 @@ function ActionProperties({ selection, form, error, disabled, options, reference
   return <>
     <section className="workflow-property-section is-first">
       <h3>Thông tin bước</h3>
-      <PropertyField label="Tên hiển thị" required error={error()}>
+      <PropertyField label="Tên hiển thị" required error={error('name')}>
         <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Gửi thông báo tự động" onChange={(event) => update({ name: event.target.value })} onBlur={onBlurName} />
       </PropertyField>
     </section>
@@ -434,7 +438,7 @@ const approvalOutcomeValues = [
 function ConditionProperties({ selection, form, error, disabled, options, referenceData, update, onBlurName }: {
   selection: BpmnNodeSelection
   form?: FormDefinition
-  error: (suffix?: string) => string | undefined
+  error: (...fields: string[]) => string | undefined
   disabled: boolean
   options: Array<{ value: string; label: string }>
   referenceData: WorkflowBuilderReferenceData
@@ -509,17 +513,24 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
     })
   }
 
+  const conditionTargetError = error('fieldKey', 'source')
+  const operatorError = error('operator')
+  const valueError = error('value', 'valueJson')
+  const trueFlowError = error('trueFlow', 'onTrueStepKey')
+  const falseFlowError = error('falseFlow', 'onFalseStepKey')
+
   return <>
     <section className="workflow-property-section is-first">
       <h3>Thông tin bước</h3>
-      <PropertyField label="Tên hiển thị" required error={error()}>
+      <PropertyField label="Tên hiển thị" required error={error('name')}>
         <input value={selection.name} disabled={disabled} maxLength={160} placeholder="VD: Kiểm tra kết quả duyệt" onChange={(event) => update({ name: event.target.value })} onBlur={onBlurName} />
       </PropertyField>
     </section>
     <section className="workflow-property-section"><h3>Điều kiện</h3>
-      <PropertyField label="Điều kiện kiểm tra" required error={error('fieldKey')}>
+      <PropertyField label="Điều kiện kiểm tra" required error={conditionTargetError}>
         <FilterSelect
           disabled={disabled}
+          invalid={Boolean(conditionTargetError)}
           menuPortal
           menuPlacement="auto"
           ariaLabel="Điều kiện kiểm tra"
@@ -531,9 +542,10 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
       </PropertyField>
       {showOperatorAndValue && (
         <>
-          <PropertyField label="Toán tử" required error={error('operator')}>
+          <PropertyField label="Toán tử" required error={operatorError}>
             <FilterSelect
               disabled={disabled}
+              invalid={Boolean(operatorError)}
               menuPortal
               menuPlacement="auto"
               ariaLabel="Toán tử điều kiện"
@@ -549,13 +561,13 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
               }}
             />
           </PropertyField>
-          <ConditionValue key={`${selection.elementId}:${selection.conditionSource}:${selection.conditionFieldKey}:${selection.conditionOperator}`} source={selection.conditionSource} fieldKey={selection.conditionFieldKey} field={field} operator={selection.conditionOperator} value={selection.conditionValue} referenceData={referenceData} disabled={disabled} onChange={(conditionValue) => update({ conditionValue })} />
+          <ConditionValue key={`${selection.elementId}:${selection.conditionSource}:${selection.conditionFieldKey}:${selection.conditionOperator}`} source={selection.conditionSource} fieldKey={selection.conditionFieldKey} field={field} operator={selection.conditionOperator} value={selection.conditionValue} error={valueError} referenceData={referenceData} disabled={disabled} onChange={(conditionValue) => update({ conditionValue })} />
         </>
       )}
     </section>
     <section className="workflow-property-section"><h3>Điều hướng tiếp theo</h3>
-      <PropertyField label={trueBranchLabel} required error={error('trueFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${trueBranchLabel}`} value={selection.trueFlow} options={options} onChange={(value) => update({ trueFlow: value })} /></PropertyField>
-      <PropertyField label={falseBranchLabel} required error={error('falseFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${falseBranchLabel}`} value={selection.falseFlow} options={options} onChange={(value) => update({ falseFlow: value })} /></PropertyField>
+      <PropertyField label={trueBranchLabel} required error={trueFlowError}><FilterSelect disabled={disabled} invalid={Boolean(trueFlowError)} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${trueBranchLabel}`} value={selection.trueFlow} options={options} onChange={(value) => update({ trueFlow: value })} /></PropertyField>
+      <PropertyField label={falseBranchLabel} required error={falseFlowError}><FilterSelect disabled={disabled} invalid={Boolean(falseFlowError)} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${falseBranchLabel}`} value={selection.falseFlow} options={options} onChange={(value) => update({ falseFlow: value })} /></PropertyField>
     </section>
   </>
 }
@@ -606,12 +618,13 @@ function requesterAttributeItems(fieldKey: string, referenceData: WorkflowBuilde
   return null
 }
 
-function ConditionValue({ source, fieldKey, field, operator, value, referenceData, disabled, onChange }: {
+function ConditionValue({ source, fieldKey, field, operator, value, error, referenceData, disabled, onChange }: {
   source: BpmnNodeSelection['conditionSource']
   fieldKey: string
   field?: FormField
   operator: BpmnNodeSelection['conditionOperator']
   value: unknown
+  error?: string
   referenceData: WorkflowBuilderReferenceData
   disabled: boolean
   onChange: (value: unknown) => void
@@ -619,10 +632,10 @@ function ConditionValue({ source, fieldKey, field, operator, value, referenceDat
   if (source === 'APPROVAL_OUTCOME') {
     if (operator === 'IN') {
       const selected = Array.isArray(value) ? value.map((item) => String(item)) : []
-      return <CheckboxCollection label="Giá trị so sánh" required items={approvalOutcomeValues} selected={selected} disabled={disabled} onChange={onChange} />
+      return <CheckboxCollection label="Giá trị so sánh" required items={approvalOutcomeValues} selected={selected} disabled={disabled} error={error} onChange={onChange} />
     }
     const current = typeof value === 'string' ? value : ''
-    return <PropertyField label="Giá trị so sánh" required><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={[{ value: '', label: 'Chọn kết quả' }, ...approvalOutcomeValues.map((item) => ({ value: item.id, label: item.label }))]} onChange={onChange} /></PropertyField>
+    return <PropertyField label="Giá trị so sánh" required error={error}><FilterSelect disabled={disabled} invalid={Boolean(error)} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={[{ value: '', label: 'Chọn kết quả' }, ...approvalOutcomeValues.map((item) => ({ value: item.id, label: item.label }))]} onChange={onChange} /></PropertyField>
   }
   const catalogItems = source === 'REQUESTER_ATTRIBUTE'
     ? requesterAttributeItems(fieldKey, referenceData)
@@ -632,7 +645,7 @@ function ConditionValue({ source, fieldKey, field, operator, value, referenceDat
   if (catalogItems) {
     if (operator === 'IN') {
       const selected = Array.isArray(value) ? value.map((item) => String(item)) : []
-      return <CheckboxCollection label="Giá trị so sánh" required items={catalogItems} selected={selected} disabled={disabled} onChange={onChange} />
+      return <CheckboxCollection label="Giá trị so sánh" required items={catalogItems} selected={selected} disabled={disabled} error={error} onChange={onChange} />
     }
     const current = typeof value === 'string' ? value : ''
     const selectOptions = [
@@ -640,39 +653,39 @@ function ConditionValue({ source, fieldKey, field, operator, value, referenceDat
       ...catalogItems.map((item) => ({ value: item.id, label: item.label })),
       ...(current && !catalogItems.some((item) => item.id === current) ? [{ value: current, label: current }] : []),
     ]
-    return <PropertyField label="Giá trị so sánh" required><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={selectOptions} onChange={onChange} /></PropertyField>
+    return <PropertyField label="Giá trị so sánh" required error={error}><FilterSelect disabled={disabled} invalid={Boolean(error)} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={selectOptions} onChange={onChange} /></PropertyField>
   }
 
   if (field?.type === 'BOOLEAN') {
     if (operator === 'IN') {
       const booleanItems = [{ id: 'true', label: 'Đúng (Có)' }, { id: 'false', label: 'Sai (Không)' }]
       const selected = Array.isArray(value) ? value.filter((item): item is boolean => typeof item === 'boolean').map((item) => String(item)) : []
-      return <CheckboxCollection label="Giá trị so sánh" required items={booleanItems} selected={selected} disabled={disabled} onChange={(ids) => onChange(ids.map((id) => id === 'true'))} />
+      return <CheckboxCollection label="Giá trị so sánh" required items={booleanItems} selected={selected} disabled={disabled} error={error} onChange={(ids) => onChange(ids.map((id) => id === 'true'))} />
     }
     const current = typeof value === 'boolean' ? String(value) : ''
-    return <PropertyField label="Giá trị so sánh" required><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={[{ value: '', label: 'Chọn giá trị' }, { value: 'true', label: 'Đúng (Có)' }, { value: 'false', label: 'Sai (Không)' }]} onChange={(next) => onChange(next === '' ? '' : next === 'true')} /></PropertyField>
+    return <PropertyField label="Giá trị so sánh" required error={error}><FilterSelect disabled={disabled} invalid={Boolean(error)} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={current} options={[{ value: '', label: 'Chọn giá trị' }, { value: 'true', label: 'Đúng (Có)' }, { value: 'false', label: 'Sai (Không)' }]} onChange={(next) => onChange(next === '' ? '' : next === 'true')} /></PropertyField>
   }
 
   if (field && ['SELECT', 'RADIO', 'MULTI_SELECT', 'CHECKBOX'].includes(field.type) && field.options?.length) {
     const optionItems = field.options.map((option) => ({ id: option.value, label: option.label }))
     if (operator === 'IN' || ['MULTI_SELECT', 'CHECKBOX'].includes(field.type)) {
       const selected = Array.isArray(value) ? value.map((item) => String(item)) : []
-      return <CheckboxCollection label="Giá trị so sánh" required items={optionItems} selected={selected} disabled={disabled} onChange={onChange} />
+      return <CheckboxCollection label="Giá trị so sánh" required items={optionItems} selected={selected} disabled={disabled} error={error} onChange={onChange} />
     }
-    return <PropertyField label="Giá trị so sánh" required><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={typeof value === 'string' ? value : ''} options={[{ value: '', label: 'Chọn giá trị' }, ...field.options.map((option) => ({ value: option.value, label: option.label }))]} onChange={onChange} /></PropertyField>
+    return <PropertyField label="Giá trị so sánh" required error={error}><FilterSelect disabled={disabled} invalid={Boolean(error)} menuPortal menuPlacement="auto" ariaLabel="Giá trị điều kiện" value={typeof value === 'string' ? value : ''} options={[{ value: '', label: 'Chọn giá trị' }, ...field.options.map((option) => ({ value: option.value, label: option.label }))]} onChange={onChange} /></PropertyField>
   }
 
   const isNumericField = Boolean(field && ['NUMBER', 'CURRENCY'].includes(field.type))
   if (operator === 'IN' && isNumericField) {
-    return <NumberListConditionInput value={value} disabled={disabled} onChange={onChange} />
+    return <NumberListConditionInput value={value} disabled={disabled} error={error} onChange={onChange} />
   }
 
   const type = isNumericField ? 'number' : field?.type === 'DATE' ? 'date' : field?.type === 'DATETIME' ? 'datetime-local' : 'text'
   const inputValue = Array.isArray(value) ? value.join(', ') : typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-  return <PropertyField label={operator === 'IN' ? 'Giá trị (phân cách bằng dấu phẩy)' : 'Giá trị so sánh'} required><input type={type} value={inputValue} disabled={disabled} placeholder="Nhập giá trị" onChange={(event) => onChange(operator === 'IN' ? event.target.value.split(',').map((item) => item.trim()).filter(Boolean) : type === 'number' && event.target.value !== '' ? Number(event.target.value) : event.target.value)} /></PropertyField>
+  return <PropertyField label={operator === 'IN' ? 'Giá trị (phân cách bằng dấu phẩy)' : 'Giá trị so sánh'} required error={error}><input type={type} value={inputValue} disabled={disabled} aria-invalid={error ? true : undefined} placeholder="Nhập giá trị" onChange={(event) => onChange(operator === 'IN' ? event.target.value.split(',').map((item) => item.trim()).filter(Boolean) : type === 'number' && event.target.value !== '' ? Number(event.target.value) : event.target.value)} /></PropertyField>
 }
 
-function NumberListConditionInput({ value, disabled, onChange }: { value: unknown; disabled: boolean; onChange: (value: number[]) => void }) {
+function NumberListConditionInput({ value, disabled, error, onChange }: { value: unknown; disabled: boolean; error?: string; onChange: (value: number[]) => void }) {
   const normalizeNumbers = (input: unknown): number[] => (
     Array.isArray(input)
       ? input.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
@@ -691,7 +704,7 @@ function NumberListConditionInput({ value, disabled, onChange }: { value: unknow
     }
   }, [value])
 
-  return <PropertyField label="Giá trị số (phân cách bằng dấu phẩy)" required><input type="text" value={text} disabled={disabled} placeholder="VD: 1, 2, 3" onChange={(event) => {
+  return <PropertyField label="Giá trị số (phân cách bằng dấu phẩy)" required error={error}><input type="text" value={text} disabled={disabled} aria-invalid={error ? true : undefined} placeholder="VD: 1, 2, 3" onChange={(event) => {
     const raw = event.target.value
     setText(raw)
     const nextNumbers = raw.split(',').map((item) => item.trim()).filter(Boolean).map(Number).filter((item) => Number.isFinite(item))
@@ -837,7 +850,7 @@ function CheckboxCollection({
     : items
 
   return (
-    <fieldset className="workflow-checkbox-collection">
+    <fieldset className={error ? 'workflow-checkbox-collection has-error' : 'workflow-checkbox-collection'}>
       <legend className={required ? 'required-field-label' : undefined}>{label}</legend>
       {items.length > 0 && (
         <div className="workflow-checkbox-search">

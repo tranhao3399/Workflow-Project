@@ -216,7 +216,7 @@ export class BpmnWorkflowCompilerService {
         if (!type) continue;
         const name = type === 'START' ? this.attribute(element, 'name') ?? 'Bắt đầu' : this.attribute(element, 'name')?.trim() ?? '';
         if (type !== 'START' && !name) {
-          this.add(errors, 'BPMN_NODE_NAME_REQUIRED', 'bpmnXml', id, 'Node BPMN phải có tên hiển thị.');
+          this.add(errors, 'BPMN_NODE_NAME_REQUIRED', 'bpmnXml.name', id, 'Node BPMN phải có tên hiển thị.');
         }
         nodes.push({ id, name, type, value: element });
       }
@@ -337,7 +337,7 @@ export class BpmnWorkflowCompilerService {
     const rejectFlow = this.attribute(metadata, 'rejectFlow');
     const revisionFlow = this.attribute(metadata, 'revisionFlow');
     if (!allowRevision && revisionFlow) {
-      this.add(errors, 'BPMN_REVISION_FLOW_NOT_ALLOWED', 'bpmnXml', node.id, 'Bước đã tắt Cho phép yêu cầu bổ sung thì không được gán đường nối revisionFlow.');
+      this.add(errors, 'BPMN_REVISION_FLOW_NOT_ALLOWED', 'bpmnXml.revisionFlow', node.id, 'Bước đã tắt Cho phép yêu cầu bổ sung thì không được gán đường nối revisionFlow.');
     }
     const hasLegacyFlows = Boolean(approveFlow || rejectFlow);
 
@@ -345,14 +345,18 @@ export class BpmnWorkflowCompilerService {
     let onApproveStepKey: string | undefined;
     let onRejectStepKey: string | undefined;
     if (nextFlow && hasLegacyFlows) {
-      this.add(errors, 'BPMN_APPROVAL_FLOW_CONFLICT', 'bpmnXml', node.id, 'Không thể dùng đồng thời nextFlow và approveFlow/rejectFlow.');
+      this.add(errors, 'BPMN_APPROVAL_FLOW_CONFLICT', 'bpmnXml.nextFlow', node.id, 'Không thể dùng đồng thời nextFlow và approveFlow/rejectFlow.');
     } else if (hasLegacyFlows) {
       const resolvedApproveFlow = approveFlow ?? this.requiredMetadataAttribute(metadata, 'approveFlow', node.id, errors);
       const resolvedRejectFlow = rejectFlow ?? this.requiredMetadataAttribute(metadata, 'rejectFlow', node.id, errors);
-      const branchFlowIds = [resolvedApproveFlow, resolvedRejectFlow, revisionFlow].filter((value): value is string => Boolean(value));
-      this.validateBranchFlows(node.id, branchFlowIds, flows, flowsById, errors);
-      if (new Set(branchFlowIds).size !== branchFlowIds.length) {
-        this.add(errors, 'BPMN_APPROVAL_BRANCH_DUPLICATE', 'bpmnXml', node.id, 'Các nhánh approve/reject/revision phải dùng Sequence Flow khác nhau.');
+      const branchFlows = [
+        ...(resolvedApproveFlow ? [{ field: 'approveFlow', flowId: resolvedApproveFlow }] : []),
+        ...(resolvedRejectFlow ? [{ field: 'rejectFlow', flowId: resolvedRejectFlow }] : []),
+        ...(revisionFlow ? [{ field: 'revisionFlow', flowId: revisionFlow }] : []),
+      ];
+      this.validateBranchFlows(node.id, branchFlows, flows, flowsById, errors, 'APPROVAL');
+      if (new Set(branchFlows.map((branch) => branch.flowId)).size !== branchFlows.length) {
+        this.add(errors, 'BPMN_APPROVAL_BRANCH_DUPLICATE', 'bpmnXml.rejectFlow', node.id, 'Các nhánh approve/reject/revision phải dùng Sequence Flow khác nhau.');
       }
       onApproveStepKey = resolvedApproveFlow ? this.flowTargetStepKey(resolvedApproveFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
       onRejectStepKey = resolvedRejectFlow ? this.flowTargetStepKey(resolvedRejectFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
@@ -361,15 +365,18 @@ export class BpmnWorkflowCompilerService {
         this.add(
           errors,
           'BPMN_METADATA_REQUIRED',
-          'bpmnXml',
+          'bpmnXml.nextFlow',
           node.id,
           'Bước phê duyệt cần nối 1 đường dẫn tiếp theo (ví dụ qua Exclusive Gateway để rẽ nhánh Duyệt / Từ chối).',
         );
       }
-      const branchFlowIds = [nextFlow, revisionFlow].filter((value): value is string => Boolean(value));
-      this.validateBranchFlows(node.id, branchFlowIds, flows, flowsById, errors);
-      if (new Set(branchFlowIds).size !== branchFlowIds.length) {
-        this.add(errors, 'BPMN_APPROVAL_BRANCH_DUPLICATE', 'bpmnXml', node.id, 'Nhánh tiếp theo và nhánh bổ sung phải dùng Sequence Flow khác nhau.');
+      const branchFlows = [
+        ...(nextFlow ? [{ field: 'nextFlow', flowId: nextFlow }] : []),
+        ...(revisionFlow ? [{ field: 'revisionFlow', flowId: revisionFlow }] : []),
+      ];
+      this.validateBranchFlows(node.id, branchFlows, flows, flowsById, errors, 'APPROVAL');
+      if (new Set(branchFlows.map((branch) => branch.flowId)).size !== branchFlows.length) {
+        this.add(errors, 'BPMN_APPROVAL_BRANCH_DUPLICATE', 'bpmnXml.revisionFlow', node.id, 'Nhánh tiếp theo và nhánh bổ sung phải dùng Sequence Flow khác nhau.');
       }
       onNextStepKey = nextFlow ? this.flowTargetStepKey(nextFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
     }
@@ -409,10 +416,13 @@ export class BpmnWorkflowCompilerService {
     const valueJson = this.requiredMetadataAttribute(metadata, 'valueJson', node.id, errors);
     const trueFlow = this.requiredMetadataAttribute(metadata, 'trueFlow', node.id, errors);
     const falseFlow = this.requiredMetadataAttribute(metadata, 'falseFlow', node.id, errors);
-    const branchFlowIds = [trueFlow, falseFlow].filter((value): value is string => Boolean(value));
-    this.validateBranchFlows(node.id, branchFlowIds, flows, flowsById, errors);
+    const branchFlows = [
+      ...(trueFlow ? [{ field: 'trueFlow', flowId: trueFlow }] : []),
+      ...(falseFlow ? [{ field: 'falseFlow', flowId: falseFlow }] : []),
+    ];
+    this.validateBranchFlows(node.id, branchFlows, flows, flowsById, errors, 'CONDITION');
     if (trueFlow && falseFlow && trueFlow === falseFlow) {
-      this.add(errors, 'BPMN_CONDITION_BRANCH_DUPLICATE', 'bpmnXml', node.id, 'Nhánh true và false phải dùng Sequence Flow khác nhau.');
+      this.add(errors, 'BPMN_CONDITION_BRANCH_DUPLICATE', 'bpmnXml.falseFlow', node.id, 'Nhánh true và false phải dùng Sequence Flow khác nhau.');
     }
     const onTrueStepKey = trueFlow ? this.flowTargetStepKey(trueFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
     const onFalseStepKey = falseFlow ? this.flowTargetStepKey(falseFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
@@ -427,7 +437,7 @@ export class BpmnWorkflowCompilerService {
       try {
         value = JSON.parse(normalizedJson) as unknown;
       } catch {
-        this.add(errors, 'BPMN_CONDITION_VALUE_INVALID', 'bpmnXml', node.id, 'valueJson của Gateway phải là JSON hợp lệ.');
+        this.add(errors, 'BPMN_CONDITION_VALUE_INVALID', 'bpmnXml.valueJson', node.id, 'valueJson của Gateway phải là JSON hợp lệ.');
       }
     }
     if (!source || !fieldKey || !operator || valueJson === undefined || !onTrueStepKey || !onFalseStepKey) return undefined;
@@ -456,8 +466,8 @@ export class BpmnWorkflowCompilerService {
   ): WorkflowStep | undefined {
     const actionType = this.enumMetadata(metadata, 'actionType', workflowActionTypes, node.id, errors);
     const nextFlow = this.requiredMetadataAttribute(metadata, 'nextFlow', node.id, errors);
-    const branchFlowIds = nextFlow ? [nextFlow] : [];
-    this.validateBranchFlows(node.id, branchFlowIds, flows, flowsById, errors);
+    const branchFlows = nextFlow ? [{ field: 'nextFlow', flowId: nextFlow }] : [];
+    this.validateBranchFlows(node.id, branchFlows, flows, flowsById, errors, 'ACTION');
     const onNextStepKey = nextFlow ? this.flowTargetStepKey(nextFlow, node.id, flowsById, stepKeyByNodeId, errors) : undefined;
     if (!actionType || !onNextStepKey) return undefined;
 
@@ -466,7 +476,7 @@ export class BpmnWorkflowCompilerService {
       const rawFieldKey = this.attribute(metadata, 'fieldKey')?.trim();
       const fieldKey = rawFieldKey || undefined;
       if (!fieldKey && mode === 'publish') {
-        this.add(errors, 'ACTION_FIELD_REQUIRED', 'bpmnXml', node.id, 'Cần chọn trường dữ liệu số ngày phép trên Form.');
+        this.add(errors, 'ACTION_FIELD_REQUIRED', 'bpmnXml.fieldKey', node.id, 'Cần chọn trường dữ liệu số ngày phép trên Form.');
         return undefined;
       }
       actionConfig = {
@@ -527,18 +537,18 @@ export class BpmnWorkflowCompilerService {
     const departmentValue = this.attribute(metadata, 'departmentId');
     let departmentId: Types.ObjectId | undefined;
     if (departmentValue) {
-      if (!Types.ObjectId.isValid(departmentValue)) this.add(errors, 'BPMN_ASSIGNEE_DEPARTMENT_INVALID', 'bpmnXml', elementId, 'departmentId không phải ObjectId hợp lệ.');
+      if (!Types.ObjectId.isValid(departmentValue)) this.add(errors, 'BPMN_ASSIGNEE_DEPARTMENT_INVALID', 'bpmnXml.departmentId', elementId, 'departmentId không phải ObjectId hợp lệ.');
       else departmentId = new Types.ObjectId(departmentValue);
     }
     if (!type) return undefined;
     if ((type === 'ROLE' || type === 'ROLE_IN_REQUESTER_DEPARTMENT') && !roleIds?.length) {
-      this.add(errors, 'BPMN_ASSIGNEE_ROLE_REQUIRED', 'bpmnXml', elementId, `${type} cần ít nhất một roleIds.`);
+      this.add(errors, 'BPMN_ASSIGNEE_ROLE_REQUIRED', 'bpmnXml.roleIds', elementId, `${type} cần ít nhất một roleIds.`);
     }
     if (type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !positionIds?.length) {
-      this.add(errors, 'BPMN_ASSIGNEE_POSITION_REQUIRED', 'bpmnXml', elementId, 'POSITION_IN_REQUESTER_DEPARTMENT cần ít nhất một positionIds.');
+      this.add(errors, 'BPMN_ASSIGNEE_POSITION_REQUIRED', 'bpmnXml.positionIds', elementId, 'POSITION_IN_REQUESTER_DEPARTMENT cần ít nhất một positionIds.');
     }
     if (type === 'SPECIFIC_USER' && !userIds?.length) {
-      this.add(errors, 'BPMN_ASSIGNEE_USER_REQUIRED', 'bpmnXml', elementId, 'SPECIFIC_USER cần ít nhất một userIds.');
+      this.add(errors, 'BPMN_ASSIGNEE_USER_REQUIRED', 'bpmnXml.userIds', elementId, 'SPECIFIC_USER cần ít nhất một userIds.');
     }
     return {
       type,
@@ -647,20 +657,24 @@ export class BpmnWorkflowCompilerService {
 
   private validateBranchFlows(
     sourceId: string,
-    configuredFlowIds: readonly string[],
+    branches: readonly { field: string; flowId: string }[],
     flows: readonly ParsedSequenceFlow[],
     flowsById: ReadonlyMap<string, ParsedSequenceFlow>,
     errors: BpmnWorkflowValidationError[],
+    nodeType: SupportedNodeType,
   ): void {
     const outgoing = flows.filter((flow) => flow.sourceRef === sourceId);
-    for (const flowId of configuredFlowIds) {
-      const flow = flowsById.get(flowId);
-      if (!flow) this.add(errors, 'BPMN_BRANCH_FLOW_NOT_FOUND', 'bpmnXml', sourceId, `Không tìm thấy Sequence Flow ${flowId}.`);
-      else if (flow.sourceRef !== sourceId) this.add(errors, 'BPMN_BRANCH_FLOW_SOURCE_INVALID', 'bpmnXml', flowId, `Sequence Flow ${flowId} không đi ra từ ${sourceId}.`);
+    for (const branch of branches) {
+      const flow = flowsById.get(branch.flowId);
+      if (!flow) this.add(errors, 'BPMN_BRANCH_FLOW_NOT_FOUND', `bpmnXml.${branch.field}`, sourceId, `Không tìm thấy Sequence Flow ${branch.flowId}.`);
+      else if (flow.sourceRef !== sourceId) this.add(errors, 'BPMN_BRANCH_FLOW_SOURCE_INVALID', 'bpmnXml.branchFlow', branch.flowId, `Sequence Flow ${branch.flowId} không đi ra từ ${sourceId}.`);
     }
-    const configured = new Set(configuredFlowIds);
+    const configured = new Set(branches.map((branch) => branch.flowId));
+    const unmappedMessage = nodeType === 'CONDITION'
+      ? 'Đường nối đi ra từ cổng rẽ nhánh chưa được gán nhánh điều kiện.'
+      : 'Đường nối đi ra chưa được gán vào nhánh xử lý.';
     for (const flow of outgoing) {
-      if (!configured.has(flow.id)) this.add(errors, 'BPMN_OUTGOING_FLOW_UNMAPPED', 'bpmnXml', flow.id, `Sequence Flow ${flow.id} chưa được gán vào nhánh nghiệp vụ.`);
+      if (!configured.has(flow.id)) this.add(errors, 'BPMN_OUTGOING_FLOW_UNMAPPED', 'bpmnXml.outgoingFlow', flow.id, unmappedMessage);
     }
   }
 
@@ -682,10 +696,10 @@ export class BpmnWorkflowCompilerService {
     const raw = this.attribute(metadata, name);
     if (!raw?.trim()) return undefined;
     const values = raw.split(',').map((value) => value.trim()).filter(Boolean);
-    if (new Set(values).size !== values.length) this.add(errors, 'BPMN_ASSIGNEE_ID_DUPLICATE', 'bpmnXml', elementId, `${name} không được chứa ID trùng.`);
+    if (new Set(values).size !== values.length) this.add(errors, 'BPMN_ASSIGNEE_ID_DUPLICATE', `bpmnXml.${name}`, elementId, `${name} không được chứa ID trùng.`);
     const invalid = values.find((value) => !Types.ObjectId.isValid(value));
     if (invalid) {
-      this.add(errors, 'BPMN_ASSIGNEE_ID_INVALID', 'bpmnXml', elementId, `${name} chứa ObjectId không hợp lệ.`);
+      this.add(errors, 'BPMN_ASSIGNEE_ID_INVALID', `bpmnXml.${name}`, elementId, `${name} chứa ObjectId không hợp lệ.`);
       return undefined;
     }
     return values.map((value) => new Types.ObjectId(value));
@@ -701,7 +715,7 @@ export class BpmnWorkflowCompilerService {
     const value = this.requiredMetadataAttribute(metadata, name, elementId, errors)?.toUpperCase();
     if (!value) return undefined;
     const matched = allowed.find((item) => item === value);
-    if (!matched) this.add(errors, 'BPMN_METADATA_ENUM_INVALID', 'bpmnXml', elementId, `${name} phải là một trong: ${allowed.join(', ')}.`);
+    if (!matched) this.add(errors, 'BPMN_METADATA_ENUM_INVALID', `bpmnXml.${name}`, elementId, `${name} phải là một trong: ${allowed.join(', ')}.`);
     return matched;
   }
 
@@ -714,11 +728,11 @@ export class BpmnWorkflowCompilerService {
   ): boolean | undefined {
     const value = this.attribute(metadata, name);
     if (value === undefined) {
-      if (required) this.add(errors, 'BPMN_METADATA_REQUIRED', 'bpmnXml', elementId, `Thiếu thuộc tính ${name}.`);
+      if (required) this.add(errors, 'BPMN_METADATA_REQUIRED', `bpmnXml.${name}`, elementId, `Thiếu thuộc tính ${name}.`);
       return undefined;
     }
     if (value !== 'true' && value !== 'false') {
-      this.add(errors, 'BPMN_METADATA_BOOLEAN_INVALID', 'bpmnXml', elementId, `${name} phải là true hoặc false.`);
+      this.add(errors, 'BPMN_METADATA_BOOLEAN_INVALID', `bpmnXml.${name}`, elementId, `${name} phải là true hoặc false.`);
       return undefined;
     }
     return value === 'true';
@@ -735,7 +749,7 @@ export class BpmnWorkflowCompilerService {
     if (raw === undefined || raw === '') return undefined;
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 1 || value > maximum) {
-      this.add(errors, 'BPMN_METADATA_INTEGER_INVALID', 'bpmnXml', elementId, `${name} phải là số nguyên từ 1 đến ${maximum}.`);
+      this.add(errors, 'BPMN_METADATA_INTEGER_INVALID', `bpmnXml.${name}`, elementId, `${name} phải là số nguyên từ 1 đến ${maximum}.`);
       return undefined;
     }
     return value;
@@ -743,7 +757,19 @@ export class BpmnWorkflowCompilerService {
 
   private requiredMetadataAttribute(metadata: XmlRecord, name: string, elementId: string, errors: BpmnWorkflowValidationError[]): string | undefined {
     const value = this.attribute(metadata, name)?.trim();
-    if (!value) this.add(errors, 'BPMN_METADATA_REQUIRED', 'bpmnXml', elementId, `Thiếu thuộc tính ${name}.`);
+    if (!value) {
+      const requiredMessages: Record<string, string> = {
+        trueFlow: 'Vui lòng chọn đường nối khi thỏa điều kiện.',
+        falseFlow: 'Vui lòng chọn đường nối khi không thỏa điều kiện.',
+      };
+      this.add(
+        errors,
+        'BPMN_METADATA_REQUIRED',
+        `bpmnXml.${name}`,
+        elementId,
+        requiredMessages[name] ?? `Thiếu thuộc tính ${name}.`,
+      );
+    }
     return value || undefined;
   }
 
