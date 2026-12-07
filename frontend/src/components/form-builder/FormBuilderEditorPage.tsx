@@ -560,12 +560,6 @@ export function FormBuilderEditorPage({
   const someVisiblePositionsSelected = visiblePositions.some((position) =>
     selectedPositionSet.has(position.code),
   );
-  const isAllDepartmentsSelected =
-    departmentTreeRows.length > 0 && effectiveSelectedSet.size === departmentTreeRows.length;
-  const isAllPositionsSelected =
-    availablePositions.length > 0 &&
-    availablePositions.every((position) => selectedPositionSet.has(position.code));
-  const isFullRestrictedScope = isAllDepartmentsSelected && isAllPositionsSelected;
   const selectedScopeSummary = useMemo(() => {
     if (isAllScope) return 'Toàn công ty';
     return `${effectiveSelectedRows.length} phòng ban · ${selectedPositionCodes.length} chức danh`;
@@ -1921,19 +1915,6 @@ export function FormBuilderEditorPage({
                   </div>
                 </div>
               </div>
-
-              {isFullRestrictedScope && isEditable && (
-                <div className="form-builder-access-all-banner">
-                  <span>Đã chọn toàn bộ phòng ban và chức danh.</span>
-                  <button
-                    type="button"
-                    className="form-builder-access-switch-all"
-                    onClick={() => setAccessScopeMode('ALL')}
-                  >
-                    Chuyển sang Toàn công ty
-                  </button>
-                </div>
-              )}
 
               {accessScopeError && (
                 <small className="field-error form-builder-access-error" role="alert">
