@@ -15,6 +15,7 @@ const SEEDS: WorkspaceModuleSeed[] = [
   { moduleKey: 'DASHBOARD', name: 'Tổng quan', path: '/overview', icon: 'layout-dashboard', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 10, isEnabled: true, isCore: true },
   { moduleKey: 'MY_REQUESTS', name: 'Phiếu của tôi', path: '/my-requests', icon: 'file-text', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 20, isEnabled: true, isCore: false },
   { moduleKey: 'APPROVAL_INBOX', name: 'Chờ phê duyệt', path: '/approval-inbox', icon: 'check-square', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 30, isEnabled: true, requiredPermission: APPROVAL_HANDLE_PERMISSION, isCore: false },
+  { moduleKey: 'REQUEST_MONITORING', name: 'Theo dõi phiếu', path: '/request-monitoring', icon: 'clipboard-list', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 35, isEnabled: true, isCore: false },
   { moduleKey: 'FORM_BUILDER', name: 'Quản lý biểu mẫu', path: '/form-builder', icon: 'file-pen-line', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 40, isEnabled: true, requiredPermission: 'FORM_BUILDER.VIEW', isCore: false },
   { moduleKey: 'WORKFLOW_BUILDER', name: 'Quản lý quy trình', path: '/workflow-builder', icon: 'git-branch', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 50, isEnabled: true, requiredPermission: 'WORKFLOW_BUILDER.VIEW', isCore: false },
   { moduleKey: 'EMPLOYEES', name: 'Nhân viên', path: '/employees', icon: 'contact-round', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 10, isEnabled: true, requiredPermission: 'EMPLOYEE.VIEW', isCore: false },
@@ -51,8 +52,8 @@ export class WorkspaceModulesService implements OnModuleInit {
     }
   }
 
-  async findEnabled(permissionKeys: readonly string[]) {
-    return this.modules.find({
+  async findEnabled(permissionKeys: readonly string[], hasMonitoringAccess = false) {
+    const items = await this.modules.find({
       isEnabled: true,
       $or: [
         { requiredPermission: { $exists: false } },
@@ -62,6 +63,9 @@ export class WorkspaceModulesService implements OnModuleInit {
       ],
     })
       .sort({ groupKey: 1, sortOrder: 1, name: 1 }).lean().exec();
+    return hasMonitoringAccess
+      ? items
+      : items.filter((item) => item.moduleKey !== 'REQUEST_MONITORING');
   }
 
   async findAll() {

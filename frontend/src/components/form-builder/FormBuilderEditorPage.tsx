@@ -55,6 +55,10 @@ import {
   updateFormDefinition,
 } from '../../services/form-definitions.service';
 import {
+  cloneWorkflowDefinition,
+  listWorkflowDefinitions,
+} from '../../services/workflow-definitions.service';
+import {
   formFieldTypes,
   type FormBuilderReferenceData,
   type FormCategory,
@@ -970,7 +974,40 @@ export function FormBuilderEditorPage({
     setIsCloning(true);
     try {
       const cloned = await cloneFormDefinition(definition.id);
-      onNotify(`Đã tạo phiên bản ${cloned.version} để chỉnh sửa.`);
+      let clonedWorkflowVersion: number | undefined;
+      try {
+        const existingDraft = await listWorkflowDefinitions({
+          formDefinitionId: cloned.id,
+          status: 'DRAFT',
+          limit: 1,
+        });
+        if (existingDraft.data[0]) {
+          clonedWorkflowVersion = existingDraft.data[0].version;
+        } else {
+          const publishedSource = await listWorkflowDefinitions({
+            formDefinitionId: definition.id,
+            status: 'PUBLISHED',
+            limit: 1,
+          });
+          const fallbackSource = publishedSource.data[0]
+            ? publishedSource
+            : await listWorkflowDefinitions({ formDefinitionId: definition.id, limit: 1 });
+          const sourceWorkflow = fallbackSource.data[0];
+          if (sourceWorkflow) {
+            const clonedWorkflow = await cloneWorkflowDefinition(sourceWorkflow.id, {
+              formDefinitionId: cloned.id,
+            });
+            clonedWorkflowVersion = clonedWorkflow.version;
+          }
+        }
+      } catch {
+        // Keep the cloned form draft even if companion workflow cloning is skipped or unauthorized.
+      }
+      onNotify(
+        clonedWorkflowVersion !== undefined
+          ? `Đã tạo cặp phiên bản nháp Biểu mẫu v${cloned.version} và Quy trình v${clonedWorkflowVersion} để chỉnh sửa.`
+          : `Đã tạo phiên bản ${cloned.version} để chỉnh sửa.`,
+      );
       setConfirmation(null);
       onOpen(cloned.id);
     } catch (error) {
@@ -1279,7 +1316,7 @@ export function FormBuilderEditorPage({
                   onClick={() => setConfirmation('CLONE')}
                   disabled={isReverting || isCloning}
                 >
-                  Tạo phiên bản chỉnh sửa
+                  Tạo phiên bản mới
                 </button>
               )}
             </>
@@ -2297,8 +2334,8 @@ export function FormBuilderEditorPage({
       )}
       {confirmation === 'CLONE' && (
         <ConfirmDialog
-          title="Tạo phiên bản chỉnh sửa?"
-          description={`Hệ thống sẽ giữ nguyên phiên bản ${definition?.version} và tạo một bản nháp mới để chỉnh sửa.`}
+          title="Tạo phiên bản mới?"
+          description={`Hệ thống sẽ giữ nguyên phiên bản ${definition?.version} và sao chép cả Biểu mẫu lẫn Quy trình liên kết sang cặp bản nháp mới (Form + Quy trình) để chỉnh sửa.`}
           confirmLabel="Tạo phiên bản mới"
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void cloneVersion()}

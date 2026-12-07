@@ -9,6 +9,7 @@ import {
   deleteWorkflowDefinition,
   getWorkflowBuilderReferenceData,
   getWorkflowDefinition,
+  listWorkflowDefinitions,
   revertWorkflowDefinitionToDraft,
   updateWorkflowDefinition,
   validateWorkflowDefinition,
@@ -33,7 +34,6 @@ interface WorkflowBuilderEditorPageProps {
   canDeleteDraft: boolean
   canPublishWorkflow: boolean
   canPublishPackage: boolean
-  canCloneWorkflow: boolean
   canClonePackage: boolean
   onBack: () => void
   onOpen: (id: string, replace?: boolean) => void
@@ -49,7 +49,7 @@ interface WorkflowDraft {
 
 const emptyReferenceData: WorkflowBuilderReferenceData = { roles: [], positions: [], departments: [], employees: [], users: [] }
 
-export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, canCloneWorkflow, canClonePackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
+export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, canClonePackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
   const canvasRef = useRef<WorkflowGraphCanvasHandle>(null)
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null)
   const [draft, setDraft] = useState<WorkflowDraft>(() => initialDraft(initialFormDefinitionId))
@@ -68,8 +68,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
   const [isCloning, setIsCloning] = useState(false)
   const [isReverting, setIsReverting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [confirmAction, setConfirmAction] = useState<'DELETE' | 'DELETE_NODE' | 'CLONE_WORKFLOW' | 'CLONE_PACKAGE' | 'PUBLISH' | 'REVERT' | null>(null)
-  const [isCloneMenuOpen, setIsCloneMenuOpen] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<'DELETE' | 'DELETE_NODE' | 'CLONE_PACKAGE' | 'PUBLISH' | 'REVERT' | null>(null)
   const [serverIssues, setServerIssues] = useState<WorkflowGraphValidationError[]>([])
   const [touchedMetadata, setTouchedMetadata] = useState<{
     code?: boolean
@@ -77,7 +76,6 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
     formDefinitionId?: boolean
   }>({})
   const [generalError, setGeneralError] = useState('')
-  const cloneMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let current = true
@@ -143,24 +141,6 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: false }))
     }
   }, [isDirty])
-
-  useEffect(() => {
-    if (!isCloneMenuOpen) return
-    function handlePointerDown(event: MouseEvent) {
-      if (cloneMenuRef.current && !cloneMenuRef.current.contains(event.target as Node)) {
-        setIsCloneMenuOpen(false)
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') setIsCloneMenuOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [isCloneMenuOpen])
 
   function changeDraft(patch: Partial<WorkflowDraft>) {
     setDraft((current) => ({ ...current, ...patch }))
@@ -289,9 +269,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       setDiagramDirty(false)
       setSelection(null)
       setConfirmAction(null)
-      onNotify(publishMode === 'WORKFLOW_ONLY'
-        ? 'Phát hành quy trình mới thành công. Phiên bản biểu mẫu được giữ nguyên.'
-        : 'Phát hành gói Biểu mẫu – Quy trình thành công.')
+      onNotify('Phát hành gói Biểu mẫu – Quy trình thành công.')
       onOpen(refreshed.id, true)
     } catch (error) {
       setConfirmAction(null)
@@ -301,20 +279,10 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
     }
   }
 
-  async function cloneVersion(mode: DefinitionPackagePublishMode) {
+  async function cloneVersion() {
     if (!definition || !definition.formDefinition || isCloning) return
     setIsCloning(true)
     try {
-      if (mode === 'WORKFLOW_ONLY') {
-        if (definition.formDefinition.status !== 'PUBLISHED') {
-          throw new Error('Chỉ có thể giữ nguyên biểu mẫu khi biểu mẫu hiện tại đã phát hành.')
-        }
-        const cloned = await cloneWorkflowDefinition(definition.id, { formDefinitionId: definition.formDefinitionId })
-        setConfirmAction(null)
-        onNotify(`Đã tạo quy trình phiên bản ${cloned.version}, giữ nguyên biểu mẫu v${definition.formDefinition.version}.`)
-        onOpen(cloned.id)
-        return
-      }
       let targetForm: FormDefinition
       try {
         targetForm = await cloneFormDefinition(definition.formDefinitionId)
@@ -324,9 +292,16 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
         if (!existing) throw error
         targetForm = existing
       }
+      const existingDraftWorkflow = await listWorkflowDefinitions({ formDefinitionId: targetForm.id, status: 'DRAFT', limit: 1 })
+      if (existingDraftWorkflow.data[0]) {
+        setConfirmAction(null)
+        onNotify(`Đã mở cặp bản nháp Biểu mẫu v${targetForm.version} và Quy trình v${existingDraftWorkflow.data[0].version}.`)
+        onOpen(existingDraftWorkflow.data[0].id)
+        return
+      }
       const cloned = await cloneWorkflowDefinition(definition.id, { formDefinitionId: targetForm.id })
       setConfirmAction(null)
-      onNotify(`Đã tạo quy trình phiên bản ${cloned.version} và biểu mẫu Nháp tương ứng.`)
+      onNotify(`Đã tạo cặp bản nháp Biểu mẫu v${targetForm.version} và Quy trình v${cloned.version}.`)
       onOpen(cloned.id)
     } catch (error) {
       setConfirmAction(null)
@@ -447,7 +422,6 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       ? clientMetadataIssues.find((issue) => issue.path === path)?.message
       : undefined)
   const bpmnIssues = serverIssues.filter((issue) => Boolean(issue.elementId) || !topMetadataFieldPaths.has(issue.path))
-  const canCloneWorkflowOption = !isDraft && canCloneWorkflow && definition?.formDefinition?.status === 'PUBLISHED'
   const canClonePackageOption = !isDraft && canClonePackage
   const selectedForm = availableForms.find((form) => form.id === draft.formDefinitionId)
   const selectedFormTooltip = selectedForm
@@ -472,41 +446,15 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       <div className="department-detail-actions">
         <button className="secondary-button compact-button" type="button" onClick={back} disabled={isSaving || isPublishing || isReverting}>← Quay lại</button>
         {canRevertToDraft && <button className="secondary-button compact-button" type="button" disabled={isCloning || isReverting} onClick={() => setConfirmAction('REVERT')}>Thu hồi về nháp</button>}
-        {!isDraft && (canCloneWorkflowOption || canClonePackageOption) && (
-          canCloneWorkflowOption && canClonePackageOption ? (
-            <div className="user-action-menu" ref={cloneMenuRef}>
-              <button
-                className="primary-button compact-button workflow-header-dropdown-btn"
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={isCloneMenuOpen}
-                disabled={isCloning || isReverting}
-                onClick={() => setIsCloneMenuOpen((open) => !open)}
-              >
-                <span>Tạo phiên bản mới</span>
-                <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-              </button>
-              {isCloneMenuOpen && (
-                <div className="user-action-menu-popover workflow-version-menu-popover" role="menu">
-                  <button type="button" role="menuitem" onClick={() => { setIsCloneMenuOpen(false); setConfirmAction('CLONE_WORKFLOW') }}>
-                    Chỉ cập nhật quy trình
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { setIsCloneMenuOpen(false); setConfirmAction('CLONE_PACKAGE') }}>
-                    Tạo phiên bản Biểu mẫu + Quy trình
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <button
-              className="primary-button compact-button"
-              type="button"
-              disabled={isCloning || isReverting}
-              onClick={() => setConfirmAction(canCloneWorkflowOption ? 'CLONE_WORKFLOW' : 'CLONE_PACKAGE')}
-            >
-              Tạo phiên bản mới
-            </button>
-          )
+        {canClonePackageOption && (
+          <button
+            className="primary-button compact-button"
+            type="button"
+            disabled={isCloning || isReverting}
+            onClick={() => setConfirmAction('CLONE_PACKAGE')}
+          >
+            Tạo phiên bản mới
+          </button>
         )}
         {definition?.status === 'DRAFT' && canDeleteDraft && <button className="danger-outline-button compact-button form-builder-delete-draft-button" type="button" disabled={isSaving} onClick={() => setConfirmAction('DELETE')}>Xóa bản nháp</button>}
         {isEditable && <button className="secondary-button compact-button" type="button" disabled={isSaving || isPublishing || (!isDirty && Boolean(definition))} onClick={() => void save()}>{isSaving ? 'Đang lưu...' : 'Lưu'}</button>}
@@ -669,9 +617,8 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       />
     )}
     {confirmAction === 'DELETE' && <ConfirmDialog title="Xóa quy trình nháp" description="Bạn có chắc chắn muốn xóa bản nháp quy trình này?" confirmLabel="Xóa" tone="danger" onCancel={() => setConfirmAction(null)} onConfirm={() => void remove()} isConfirming={isDeleting} confirmingLabel="Đang xóa..." compact />}
-    {confirmAction === 'CLONE_WORKFLOW' && <ConfirmDialog title="Chỉ cập nhật quy trình?" description={`Hệ thống sẽ tạo quy trình Nháp mới và giữ nguyên biểu mẫu v${definition?.formDefinition?.version ?? ''}.`} confirmLabel="Tạo quy trình mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion('WORKFLOW_ONLY')} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
-    {confirmAction === 'CLONE_PACKAGE' && <ConfirmDialog title="Tạo phiên bản Biểu mẫu + Quy trình?" description="Hệ thống sẽ sao chép biểu mẫu và toàn bộ sơ đồ BPMN thành một cặp Nháp mới." confirmLabel="Tạo cặp phiên bản mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion('FULL_PACKAGE')} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
-    {confirmAction === 'PUBLISH' && <ConfirmDialog title={publishMode === 'WORKFLOW_ONLY' ? 'Phát hành quy trình mới?' : 'Phát hành Biểu mẫu – Quy trình?'} description={publishMode === 'WORKFLOW_ONLY' ? 'Quy trình BPMN sẽ được kiểm tra lại và thay thế phiên bản Đã phát hành hiện tại. Biểu mẫu và phiên bản biểu mẫu được giữ nguyên.' : 'Biểu mẫu và quy trình BPMN sẽ được kiểm tra lại và phát hành đồng thời trong một giao dịch.'} confirmLabel="Phát hành" onCancel={() => setConfirmAction(null)} onConfirm={() => void publish()} isConfirming={isPublishing} confirmingLabel="Đang phát hành..." />}
+    {confirmAction === 'CLONE_PACKAGE' && <ConfirmDialog title="Tạo phiên bản mới?" description={`Hệ thống sẽ sao chép cả Biểu mẫu và Quy trình v${definition?.version} sang cặp bản nháp mới (Form + Quy trình) để chỉnh sửa và phát hành đồng bộ.`} confirmLabel="Tạo phiên bản mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion()} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
+    {confirmAction === 'PUBLISH' && <ConfirmDialog title="Phát hành Biểu mẫu – Quy trình?" description="Biểu mẫu và quy trình BPMN sẽ được kiểm tra lại và phát hành đồng thời trong một giao dịch." confirmLabel="Phát hành" onCancel={() => setConfirmAction(null)} onConfirm={() => void publish()} isConfirming={isPublishing} confirmingLabel="Đang phát hành..." />}
     {confirmAction === 'REVERT' && <ConfirmDialog title="Thu hồi về nháp?" description={`Quy trình v${definition?.version} và biểu mẫu liên kết sẽ chuyển về trạng thái Nháp. Trong lúc chỉnh sửa, nhân viên sẽ tạm thời không thấy biểu mẫu này để tạo phiếu cho tới khi bạn phát hành lại.`} confirmLabel="Thu hồi về nháp" onCancel={() => { if (!isReverting) setConfirmAction(null) }} onConfirm={() => void revertToDraft()} isConfirming={isReverting} confirmingLabel="Đang thu hồi..." />}
   </>
 }

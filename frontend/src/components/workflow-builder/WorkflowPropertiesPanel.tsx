@@ -264,7 +264,7 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
 
     {showBranchSection && (
       <section className="workflow-property-section">
-        <h3>Nhánh xử lý</h3>
+        <h3>Điều hướng tiếp theo</h3>
         {showNextBranchSection && (
           usesLegacyBranching ? (
             <>
@@ -420,7 +420,7 @@ function ActionProperties({ selection, form, error, disabled, options, reference
 
     {showNextBranchSection && (
       <section className="workflow-property-section">
-        <h3>Nhánh xử lý</h3>
+        <h3>Điều hướng tiếp theo</h3>
         <PropertyField label="Bước tiếp theo" required error={nextFlowError}>
           <FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Đường nối bước tiếp theo" value={selection.nextFlow} options={options} onChange={(value) => update({ nextFlow: value })} />
         </PropertyField>
@@ -487,8 +487,8 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
     selection.conditionOperator === 'EQUALS' &&
     selection.conditionValue === 'APPROVED'
   const showOperatorAndValue = Boolean(selectedTarget) && !isStreamlinedApprovalOutcome
-  const trueBranchLabel = isStreamlinedApprovalOutcome ? 'Khi được phê duyệt' : 'Nhánh khi thỏa điều kiện'
-  const falseBranchLabel = isStreamlinedApprovalOutcome ? 'Khi bị từ chối' : 'Nhánh mặc định (Các trường hợp còn lại)'
+  const trueBranchLabel = isStreamlinedApprovalOutcome ? 'Khi được phê duyệt' : 'Nếu thỏa điều kiện, chuyển đến'
+  const falseBranchLabel = isStreamlinedApprovalOutcome ? 'Khi bị từ chối' : 'Nếu không thỏa, chuyển đến'
 
   function handleTargetChange(target: string) {
     const separatorIndex = target.indexOf(':')
@@ -556,7 +556,7 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
         </>
       )}
     </section>
-    <section className="workflow-property-section"><h3>Nhánh xử lý</h3>
+    <section className="workflow-property-section"><h3>Điều hướng tiếp theo</h3>
       <PropertyField label={trueBranchLabel} required error={error('trueFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${trueBranchLabel}`} value={selection.trueFlow} options={options} onChange={(value) => update({ trueFlow: value })} /></PropertyField>
       <PropertyField label={falseBranchLabel} required error={error('falseFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel={`Đường nối ${falseBranchLabel}`} value={selection.falseFlow} options={options} onChange={(value) => update({ falseFlow: value })} /></PropertyField>
     </section>

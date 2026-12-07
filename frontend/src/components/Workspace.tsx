@@ -21,7 +21,7 @@ import { MyAccountPage } from './MyAccountPage'
 import { SettingsPage } from './SettingsPage'
 import { FormBuilderCatalogPage, FormBuilderEditorPage, FormGroupCatalogPage, FormGroupForm } from './form-builder'
 import { WorkflowBuilderCatalogPage, WorkflowBuilderEditorPage } from './workflow-builder'
-import { RequestCatalogPage, RequestCreateModal, RequestDetailPage } from './requests'
+import { RequestCatalogPage, RequestCreateModal, RequestDetailPage, RequestMonitoringPage } from './requests'
 import { ApprovalInboxPage } from './approvals'
 import { NotificationCenterPage } from './notifications'
 import { AuditLogCatalogPage } from './AuditLogCatalogPage'
@@ -31,8 +31,9 @@ import { TopBar } from './ui/TopBar'
 import { SidebarBrand } from './ui/SidebarBrand'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { getDashboard } from '../services/dashboard.service'
+import { getFormDefinition, listAllFormDefinitions } from '../services/form-definitions.service'
 import { getMyWorkspaceModules } from '../services/workspace-modules.service'
-import { listWorkflowDefinitions } from '../services/workflow-definitions.service'
+import { cloneWorkflowDefinition, listWorkflowDefinitions } from '../services/workflow-definitions.service'
 import { getCurrentUser } from '../services/auth.service'
 import type { AuthUser } from '../types/auth'
 import type { DashboardData, NavigationItem, NavigationKey } from '../types/erp'
@@ -57,6 +58,7 @@ const navigationKeyByPath: Record<string, NavigationKey> = {
   '/my-requests/new': 'new-request',
   '/requests/new': 'new-request',
   '/approval-inbox': 'approval-inbox',
+  '/request-monitoring': 'request-monitoring',
   '/notifications': 'notifications',
   '/form-builder': 'form-builder',
   '/form-groups': 'form-groups',
@@ -151,6 +153,7 @@ const pathByNavigationKey: Record<NavigationKey, string> = {
   'new-request': '/my-requests/new',
   'request-detail': '/my-requests',
   'approval-inbox': '/approval-inbox',
+  'request-monitoring': '/request-monitoring',
   notifications: '/notifications',
   'form-builder': '/form-builder',
   'form-groups': '/form-groups',
@@ -209,6 +212,7 @@ const pageMeta: Record<NavigationKey, { title: string; description?: string }> =
   'new-request': { title: 'Tạo phiếu' },
   'request-detail': { title: 'Chi tiết phiếu' },
   'approval-inbox': { title: 'Chờ phê duyệt', description: 'Ưu tiên các yêu cầu theo hạn xử lý và mức độ cần chú ý.' },
+  'request-monitoring': { title: 'Theo dõi phiếu', description: 'Theo dõi tiến độ xử lý các phiếu trong phạm vi quản lý của bạn.' },
   notifications: { title: 'Thông báo', description: 'Theo dõi các cập nhật và công việc liên quan đến bạn.' },
   'form-builder': { title: 'Quản lý biểu mẫu' },
   'form-groups': { title: 'Nhóm biểu mẫu' },
@@ -240,7 +244,7 @@ const pageMeta: Record<NavigationKey, { title: string; description?: string }> =
   settings: { title: 'Cài đặt' },
 }
 
-const selfManagedHeaderPages: NavigationKey[] = ['overview', 'my-requests', 'new-request', 'request-detail', 'approval-inbox', 'notifications', 'employees', 'departments', 'new-department', 'department-detail', 'job-titles', 'new-job-title', 'job-title-detail', 'new-employee', 'employee-detail', 'users', 'new-user', 'permissions', 'new-role', 'role-detail', 'workspace-modules', 'workflow-builder', 'new-workflow-definition', 'workflow-definition-detail', 'user-detail', 'my-account', 'settings', 'form-builder', 'form-groups', 'new-form-group', 'form-group-detail', 'new-form-definition', 'form-definition-detail']
+const selfManagedHeaderPages: NavigationKey[] = ['overview', 'my-requests', 'new-request', 'request-detail', 'approval-inbox', 'request-monitoring', 'notifications', 'employees', 'departments', 'new-department', 'department-detail', 'job-titles', 'new-job-title', 'job-title-detail', 'new-employee', 'employee-detail', 'users', 'new-user', 'permissions', 'new-role', 'role-detail', 'workspace-modules', 'workflow-builder', 'new-workflow-definition', 'workflow-definition-detail', 'user-detail', 'my-account', 'settings', 'form-builder', 'form-groups', 'new-form-group', 'form-group-detail', 'new-form-definition', 'form-definition-detail']
 const requiredPermissionsByPage: Partial<Record<NavigationKey, readonly string[]>> = {
   'approval-inbox': ['APPROVALS.HANDLE'],
   'form-builder': ['FORM_BUILDER.VIEW'],
@@ -271,9 +275,12 @@ const requiredPermissionsByPage: Partial<Record<NavigationKey, readonly string[]
   'workspace-modules': ['WORKSPACE_MODULE.VIEW'],
 }
 
-function canAccessPage(page: NavigationKey, permissionKeys: readonly string[]): boolean {
+function canAccessPage(page: NavigationKey, permissionKeys: readonly string[], user?: AuthUser): boolean {
   if (page === 'request-detail') {
     return true
+  }
+  if (page === 'request-monitoring') {
+    return Boolean(user?.hasManagedScope || hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL'))
   }
   const required = requiredPermissionsByPage[page]
   if (!required?.length) return true
@@ -313,6 +320,7 @@ const navigationIconPaths: Record<NavigationKey, string[]> = {
   'new-request': ['M5 2h9l4 4v16H5z', 'M14 2v5h5', 'M8 11h7', 'M8 15h7'],
   'request-detail': ['M5 2h9l4 4v16H5z', 'M14 2v5h5', 'M8 11h7', 'M8 15h7'],
   'approval-inbox': ['M12 2 4 5v6c0 4.7 3.3 8.6 8 10 4.7-1.4 8-5.3 8-10V5z', 'm8.5 11.5 2.2 2.2 4.8-4.8'],
+  'request-monitoring': ['M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2', 'M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2', 'M9 12h6', 'M9 16h4'],
   notifications: ['M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9', 'M10 21h4'],
   'form-builder': ['M4 3h16v18H4z', 'M4 8h16', 'M8 12h8', 'M8 16h5'],
   'form-groups': ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
@@ -402,6 +410,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const [toastTone, setToastTone] = useState<'success' | 'warning' | 'error'>('success')
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => window.localStorage.getItem('workflow:sidebar-collapsed') === 'true')
   const [approvalInboxReturnSearch, setApprovalInboxReturnSearch] = useState('')
+  const [requestMonitoringReturnSearch, setRequestMonitoringReturnSearch] = useState('')
 
   const refreshCurrentUser = useCallback(() => {
     void getCurrentUser().then(onCurrentUserUpdated).catch(() => undefined)
@@ -409,8 +418,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
   const permissionKeys = useMemo(() => user.permissionKeys ?? [], [user.permissionKeys])
   const navigationItems = useMemo(
-    () => toNavigationItems(menuModules).filter((item) => canAccessPage(item.key, permissionKeys)),
-    [menuModules, permissionKeys],
+    () => toNavigationItems(menuModules).filter((item) => canAccessPage(item.key, permissionKeys, user)),
+    [menuModules, permissionKeys, user],
   )
   const globalSearchMatches = useMemo(() => {
     const query = normalizeSearchText(searchQuery.trim())
@@ -425,6 +434,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const meta = pageMeta[activePage]
   const requestOpenedFromInbox = activePage === 'request-detail'
     && new URLSearchParams(window.location.search).get('from') === 'approval-inbox'
+  const requestOpenedFromMonitoring = activePage === 'request-detail'
+    && new URLSearchParams(window.location.search).get('from') === 'request-monitoring'
   const selectedApprovalTaskId = activePage === 'request-detail'
     ? new URLSearchParams(window.location.search).get('taskId') ?? undefined
     : undefined
@@ -460,7 +471,9 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     : null
   const activeNavigationKey = requestOpenedFromInbox
     ? 'approval-inbox'
-    : employeeReturnTo === 'user-detail'
+    : requestOpenedFromMonitoring
+      ? 'request-monitoring'
+      : employeeReturnTo === 'user-detail'
       ? 'users'
       : employeeReturnTo === 'department-detail'
         ? 'departments'
@@ -513,7 +526,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     }
     void loadMenu()
     return () => { isCurrent = false }
-  }, [user.role])
+  }, [user.hasManagedScope, user.id, user.role])
 
   useEffect(() => {
     let isCurrent = true
@@ -671,6 +684,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setPendingNavigationItem(null)
     setPendingNavigationAction(null)
     if (item.key !== 'approval-inbox') setApprovalInboxReturnSearch('')
+    if (item.key !== 'request-monitoring') setRequestMonitoringReturnSearch('')
     updatePath(item.key, query)
     setActivePage(item.key)
     setSelectedUserId(null)
@@ -884,8 +898,37 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         openWorkflowDefinition(existing.data[0].id)
         return
       }
+
+      const currentForm = await getFormDefinition(formDefinitionId)
+      const candidateSourceIds: string[] = []
+      if (currentForm.previousVersionId) {
+        candidateSourceIds.push(currentForm.previousVersionId)
+      }
+      if (currentForm.version > 1 || candidateSourceIds.length === 0) {
+        const sameCodeForms = await listAllFormDefinitions({ search: currentForm.code })
+        const publishedOrLatestPrior = sameCodeForms
+          .filter((item) => item.code === currentForm.code && item.id !== currentForm.id)
+          .sort((a, b) => Number(b.status === 'PUBLISHED') - Number(a.status === 'PUBLISHED') || b.version - a.version)
+        for (const item of publishedOrLatestPrior) {
+          if (!candidateSourceIds.includes(item.id)) candidateSourceIds.push(item.id)
+        }
+      }
+
+      for (const sourceFormId of candidateSourceIds) {
+        const publishedWorkflows = await listWorkflowDefinitions({ formDefinitionId: sourceFormId, status: 'PUBLISHED', limit: 1 })
+        const fallbackWorkflows = publishedWorkflows.data[0]
+          ? publishedWorkflows
+          : await listWorkflowDefinitions({ formDefinitionId: sourceFormId, limit: 1 })
+        const sourceWorkflow = fallbackWorkflows.data[0]
+        if (sourceWorkflow) {
+          const cloned = await cloneWorkflowDefinition(sourceWorkflow.id, { formDefinitionId })
+          notify(`Đã sao chép quy trình từ phiên bản trước sang bản nháp v${cloned.version}.`)
+          openWorkflowDefinition(cloned.id)
+          return
+        }
+      }
     } catch {
-      // Fall back to the new workflow editor if lookup fails.
+      // Fall back to the new workflow editor if lookup or auto-clone fails.
     }
     setSelectedWorkflowDefinitionId(null)
     setActivePage('new-workflow-definition')
@@ -956,6 +999,15 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     window.history.pushState(null, '', `/requests/${requestId}${query}`)
   }
 
+  function openMonitoringRequest(requestId: string) {
+    setHasUnsavedChanges(false)
+    setSelectedComposeFormId(null)
+    setRequestMonitoringReturnSearch(window.location.pathname === '/request-monitoring' ? window.location.search : '')
+    setSelectedRequestId(requestId)
+    setActivePage('request-detail')
+    window.history.pushState(null, '', `/requests/${requestId}?from=request-monitoring`)
+  }
+
   function returnToRequests() {
     setHasUnsavedChanges(false)
     setCreateModalState({ open: false })
@@ -971,6 +1023,17 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setSelectedRequestId(null)
     setActivePage('approval-inbox')
     const nextPath = approvalInboxReturnSearch ? `/approval-inbox${approvalInboxReturnSearch}` : '/approval-inbox'
+    if (`${window.location.pathname}${window.location.search}` !== nextPath) {
+      window.history.pushState(null, '', nextPath)
+    }
+  }
+
+  function returnToRequestMonitoring() {
+    setHasUnsavedChanges(false)
+    setSelectedComposeFormId(null)
+    setSelectedRequestId(null)
+    setActivePage('request-monitoring')
+    const nextPath = requestMonitoringReturnSearch ? `/request-monitoring${requestMonitoringReturnSearch}` : '/request-monitoring'
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.pushState(null, '', nextPath)
     }
@@ -1007,7 +1070,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
       const pathname = new URL(target.path, window.location.origin).pathname
       const routeKey = navigationKeyByPath[pathname]
-      if (!routeKey || !canAccessPage(routeKey, permissionKeys)) {
+      if (!routeKey || !canAccessPage(routeKey, permissionKeys, user)) {
         notify('Tài nguyên không còn tồn tại hoặc bạn không còn quyền truy cập.', 'error')
         return
       }
@@ -1049,7 +1112,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   }
 
   function renderContent() {
-    if (!canAccessPage(activePage, permissionKeys)) return <PermissionDeniedState />
+    if (!canAccessPage(activePage, permissionKeys, user)) return <PermissionDeniedState />
     if (activePage === 'my-account') return <MyAccountPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onPasswordChanged={onPasswordChanged} onCurrentUserUpdated={onCurrentUserUpdated} />
     if (activePage === 'settings') return <SettingsPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onOpenMyAccount={openMyAccount} onNotify={notify} />
     if (activePage === 'my-requests') {
@@ -1066,7 +1129,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         />
       )
     }
-    if (activePage === 'approval-inbox') return <ApprovalInboxPage canViewAllRequests={hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL')} onOpenRequest={openApprovalRequest} />
+    if (activePage === 'approval-inbox') return <ApprovalInboxPage onOpenRequest={openApprovalRequest} />
+    if (activePage === 'request-monitoring') return <RequestMonitoringPage onOpenRequest={openMonitoringRequest} />
     const isSystemAdmin = user.role === 'ADMIN' || Boolean(user.roles?.includes('ADMIN'))
     const hasFullNotificationScope =
       isSystemAdmin || user.role === 'DIRECTOR' || Boolean(user.roles?.includes('DIRECTOR'))
@@ -1089,7 +1153,29 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         />
       )
     }
-    if (activePage === 'request-detail' && selectedRequestId) return <RequestDetailPage key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : 'own')}`} requestId={selectedRequestId} currentUserId={user.id} taskId={selectedApprovalTaskId} viewContext={requestOpenedFromInbox || Boolean(selectedApprovalTaskId) ? 'approver' : 'requester'} onBack={requestOpenedFromInbox ? returnToApprovalInbox : returnToRequests} onDeleted={returnToRequests} onOpenRequest={openRequest} onNotify={notify} />
+    if (activePage === 'request-detail' && selectedRequestId) {
+      const requestReturnAction = requestOpenedFromInbox
+        ? returnToApprovalInbox
+        : requestOpenedFromMonitoring
+          ? returnToRequestMonitoring
+          : returnToRequests
+      const detailContext = requestOpenedFromInbox || requestOpenedFromMonitoring || Boolean(selectedApprovalTaskId)
+        ? 'approver'
+        : 'requester'
+      return (
+        <RequestDetailPage
+          key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own')}`}
+          requestId={selectedRequestId}
+          currentUserId={user.id}
+          taskId={selectedApprovalTaskId}
+          viewContext={detailContext}
+          onBack={requestReturnAction}
+          onDeleted={requestReturnAction}
+          onOpenRequest={openRequest}
+          onNotify={notify}
+        />
+      )
+    }
     if (activePage === 'form-builder') return <FormBuilderCatalogPage initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} onCreate={openNewFormDefinition} onOpen={openFormDefinition} />
     if (activePage === 'form-groups') return <FormGroupCatalogPage canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} onCreateFormGroup={openNewFormGroupPage} onOpenFormGroup={openFormGroupDetail} />
     if (activePage === 'new-form-group') return <FormGroupForm onBack={returnToFormGroups} onSaved={() => { notify('Tạo nhóm biểu mẫu thành công.'); returnToFormGroups() }} />
@@ -1097,8 +1183,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     if (activePage === 'new-form-definition') return <FormBuilderEditorPage key="new-form-definition" initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onNotify={notify} />
     if (activePage === 'form-definition-detail' && selectedFormDefinitionId) return <FormBuilderEditorPage key={selectedFormDefinitionId} formDefinitionId={selectedFormDefinitionId} initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onNotify={notify} />
     if (activePage === 'workflow-builder') return <WorkflowBuilderCatalogPage canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} onCreate={openNewWorkflowDefinition} onOpen={openWorkflowDefinition} />
-    if (activePage === 'new-workflow-definition') return <WorkflowBuilderEditorPage key="new-workflow-definition" initialFormDefinitionId={new URLSearchParams(window.location.search).get('formDefinitionId') ?? undefined} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canCloneWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
-    if (activePage === 'workflow-definition-detail' && selectedWorkflowDefinitionId) return <WorkflowBuilderEditorPage key={selectedWorkflowDefinitionId} workflowDefinitionId={selectedWorkflowDefinitionId} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canCloneWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
+    if (activePage === 'new-workflow-definition') return <WorkflowBuilderEditorPage key="new-workflow-definition" initialFormDefinitionId={new URLSearchParams(window.location.search).get('formDefinitionId') ?? undefined} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
+    if (activePage === 'workflow-definition-detail' && selectedWorkflowDefinitionId) return <WorkflowBuilderEditorPage key={selectedWorkflowDefinitionId} workflowDefinitionId={selectedWorkflowDefinitionId} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
     if (activePage === 'employees') return <EmployeeCatalogPage onOpenEmployee={openEmployee} onCreateEmployee={openNewEmployeePage} canCreateEmployee={hasPermission(permissionKeys, 'EMPLOYEE.CREATE')} initialViewMode={employeeCatalogViewMode} onViewModeChange={setEmployeeCatalogViewMode} />
     if (activePage === 'departments') return <DepartmentCatalogPage onOpenDepartment={openDepartment} onCreateDepartment={openNewDepartmentPage} canCreateDepartment={hasPermission(permissionKeys, 'DEPARTMENT.CREATE')} initialViewMode={departmentCatalogViewMode} onViewModeChange={setDepartmentCatalogViewMode} />
     if (activePage === 'new-department') return <DepartmentCreatePage onBack={returnToDepartments} onCreated={returnToDepartments} />

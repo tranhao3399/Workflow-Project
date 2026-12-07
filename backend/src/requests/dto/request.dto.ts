@@ -127,6 +127,11 @@ export class ListRequestsDto {
   @IsMongoId()
   formDefinitionId?: string;
 
+  @ApiPropertyOptional({ description: 'Lọc theo phòng ban hoặc đơn vị tổ chức (bao gồm đơn vị cấp dưới).' })
+  @IsOptional()
+  @IsMongoId()
+  departmentId?: string;
+
   @ApiPropertyOptional({ description: 'Ngày tạo từ thời điểm ISO-8601.' })
   @IsOptional()
   @IsDateString()

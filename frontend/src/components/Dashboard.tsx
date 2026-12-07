@@ -178,9 +178,6 @@ export function OverviewDashboard({
     data.profile.position,
     data.profile.department,
     data.profile.employeeCode,
-    typeof data.profile.annualLeaveDays === 'number'
-      ? `Quỹ phép năm còn lại: ${data.profile.annualLeaveDays} ngày`
-      : undefined,
   ].filter(Boolean).join(' · ')
 
   const governanceCards: Array<{
@@ -201,16 +198,16 @@ export function OverviewDashboard({
           label: 'Phiếu đang chạy',
           value: wf.runningRequests,
           tone: wf.runningRequests > 0 ? 'warning' : 'neutral',
-          target: 'approval-inbox',
-          filter: { scope: 'managed', status: 'IN_PROGRESS' },
+          target: 'request-monitoring',
+          filter: { status: 'IN_PROGRESS' },
         },
         {
           key: 'wf-overdue',
           label: 'Phiếu quá hạn SLA',
           value: wf.overdueSlaRequests,
           tone: wf.overdueSlaRequests > 0 ? 'danger' : 'neutral',
-          target: 'approval-inbox',
-          filter: { scope: 'managed', status: 'IN_PROGRESS' },
+          target: 'request-monitoring',
+          filter: { status: 'IN_PROGRESS' },
         },
       )
     }

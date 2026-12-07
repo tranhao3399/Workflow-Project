@@ -363,6 +363,8 @@ export interface RequesterSnapshot {
   fullName: string
   departmentId: string
   departmentName: string
+  workUnitId?: string
+  workUnitName?: string
   positionId: string
   positionName: string
   managerEmployeeId?: string
@@ -442,6 +444,7 @@ export interface RequestSummary {
   completedAt?: string
   currentStepKey?: string
   currentStepName?: string
+  currentApprovers?: string[]
   createdAt: string
   updatedAt: string
 }
@@ -712,6 +715,15 @@ export interface WorkflowDefinitionFilter extends PaginationFilter {
   sortOrder?: SortDirection
 }
 
+export interface ManagedDepartmentOption {
+  id: string
+  code: string
+  name: string
+  unitType?: string
+  parentId?: string
+  depth: number
+}
+
 export const requestSortFields = ['requestNo', 'title', 'status', 'createdAt', 'updatedAt', 'submittedAt', 'completedAt'] as const
 export type RequestSortField = (typeof requestSortFields)[number]
 export interface RequestFilter extends PaginationFilter {
@@ -719,13 +731,14 @@ export interface RequestFilter extends PaginationFilter {
   status?: RequestStatus
   statusGroup?: 'DRAFT' | 'IN_PROGRESS' | 'REVISION_REQUESTED' | 'COMPLETED' | 'CANCELLED'
   formDefinitionId?: string
+  departmentId?: string
   dateFrom?: string
   dateTo?: string
   sortBy?: RequestSortField
   sortOrder?: SortDirection
 }
 
-export const approvalInboxScopes = ['pending', 'processed', 'all'] as const
+export const approvalInboxScopes = ['pending', 'processed'] as const
 export type ApprovalInboxScope = (typeof approvalInboxScopes)[number]
 export const approvalTaskSortFields = ['assignedAt', 'dueAt', 'actedAt', 'status', 'stepNameSnapshot', 'updatedAt'] as const
 export type ApprovalTaskSortField = (typeof approvalTaskSortFields)[number]

@@ -259,4 +259,63 @@ describe('OrganizationScopeService', () => {
       service.canAccessEmployee('64b64b64b64b64b64b64b635', directReportId),
     ).resolves.toBe(true);
   });
+
+  it('given a functional department manager, when canAccessRequest checks a subordinate request with HQ workUnitId, then access is granted via departmentId', async () => {
+    const purchasingDeptId = '64b64b64b64b64b64b64b677';
+    const hqCompanyId = '64b64b64b64b64b64b64b688';
+    const users = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          employeeId: ids.manager,
+          roleIds: ['64b64b64b64b64b64b64b620'],
+        }),
+      ),
+    };
+    const roles = {
+      find: vi.fn().mockReturnValue(query([{ key: 'MANAGER' }])),
+    };
+    const employees = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          _id: ids.manager,
+          departmentId: purchasingDeptId,
+          workUnitId: hqCompanyId,
+        }),
+      ),
+      find: vi.fn().mockReturnValue(query([])),
+    };
+    const departments = {
+      find: vi.fn().mockImplementation((filter?: Record<string, unknown>) => {
+        if (filter && 'managerEmployeeId' in filter) {
+          return query([{ _id: purchasingDeptId, unitType: 'DEPARTMENT' }]);
+        }
+        return query([]);
+      }),
+    };
+    const service = new OrganizationScopeService(
+      users as never,
+      roles as never,
+      employees as never,
+      departments as never,
+    );
+
+    await expect(
+      service.canAccessRequest('64b64b64b64b64b64b64b636', {
+        requesterEmployeeId: ids.employee,
+        requesterSnapshot: {
+          departmentId: purchasingDeptId,
+          workUnitId: hqCompanyId,
+        },
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      service.canAccessRequest('64b64b64b64b64b64b64b636', {
+        requesterEmployeeId: ids.employee,
+        requesterSnapshot: {
+          departmentId: ids.hanoiStore,
+          workUnitId: ids.hanoiStore,
+        },
+      }),
+    ).resolves.toBe(false);
+  });
 });

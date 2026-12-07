@@ -41,6 +41,7 @@ import {
   type ApprovalStepProgress,
   findWorkflowSnapshotStep,
   loadApprovalProgressMap,
+  loadCurrentStepApproversMap,
   resolveRequestDisplayStatus,
 } from './workflow-snapshot-step.helper.js';
 
@@ -240,10 +241,120 @@ export class RequestQueryService {
   }
 
   async findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
-    const baseFilter = permissionKeys.includes('REQUESTS.VIEW_ALL')
+    const scope = await this.organizationScope.resolve(userId);
+    const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
+    const hasUnitScope =
+      scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
+    if (!hasFullAccess && !hasUnitScope) {
+      throw new ForbiddenException('Bạn không có quyền theo dõi phiếu của đơn vị.');
+    }
+
+    const extraClauses: QueryFilter<Request>[] = [];
+    if (query.departmentId) {
+      if (!hasFullAccess && !scope.departmentIds.includes(query.departmentId)) {
+        return {
+          data: [],
+          pagination: createPaginationMetadata(query.page, query.limit, 0),
+        };
+      }
+      const targetUnitIds = await this.organizationScope.descendantUnitIds(query.departmentId);
+      const targetObjectIds = targetUnitIds
+        .filter((id) => Types.ObjectId.isValid(id))
+        .map((id) => new Types.ObjectId(id));
+      if (!targetObjectIds.length) {
+        return {
+          data: [],
+          pagination: createPaginationMetadata(query.page, query.limit, 0),
+        };
+      }
+      extraClauses.push({
+        $or: [
+          { 'requesterSnapshot.workUnitId': { $in: targetObjectIds } },
+          { 'requesterSnapshot.departmentId': { $in: targetObjectIds } },
+        ],
+      });
+    }
+
+    const baseFilter = hasFullAccess
       ? {}
       : await this.organizationScope.managedRequestFilter(userId);
-    return this.list(query, baseFilter);
+    return this.list(query, baseFilter, extraClauses);
+  }
+
+  async getManagedDepartments(userId: string, permissionKeys: readonly string[] = []) {
+    const scope = await this.organizationScope.resolve(userId);
+    const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
+    const hasUnitScope =
+      scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
+    if (!hasFullAccess && !hasUnitScope) {
+      throw new ForbiddenException('Bạn không có quyền theo dõi phiếu của đơn vị.');
+    }
+    if (!this.departments || (!hasFullAccess && !scope.departmentIds.length)) {
+      return [];
+    }
+
+    const rows = await this.departments
+      .find({
+        ...(hasFullAccess ? {} : { _id: { $in: scope.departmentIds } }),
+        isActive: { $ne: false },
+      })
+      .select({ code: 1, name: 1, unitType: 1, parentId: 1, sortOrder: 1 })
+      .sort({ sortOrder: 1, name: 1 })
+      .lean()
+      .exec();
+
+    const visibleIds = new Set(rows.map((item) => item._id.toString()));
+    const childrenByParent = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const parentId = row.parentId?.toString();
+      const bucketKey = parentId && visibleIds.has(parentId) ? parentId : '__ROOT__';
+      const bucket = childrenByParent.get(bucketKey) ?? [];
+      bucket.push(row);
+      childrenByParent.set(bucketKey, bucket);
+    }
+
+    const ordered: Array<{
+      id: string;
+      code: string;
+      name: string;
+      unitType?: string;
+      parentId?: string;
+      depth: number;
+    }> = [];
+    const visited = new Set<string>();
+    const visit = (parentKey: string, depth: number) => {
+      for (const item of childrenByParent.get(parentKey) ?? []) {
+        const id = item._id.toString();
+        if (visited.has(id)) continue;
+        visited.add(id);
+        const unitType = (item as { unitType?: string }).unitType;
+        ordered.push({
+          id,
+          code: item.code,
+          name: item.name,
+          ...(unitType ? { unitType } : {}),
+          ...(item.parentId ? { parentId: item.parentId.toString() } : {}),
+          depth,
+        });
+        visit(id, depth + 1);
+      }
+    };
+    visit('__ROOT__', 0);
+    for (const item of rows) {
+      const id = item._id.toString();
+      if (!visited.has(id)) {
+        const unitType = (item as { unitType?: string }).unitType;
+        ordered.push({
+          id,
+          code: item.code,
+          name: item.name,
+          ...(unitType ? { unitType } : {}),
+          ...(item.parentId ? { parentId: item.parentId.toString() } : {}),
+          depth: 0,
+        });
+      }
+    }
+    return ordered;
   }
 
   async findOne(userId: string, id: string, permissionKeys: readonly string[]) {
@@ -336,7 +447,7 @@ export class RequestQueryService {
   async history(userId: string, id: string, permissionKeys: readonly string[]) {
     const request = await this.requests
       .findById(id)
-      .select({ requesterUserId: 1, requesterSnapshot: 1, notifiedUserIds: 1 })
+      .select({ requesterUserId: 1, requesterEmployeeId: 1, requesterSnapshot: 1, notifiedUserIds: 1 })
       .lean()
       .exec();
     if (!request) throw this.accessPolicy.notFound();
@@ -393,32 +504,46 @@ export class RequestQueryService {
     });
   }
 
-  private async list(query: ListRequestsDto, baseFilter: QueryFilter<Request>) {
-    const filter: QueryFilter<Request> = { ...baseFilter };
+  private async list(
+    query: ListRequestsDto,
+    baseFilter: QueryFilter<Request>,
+    extraClauses: readonly QueryFilter<Request>[] = [],
+  ) {
+    const andClauses: QueryFilter<Request>[] = [];
+    if (Object.keys(baseFilter).length > 0) andClauses.push(baseFilter);
+    for (const clause of extraClauses) {
+      if (Object.keys(clause).length > 0) andClauses.push(clause);
+    }
     if (query.status && query.statusGroup) {
       throw new BadRequestException('Chỉ được dùng status hoặc statusGroup trong một truy vấn.');
     }
-    if (query.status) filter.status = query.status;
-    if (query.statusGroup) filter.status = { $in: REQUEST_STATUS_GROUPS[query.statusGroup] };
-    if (query.formDefinitionId) filter.formDefinitionId = new Types.ObjectId(query.formDefinitionId);
+    if (query.status) andClauses.push({ status: query.status });
+    if (query.statusGroup) andClauses.push({ status: { $in: REQUEST_STATUS_GROUPS[query.statusGroup] } });
+    if (query.formDefinitionId) andClauses.push({ formDefinitionId: new Types.ObjectId(query.formDefinitionId) });
     if (query.search) {
       const search = new RegExp(escapeRegExp(query.search), 'i');
-      filter.$or = [
-        { requestNo: search },
-        { title: search },
-        { 'requesterSnapshot.fullName': search },
-        { 'requesterSnapshot.employeeCode': search },
-      ];
+      andClauses.push({
+        $or: [
+          { requestNo: search },
+          { title: search },
+          { 'requesterSnapshot.fullName': search },
+          { 'requesterSnapshot.employeeCode': search },
+        ],
+      });
     }
     if (query.dateFrom || query.dateTo) {
       const from = query.dateFrom ? new Date(query.dateFrom) : undefined;
       const to = query.dateTo ? new Date(query.dateTo) : undefined;
       if (from && to && from > to) throw new BadRequestException('dateFrom không được sau dateTo.');
-      filter.createdAt = {
-        ...(from ? { $gte: from } : {}),
-        ...(to ? { $lte: to } : {}),
-      };
+      andClauses.push({
+        createdAt: {
+          ...(from ? { $gte: from } : {}),
+          ...(to ? { $lte: to } : {}),
+        },
+      });
     }
+    const filter: QueryFilter<Request> =
+      andClauses.length === 0 ? {} : andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
     const direction: 1 | -1 = query.sortOrder === 'asc' ? 1 : -1;
     const sort: Record<string, 1 | -1> = { [query.sortBy]: direction, _id: direction };
     const skip = (query.page - 1) * query.limit;
@@ -427,12 +552,13 @@ export class RequestQueryService {
       this.requests.countDocuments(filter).exec(),
     ]);
     const storedItems = items as StoredRequest[];
-    const [forms, progressByRequest] = await Promise.all([
+    const [forms, progressByRequest, currentApproversByRequest] = await Promise.all([
       this.requestFormMap(storedItems),
       loadApprovalProgressMap(this.approvalTasks, storedItems),
+      loadCurrentStepApproversMap(this.approvalTasks, storedItems),
     ]);
     return {
-      data: storedItems.map((item) => this.toSummary(item, forms, progressByRequest)),
+      data: storedItems.map((item) => this.toSummary(item, forms, progressByRequest, currentApproversByRequest)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }
@@ -486,6 +612,7 @@ export class RequestQueryService {
     request: StoredRequest,
     forms: ReadonlyMap<string, RequestFormSummary> = new Map(),
     progressByRequest: ReadonlyMap<string, ApprovalStepProgress> = new Map(),
+    currentApproversByRequest: ReadonlyMap<string, readonly string[]> = new Map(),
   ) {
     const lookedUp = forms.get(request.formDefinitionId.toString());
     const fromSnapshot = this.formSummaryFromSnapshot(request.formSnapshot);
@@ -493,6 +620,7 @@ export class RequestQueryService {
       ? { ...fromSnapshot, ...(lookedUp?.groupName ? { groupName: lookedUp.groupName } : {}) }
       : lookedUp;
     const approvalProgress = progressByRequest.get(request._id.toString());
+    const currentApprovers = currentApproversByRequest.get(request._id.toString());
     const displayStatusLabel = resolveRequestDisplayStatus(request, approvalProgress);
     return {
       id: request._id.toString(),
@@ -501,6 +629,7 @@ export class RequestQueryService {
       status: request.status,
       ...(displayStatusLabel ? { displayStatusLabel } : {}),
       ...(approvalProgress && approvalProgress.totalCount > 1 ? { approvalProgress } : {}),
+      ...(currentApprovers?.length ? { currentApprovers } : {}),
       formDefinitionId: request.formDefinitionId.toString(),
       formVersion: request.formVersion,
       ...(form ? { form } : {}),

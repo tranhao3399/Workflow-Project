@@ -733,23 +733,7 @@ export function FormFieldProperties({
             index !== fieldIndex &&
             (item.type === 'DATE' || item.type === 'DATETIME'),
         )
-        const manualDateFields = dateFields.filter((item) => !item.autoFill)
-        const pairCandidates = manualDateFields.length >= 2 ? manualDateFields : dateFields
-        const rangeEnd = pairCandidates.find((item) => Boolean(item.validation?.minDateFieldKey))
-        const rangeStart = rangeEnd
-          ? pairCandidates.find((item) => item.key === rangeEnd.validation?.minDateFieldKey)
-          : undefined
-        const defaultStart = rangeStart ?? pairCandidates[0]
-        const defaultEnd = rangeEnd ?? pairCandidates[1]
         const variables: FormulaVariableOption[] = [
-          ...(defaultStart && defaultEnd
-            ? [{
-                id: `days:${defaultStart.key}:${defaultEnd.key}`,
-                label: `Số ngày: ${defaultStart.label || defaultStart.key} → ${defaultEnd.label || defaultEnd.key}`,
-                token: `DAYS([${defaultStart.key}], [${defaultEnd.key}])`,
-                kind: 'DAYS' as const,
-              }]
-            : []),
           ...allFields
             .filter(
               (item, index) =>

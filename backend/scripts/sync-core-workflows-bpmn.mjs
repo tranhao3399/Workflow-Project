@@ -64,8 +64,8 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_Start" sourceRef="StartEvent_1" targetRef="Task_Manager" />
     <bpmn:sequenceFlow id="Flow_To_Gateway" sourceRef="Task_Manager" targetRef="Gateway_Budget" />
-    <bpmn:sequenceFlow id="Flow_Over_20M" name="Trên 20 triệu" sourceRef="Gateway_Budget" targetRef="Task_Director" />
-    <bpmn:sequenceFlow id="Flow_UpTo_20M" name="Tối đa 20 triệu" sourceRef="Gateway_Budget" targetRef="Action_NotifyPurchaseFinance" />
+    <bpmn:sequenceFlow id="Flow_Over_20M" name="&gt; 20 triệu" sourceRef="Gateway_Budget" targetRef="Task_Director" />
+    <bpmn:sequenceFlow id="Flow_UpTo_20M" name="≤ 20 triệu" sourceRef="Gateway_Budget" targetRef="Action_NotifyPurchaseFinance" />
     <bpmn:sequenceFlow id="Flow_Director_Action" sourceRef="Task_Director" targetRef="Action_NotifyPurchaseFinance" />
     <bpmn:sequenceFlow id="Flow_Action_End" sourceRef="Action_NotifyPurchaseFinance" targetRef="EndEvent_1" />
   </bpmn:process>
@@ -143,8 +143,8 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     <bpmn:sequenceFlow id="Flow_Start" sourceRef="StartEvent_1" targetRef="Task_Manager" />
     <bpmn:sequenceFlow id="Flow_Manager_To_Accountant" sourceRef="Task_Manager" targetRef="Task_Accountant" />
     <bpmn:sequenceFlow id="Flow_Accountant_To_Gateway" sourceRef="Task_Accountant" targetRef="Gateway_Amount" />
-    <bpmn:sequenceFlow id="Flow_Over_10M" name="Trên 10 triệu" sourceRef="Gateway_Amount" targetRef="Task_Director" />
-    <bpmn:sequenceFlow id="Flow_UpTo_10M" name="Tối đa 10 triệu" sourceRef="Gateway_Amount" targetRef="Action_NotifyAccountant" />
+    <bpmn:sequenceFlow id="Flow_Over_10M" name="&gt; 10 triệu" sourceRef="Gateway_Amount" targetRef="Task_Director" />
+    <bpmn:sequenceFlow id="Flow_UpTo_10M" name="≤ 10 triệu" sourceRef="Gateway_Amount" targetRef="Action_NotifyAccountant" />
     <bpmn:sequenceFlow id="Flow_Director_Action" sourceRef="Task_Director" targetRef="Action_NotifyAccountant" />
     <bpmn:sequenceFlow id="Flow_Action_End" sourceRef="Action_NotifyAccountant" targetRef="EndEvent_1" />
   </bpmn:process>
@@ -216,8 +216,8 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_Start" sourceRef="StartEvent_1" targetRef="Task_Manager" />
     <bpmn:sequenceFlow id="Flow_To_Gateway" sourceRef="Task_Manager" targetRef="Gateway_Days" />
-    <bpmn:sequenceFlow id="Flow_Over_3Days" name="Trên 3 ngày" sourceRef="Gateway_Days" targetRef="Task_Director" />
-    <bpmn:sequenceFlow id="Flow_UpTo_3Days" name="Tối đa 3 ngày" sourceRef="Gateway_Days" targetRef="Action_DeductLeave" />
+    <bpmn:sequenceFlow id="Flow_Over_3Days" name="&gt; 3 ngày" sourceRef="Gateway_Days" targetRef="Task_Director" />
+    <bpmn:sequenceFlow id="Flow_UpTo_3Days" name="≤ 3 ngày" sourceRef="Gateway_Days" targetRef="Action_DeductLeave" />
     <bpmn:sequenceFlow id="Flow_Director_Action" sourceRef="Task_Director" targetRef="Action_DeductLeave" />
     <bpmn:sequenceFlow id="Flow_Action_End" sourceRef="Action_DeductLeave" targetRef="EndEvent_1" />
   </bpmn:process>
@@ -294,7 +294,7 @@ async function main() {
           {
             $set: {
               description: spec.description,
-              bpmnXml: compiledResult.compiled.bpmnXml,
+              bpmnXml: spec.bpmnXml,
               startStepKey: compiledResult.compiled.startStepKey,
               steps: compiledResult.compiled.steps,
               ...(shouldPublish ? { status: 'PUBLISHED', publishedAt: wf.publishedAt ?? now } : {}),

@@ -8690,22 +8690,19 @@ td strong,
   min-width: 860px;
 }
 .form-builder-table th:nth-child(1) {
-  width: 17%;
+  width: 20%;
 }
 .form-builder-table th:nth-child(2) {
-  width: 28%;
+  width: 34%;
 }
 .form-builder-table th:nth-child(3) {
-  width: 16%;
+  width: 19%;
 }
 .form-builder-table th:nth-child(4) {
-  width: 10%;
+  width: 12%;
 }
 .form-builder-table th:nth-child(5) {
   width: 15%;
-}
-.form-builder-table th:nth-child(6) {
-  width: 14%;
 }
 .form-builder-group-pill {
   display: inline-flex;
@@ -11806,35 +11803,38 @@ td strong,
   outline-offset: -2px;
 }
 .request-table-managed {
-  min-width: 1180px;
+  min-width: 1320px;
 }
 .request-table-managed th:nth-child(1) {
-  width: 19%;
+  width: 15%;
 }
 .request-table-managed th:nth-child(2) {
-  width: 23%;
+  width: 20%;
 }
 .request-table-managed th:nth-child(3) {
   width: 14%;
 }
 .request-table-managed th:nth-child(4) {
-  width: 12%;
+  width: 10%;
 }
 .request-table-managed th:nth-child(5) {
   width: 12%;
 }
-.request-table-managed th:nth-child(6),
-.request-table-managed th:nth-child(7) {
-  width: 10%;
+.request-table-managed th:nth-child(6) {
+  width: 13%;
+}
+.request-table-managed th:nth-child(7),
+.request-table-managed th:nth-child(8) {
+  width: 8%;
 }
 .request-table-managed th:nth-child(1),
 .request-table-managed td:nth-child(1),
 .request-table-managed th:nth-child(4),
 .request-table-managed td:nth-child(4),
-.request-table-managed th:nth-child(6),
-.request-table-managed td:nth-child(6),
 .request-table-managed th:nth-child(7),
-.request-table-managed td:nth-child(7) {
+.request-table-managed td:nth-child(7),
+.request-table-managed th:nth-child(8),
+.request-table-managed td:nth-child(8) {
   overflow-wrap: normal;
   white-space: nowrap;
 }

@@ -40,7 +40,7 @@ export class RequestAccessPolicy {
   async requireReadAccess(
     request: Pick<
       StoredRequest,
-      '_id' | 'requesterUserId' | 'requesterSnapshot' | 'notifiedUserIds'
+      '_id' | 'requesterUserId' | 'requesterEmployeeId' | 'requesterSnapshot' | 'notifiedUserIds'
     >,
     userId: string,
     permissionKeys: readonly string[],
@@ -51,14 +51,15 @@ export class RequestAccessPolicy {
       request.notifiedUserIds?.some((id) => id.toString() === userId)
     )
       return;
-    if (
-      await this.organizationScope.canAccessDepartment(
-        userId,
-        request.requesterSnapshot.workUnitId ??
-          request.requesterSnapshot.departmentId,
-      )
-    )
-      return;
+    const hasOrgScopeAccess =
+      typeof this.organizationScope.canAccessRequest === 'function'
+        ? await this.organizationScope.canAccessRequest(userId, request)
+        : await this.organizationScope.canAccessDepartment(
+            userId,
+            request.requesterSnapshot.workUnitId ??
+              request.requesterSnapshot.departmentId,
+          );
+    if (hasOrgScopeAccess) return;
     const hasTask = await this.tasks.exists({
       requestId: request._id,
       assigneeUserId: userId,

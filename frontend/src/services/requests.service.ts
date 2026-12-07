@@ -1,6 +1,7 @@
 import type {
   ApprovalHistory,
   AvailableFormDefinition,
+  ManagedDepartmentOption,
   PaginatedResponse,
   Request as RequestRecord,
   RequestComposeContext,
@@ -37,6 +38,14 @@ export function listOwnRequests(filter: RequestFilter = {}): Promise<PaginatedRe
 
 export function listAllRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
   return apiClient(withQuery('/requests/all', filter))
+}
+
+export function listManagedRequests(filter: RequestFilter = {}): Promise<PaginatedResponse<RequestSummary>> {
+  return apiClient(withQuery('/requests/managed', filter))
+}
+
+export async function getManagedDepartments(): Promise<ManagedDepartmentOption[]> {
+  return (await apiClient<ApiDataResponse<ManagedDepartmentOption[]>>('/requests/managed/departments')).data
 }
 
 export async function getRequest(id: string): Promise<RequestRecord> {

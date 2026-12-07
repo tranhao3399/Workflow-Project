@@ -218,15 +218,13 @@ export function FormBuilderCatalogPage({
             <th>Nhóm</th>
             <SortableTableHeader column="version" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Phiên bản</SortableTableHeader>
             <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
-            <th>Người tạo</th>
           </tr></thead>
-          <tbody>{items.length === 0 ? <EmptyTableRow colSpan={6} message="Không tìm thấy biểu mẫu phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
+          <tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy biểu mẫu phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
             <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.code}</button></td>
             <td><div className="form-builder-catalog-title"><strong>{item.name}</strong></div></td>
             <td><span className="form-builder-group-pill">{item.group?.name ?? 'Chưa phân nhóm'}</span></td>
             <td><span className="form-builder-version-text">v{item.version}</span></td>
             <td><DefinitionStatusBadge status={item.status} /></td>
-            <td>{item.createdBy?.name ?? item.updatedBy?.name ?? '—'}</td>
           </tr>)}</tbody>
         </DataTable>
         <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setIsLoading(true); setPage((value) => Math.max(1, value - 1)) }} onNext={() => { setIsLoading(true); setPage((value) => Math.min(totalPages, value + 1)) }} onPageChange={(value) => { setIsLoading(true); setPage(value) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} biểu mẫu`} pageSize={limit} pageSizes={pageSizes} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />

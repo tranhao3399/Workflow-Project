@@ -1,3 +1,5 @@
+import { ForbiddenException } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import { RequestQueryService } from './request-query.service.js';
 
@@ -145,5 +147,189 @@ describe('RequestQueryService detail mapping', () => {
       excludeRequestId: requestDoc._id,
     });
     expect(detail.formData).toEqual({ annual_leave_days: 5, so_ngay_nghi: 1 });
+  });
+});
+
+describe('RequestQueryService managed monitoring', () => {
+  it('given an employee without managed scope or VIEW_ALL permission, when findManaged or getManagedDepartments is called, then ForbiddenException is thrown', async () => {
+    const organizationScope = {
+      resolve: vi.fn().mockResolvedValue({
+        fullAccess: false,
+        departmentIds: [],
+        directReportEmployeeIds: [],
+      }),
+    };
+    const service = new RequestQueryService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      organizationScope as never,
+    );
+
+    await expect(service.findManaged('emp-user', { page: 1, limit: 20, sortBy: 'updatedAt', sortOrder: 'desc' }, []))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.getManagedDepartments('emp-user', []))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('given an area manager searching with a selected unit filter, when findManaged runs, then scope, recursive unit filter, and search combine via $and and attach currentApprovers', async () => {
+    const reqId = new Types.ObjectId();
+    const formId = new Types.ObjectId();
+    const hcmRegionId = new Types.ObjectId().toString();
+    const hcmStore1Id = new Types.ObjectId().toString();
+    const requestsFindChain = {
+      sort: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue([
+          {
+            _id: reqId,
+            requestNo: 'MUA-0001',
+            title: 'Mua thiết bị cửa hàng',
+            status: 'IN_PROGRESS',
+            formDefinitionId: formId,
+            formVersion: 1,
+            requesterUserId: new Types.ObjectId(),
+            requesterSnapshot: {
+              employeeCode: 'NV-010',
+              fullName: 'Nguyễn Văn A',
+              departmentId: new Types.ObjectId(),
+              departmentName: 'Cửa hàng HCM 01',
+            },
+            currentStepKey: 'STORE_MGR',
+            currentStepRunNo: 1,
+            workflowSnapshot: { steps: [{ stepKey: 'STORE_MGR', name: 'Quản lý cửa hàng duyệt', type: 'APPROVAL' }] },
+            createdAt: new Date('2026-12-01T00:00:00.000Z'),
+            updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+          },
+        ]),
+      }),
+    };
+    const requestsModel = {
+      find: vi.fn().mockReturnValue(requestsFindChain),
+      countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(1) }),
+    };
+    const formsModel = {
+      find: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue([{ _id: formId, code: 'MUA', name: 'Đề xuất mua sắm', version: 1 }]),
+        }),
+      }),
+    };
+    const approvalTasksModel = {
+      aggregate: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
+      find: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        sort: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue([
+            { requestId: reqId, assigneeSnapshot: { fullName: 'Phạm Hoàng Long' } },
+          ]),
+        }),
+      }),
+    };
+    const scopeFilter = { $or: [{ 'requesterSnapshot.workUnitId': { $in: [hcmRegionId, hcmStore1Id] } }] };
+    const organizationScope = {
+      resolve: vi.fn().mockResolvedValue({
+        fullAccess: false,
+        departmentIds: [hcmRegionId, hcmStore1Id],
+      }),
+      descendantUnitIds: vi.fn().mockResolvedValue([hcmRegionId, hcmStore1Id]),
+      managedRequestFilter: vi.fn().mockResolvedValue(scopeFilter),
+    };
+    const service = new RequestQueryService(
+      requestsModel as never,
+      formsModel as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      organizationScope as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      approvalTasksModel as never,
+    );
+
+    const result = await service.findManaged(
+      'area-mgr',
+      { page: 1, limit: 10, sortBy: 'updatedAt', sortOrder: 'desc', departmentId: hcmRegionId, search: 'MUA' },
+      ['APPROVALS.HANDLE'],
+    );
+
+    const mongoFilter = requestsModel.find.mock.calls[0][0] as { $and?: unknown[] };
+    expect(Array.isArray(mongoFilter.$and)).toBe(true);
+    expect(mongoFilter.$and).toHaveLength(3);
+    expect(mongoFilter.$and?.[0]).toEqual(scopeFilter);
+    expect(result.data[0].currentStepName).toBe('Quản lý cửa hàng duyệt');
+    expect(result.data[0].currentApprovers).toEqual(['Phạm Hoàng Long']);
+  });
+
+  it('given an area manager, when getManagedDepartments is called, then only units in their subtree are returned in tree order', async () => {
+    const regionId = new Types.ObjectId();
+    const storeId = new Types.ObjectId();
+    const companyId = new Types.ObjectId();
+    const organizationScope = {
+      resolve: vi.fn().mockResolvedValue({
+        fullAccess: false,
+        departmentIds: [regionId.toString(), storeId.toString()],
+      }),
+    };
+    const departmentsModel = {
+      find: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        sort: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue([
+            { _id: regionId, code: 'REGION_HCM', name: 'Khu vực TP.HCM', unitType: 'REGION', parentId: companyId },
+            { _id: storeId, code: 'HCM_STORE_01', name: 'Cửa hàng HCM 01', unitType: 'STORE', parentId: regionId },
+          ]),
+        }),
+      }),
+    };
+    const service = new RequestQueryService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      organizationScope as never,
+      undefined,
+      departmentsModel as never,
+    );
+
+    const options = await service.getManagedDepartments('area-mgr', ['APPROVALS.HANDLE']);
+
+    expect(options).toEqual([
+      {
+        id: regionId.toString(),
+        code: 'REGION_HCM',
+        name: 'Khu vực TP.HCM',
+        unitType: 'REGION',
+        parentId: companyId.toString(),
+        depth: 0,
+      },
+      {
+        id: storeId.toString(),
+        code: 'HCM_STORE_01',
+        name: 'Cửa hàng HCM 01',
+        unitType: 'STORE',
+        parentId: regionId.toString(),
+        depth: 1,
+      },
+    ]);
   });
 });

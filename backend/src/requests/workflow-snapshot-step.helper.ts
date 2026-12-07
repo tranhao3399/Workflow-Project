@@ -145,6 +145,49 @@ export async function loadApprovalProgressMap(
 }
 
 /**
+ * Batch-loads unique full names of current pending approvers for IN_PROGRESS requests.
+ */
+export async function loadCurrentStepApproversMap(
+  approvalTasks: Model<ApprovalTask> | undefined,
+  requests: readonly SnapshotRequestLike[],
+): Promise<Map<string, string[]>> {
+  if (!approvalTasks || typeof approvalTasks.find !== 'function') return new Map();
+  const targets = requests.flatMap((request) => (
+    request._id
+    && request.status === 'IN_PROGRESS'
+    && request.currentStepKey
+    && typeof request.currentStepRunNo === 'number'
+      ? [{
+          requestId: request._id,
+          stepKey: request.currentStepKey,
+          stepRunNo: request.currentStepRunNo,
+          status: 'PENDING' as const,
+        }]
+      : []
+  ));
+  if (!targets.length) return new Map();
+
+  const pendingTasks = await approvalTasks
+    .find({ $or: targets })
+    .select({ requestId: 1, assigneeSnapshot: 1 })
+    .sort({ assignedAt: 1, _id: 1 })
+    .lean()
+    .exec();
+
+  const result = new Map<string, string[]>();
+  for (const task of pendingTasks) {
+    const requestId = task.requestId?.toString();
+    const fullName = task.assigneeSnapshot?.fullName?.trim();
+    if (!requestId || !fullName) continue;
+    const existing = result.get(requestId) ?? [];
+    if (!existing.includes(fullName)) {
+      result.set(requestId, [...existing, fullName]);
+    }
+  }
+  return result;
+}
+
+/**
  * Status column strictly displays standardized system status labels (separate from currentStepName).
  */
 export function resolveRequestDisplayStatus(
