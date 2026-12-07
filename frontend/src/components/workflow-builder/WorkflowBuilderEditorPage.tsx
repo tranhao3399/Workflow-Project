@@ -537,7 +537,6 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
 
     <SurfaceCard className="workflow-builder-editor-card">
       <div className="form-builder-editor-toolbar"><strong>Sơ đồ BPMN</strong>{bpmnIssues.length > 0 && <span>{`${bpmnIssues.length} lỗi cần xử lý`}</span>}</div>
-      {bpmnIssues.length > 0 && <div className="workflow-validation-list" role="alert">{bpmnIssues.map((issue, index) => <button key={`${issue.code}-${issue.elementId ?? issue.path}-${index}`} type="button" onClick={() => focusIssue(issue)}><strong>{issue.elementId ?? issue.stepKey ?? issue.path}</strong><span>{issue.message}</span></button>)}</div>}
       <div className="workflow-builder-editor-layout is-bpmn">
         <main className="workflow-builder-canvas-pane"><WorkflowGraphCanvas
           ref={canvasRef}
