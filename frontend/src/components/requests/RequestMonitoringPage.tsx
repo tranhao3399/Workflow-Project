@@ -10,7 +10,7 @@ import {
   type RequestStatus,
   type RequestSummary,
 } from '../../types/workflow'
-import { formatDateTime, formatRequestFormSubtitle, toFilterDateIso } from '../../utils/formatters'
+import { formatDateTime, toFilterDateIso } from '../../utils/formatters'
 import { buildRequestStatusFilterOptions } from '../../utils/workflow-status'
 import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
 import { RequestStatusBadge } from '../StatusBadge'
@@ -426,7 +426,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
               {items.length === 0 ? (
                 <EmptyTableRow colSpan={7} message="Không có phiếu nào trong phạm vi theo dõi." />
               ) : items.map((item) => {
-                const subtitle = formatRequestFormSubtitle(item)
                 const assignees = formatCurrentAssignees(item)
                 const updatedAtParts = formatDateTimeLines(item.updatedAt)
                 return (
@@ -456,7 +455,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     </td>
                     <td>
                       <strong>{item.title}</strong>
-                      {subtitle && <small className="request-form-version">{subtitle}</small>}
                     </td>
                     <td>
                       <strong>{item.requesterSnapshot.fullName}</strong>

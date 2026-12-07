@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Info, MessageSquareText } from 'lucide-react'
+import { MessageSquareText } from 'lucide-react'
 import { getCurrentUser } from '../../services/auth.service'
 import type { AuthUser } from '../../types/auth'
 import type { FormAutoFillSource, FormDefinition } from '../../types/workflow'
@@ -135,15 +135,6 @@ export function FormBuilderRequestPreview({
 
   return (
     <div className="form-builder-request-preview">
-      <p className="form-preview-profile-note" role="status">
-        <Info size={14} aria-hidden="true" />
-        <span>
-          {previewAutoFill.hasEmployeeProfile
-            ? `Đang hiển thị dữ liệu tự điền theo hồ sơ tài khoản hiện tại (${previewAutoFill.actorName}${effectiveUser?.employeeCode ? ` · ${effectiveUser.employeeCode}` : ''}).`
-            : 'Tài khoản hiện tại chưa gắn hồ sơ nhân viên — đang dùng dữ liệu mẫu chuẩn định dạng (NV-001).'}
-        </span>
-      </p>
-
       <section className="form-preview-sheet" aria-label="Tờ phiếu xem trước">
         <header className="form-preview-sheet-header">
           <div className="form-preview-heading-copy">

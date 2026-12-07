@@ -121,7 +121,13 @@ export class RequestActorContextService {
           leaveDeductionApplied: { $exists: false },
           ...(excludeId ? { _id: { $ne: excludeId } } : {}),
         })
-        .select({ formData: 1, 'formSnapshot.settings.leaveDeduction': 1, 'workflowSnapshot.steps': 1 })
+        .select({
+          formData: 1,
+          requesterSnapshot: 1,
+          'formSnapshot.settings.leaveDeduction': 1,
+          'workflowSnapshot.steps': 1,
+          'workflowSnapshot.startStepKey': 1,
+        })
         .session(querySession)
         .lean()
         .exec(),
@@ -136,9 +142,17 @@ export class RequestActorContextService {
 
     let pendingHeldLeaveDays = 0;
     for (const pending of pendingLeaveRequests) {
+      const workflowSnapshot = pending.workflowSnapshot as
+        | { steps?: unknown; startStepKey?: unknown }
+        | undefined;
       const cfg = extractEffectiveLeaveDeductionConfig(
         (pending.formSnapshot as { settings?: unknown } | undefined)?.settings,
-        (pending.workflowSnapshot as { steps?: unknown } | undefined)?.steps,
+        workflowSnapshot?.steps,
+        {
+          formData: pending.formData,
+          requesterSnapshot: pending.requesterSnapshot,
+          startStepKey: workflowSnapshot?.startStepKey,
+        },
       );
       if (!cfg?.enabled) continue;
       const days = extractLeaveDaysFromFormData(pending.formData, cfg.fieldKey);

@@ -9,6 +9,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import {
   extractLeaveDaysFromFormData,
   extractLeaveDeductionConfig,
+  hasBalanceDeductWorkflowStep,
   roundLeaveDays,
 } from '../requests/leave-deduction.helper.js';
 import { Request, type RequestDocument } from '../requests/schemas/request.schema.js';
@@ -273,7 +274,12 @@ export class WorkflowRuntimeService {
     const fromStatus = request.status;
     const stepRunNo = request.currentStepRunNo ?? 0;
     let leaveDeductionMetadata: Record<string, unknown> = {};
-    if (resolvedEndResult === 'APPROVED' && !request.leaveDeductionApplied) {
+    const workflowSteps = (request.workflowSnapshot as { steps?: unknown } | undefined)?.steps;
+    if (
+      resolvedEndResult === 'APPROVED' &&
+      !request.leaveDeductionApplied &&
+      !hasBalanceDeductWorkflowStep(workflowSteps)
+    ) {
       const leaveConfig = extractLeaveDeductionConfig(
         (request.formSnapshot as { settings?: unknown } | undefined)?.settings,
       );
