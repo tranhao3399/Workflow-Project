@@ -249,7 +249,9 @@ export class RequestQueryService {
       throw new ForbiddenException('Bạn không có quyền theo dõi phiếu của đơn vị.');
     }
 
-    const extraClauses: QueryFilter<Request>[] = [];
+    const extraClauses: QueryFilter<Request>[] = [
+      { status: { $ne: 'DRAFT' } },
+    ];
     if (query.departmentId) {
       if (!hasFullAccess && !scope.departmentIds.includes(query.departmentId)) {
         return {

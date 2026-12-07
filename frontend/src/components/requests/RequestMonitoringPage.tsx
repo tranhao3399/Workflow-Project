@@ -30,7 +30,9 @@ interface RequestMonitoringPageProps {
 
 const allowedPageSizes = [10, 20, 50]
 const DEFAULT_SORT = 'updatedAt:desc'
-const statusOptions: FilterSelectOption[] = buildRequestStatusFilterOptions()
+const statusOptions: FilterSelectOption[] = buildRequestStatusFilterOptions().filter(
+  (option) => option.value !== 'DRAFT',
+)
 
 function isValidSort(rawSort: string | null): rawSort is string {
   if (!rawSort) return false
@@ -44,7 +46,10 @@ function readInitialMonitoringState() {
   const search = (params.get('search') ?? '').trim()
   const departmentId = (params.get('departmentId') ?? '').trim()
   const rawStatus = params.get('status') ?? ''
-  const status = requestStatuses.includes(rawStatus as RequestStatus) ? rawStatus : ''
+  const status =
+    rawStatus !== 'DRAFT' && requestStatuses.includes(rawStatus as RequestStatus)
+      ? rawStatus
+      : ''
   const dateFrom = params.get('dateFrom') ?? ''
   const dateTo = params.get('dateTo') ?? ''
   const parsedPage = Number.parseInt(params.get('page') ?? '1', 10)
@@ -70,10 +75,25 @@ function readInitialMonitoringState() {
 
 function formatRequesterUnit(item: RequestSummary): string {
   const { departmentName, workUnitName } = item.requesterSnapshot
-  if (workUnitName && departmentName && workUnitName !== departmentName) {
+  if (
+    workUnitName &&
+    workUnitName.trim().toLowerCase() !== 'nexasport' &&
+    departmentName &&
+    workUnitName !== departmentName
+  ) {
     return `${departmentName} · ${workUnitName}`
   }
-  return workUnitName || departmentName || '—'
+  return departmentName || (workUnitName?.trim().toLowerCase() !== 'nexasport' ? workUnitName : undefined) || '—'
+}
+
+function formatDateTimeLines(value?: string): { date: string; time?: string } {
+  if (!value) return { date: '—' }
+  const formatted = formatDateTime(value)
+  const parts = formatted.split(' ')
+  if (parts.length >= 2) {
+    return { date: parts[0], time: parts.slice(1).join(' ') }
+  }
+  return { date: formatted }
 }
 
 function formatDepartmentOptionLabel(option: ManagedDepartmentOption): string {
@@ -399,16 +419,16 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                 <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
                 <th>Bước hiện tại</th>
                 <th>Người đang xử lý</th>
-                <SortableTableHeader column="createdAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày tạo</SortableTableHeader>
                 <SortableTableHeader column="updatedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Cập nhật lúc</SortableTableHeader>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
-                <EmptyTableRow colSpan={8} message="Không có phiếu nào trong phạm vi theo dõi." />
+                <EmptyTableRow colSpan={7} message="Không có phiếu nào trong phạm vi theo dõi." />
               ) : items.map((item) => {
                 const subtitle = formatRequestFormSubtitle(item)
                 const assignees = formatCurrentAssignees(item)
+                const updatedAtParts = formatDateTimeLines(item.updatedAt)
                 return (
                   <tr
                     className="request-row"
@@ -455,8 +475,10 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                       <strong>{assignees.primary}</strong>
                       {assignees.secondary && <small className="request-form-version">{assignees.secondary}</small>}
                     </td>
-                    <td>{formatDateTime(item.createdAt)}</td>
-                    <td>{formatDateTime(item.updatedAt)}</td>
+                    <td>
+                      <span>{updatedAtParts.date}</span>
+                      {updatedAtParts.time && <small className="request-form-version">{updatedAtParts.time}</small>}
+                    </td>
                   </tr>
                 )
               })}

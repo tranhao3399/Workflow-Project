@@ -269,8 +269,9 @@ describe('RequestQueryService managed monitoring', () => {
 
     const mongoFilter = requestsModel.find.mock.calls[0][0] as { $and?: unknown[] };
     expect(Array.isArray(mongoFilter.$and)).toBe(true);
-    expect(mongoFilter.$and).toHaveLength(3);
+    expect(mongoFilter.$and).toHaveLength(4);
     expect(mongoFilter.$and?.[0]).toEqual(scopeFilter);
+    expect(mongoFilter.$and?.[1]).toEqual({ status: { $ne: 'DRAFT' } });
     expect(result.data[0].currentStepName).toBe('Quản lý cửa hàng duyệt');
     expect(result.data[0].currentApprovers).toEqual(['Phạm Hoàng Long']);
   });

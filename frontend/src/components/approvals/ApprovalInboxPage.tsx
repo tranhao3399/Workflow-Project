@@ -91,7 +91,6 @@ function readInitialInboxState() {
 export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const initialState = useMemo(() => readInitialInboxState(), [])
   const [items, setItems] = useState<ApprovalTask[]>([])
-  const [pendingCount, setPendingCount] = useState(0)
   const [scope, setScope] = useState<ApprovalCatalogTab>(initialState.scope)
   const [searchInput, setSearchInput] = useState(initialState.search)
   const [search, setSearch] = useState(initialState.search)
@@ -171,9 +170,6 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
-      if (scope === 'pending' && !search && !overdueOnly && !dateFrom && !dateTo) {
-        setPendingCount(result.pagination.total)
-      }
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
@@ -187,17 +183,6 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   // Data fetching intentionally synchronizes the inbox with server-side filters.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { void load() }, [load, reloadVersion])
-
-  useEffect(() => {
-    if (scope === 'pending' && !search && !overdueOnly && !dateFrom && !dateTo) return
-    let active = true
-    void listApprovalInbox({ scope: 'pending', page: 1, limit: 1 })
-      .then((result) => {
-        if (active) setPendingCount(result.pagination.total)
-      })
-      .catch(() => undefined)
-    return () => { active = false }
-  }, [dateFrom, dateTo, overdueOnly, reloadVersion, scope, search])
 
   useEffect(() => {
     const refreshFromEvent = () => { setIsLoading(true); setReloadVersion((value) => value + 1) }
@@ -267,7 +252,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const [sortBy, sortOrder] = sort.split(':') as [string, 'asc' | 'desc']
 
   return <>
-    <PageHeader className="catalog-page-header" title="Chờ phê duyệt" />
+    <PageHeader className="catalog-page-header" title="Phê duyệt" />
     <SurfaceCard className="admin-section approval-inbox">
       <div className="approval-inbox-tabs" role="tablist" aria-label="Phạm vi phiếu phê duyệt">
         {visibleTabs.map((tab) => (
@@ -280,9 +265,6 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
             onClick={() => selectScope(tab.value)}
           >
             <span>{tab.label}</span>
-            {tab.value === 'pending' && pendingCount > 0 && (
-              <span className="approval-tab-count">{pendingCount}</span>
-            )}
           </button>
         ))}
       </div>
@@ -336,7 +318,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
               {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
             </button>
           </div>
-          <AdvancedFilterPanel id="approval-inbox-filters" label="Bộ lọc danh sách chờ phê duyệt" isOpen={isFilterOpen}>
+          <AdvancedFilterPanel id="approval-inbox-filters" label="Bộ lọc danh sách phê duyệt" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
               <div className="advanced-filter-fields">
                 {scope === 'pending' ? (
@@ -400,14 +382,16 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable className="admin-table approval-inbox-table" fixedLayout><thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
+          <DataTable className={scope === 'pending' ? 'admin-table approval-inbox-table approval-inbox-table-pending' : 'admin-table approval-inbox-table'} fixedLayout><thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
             <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước</SortableTableHeader>
-            <SortableTableHeader column="assignedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày giao</SortableTableHeader>
+            {scope === 'processed' && (
+              <SortableTableHeader column="assignedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày giao</SortableTableHeader>
+            )}
             <SortableTableHeader column="dueAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Hạn xử lý</SortableTableHeader>
             <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
-          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={8} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
+          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 7 : 8} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
             const subtitle = task.request ? formatRequestFormSubtitle(task.request) : ''
-            return <tr className="approval-inbox-row" key={task.id} tabIndex={0} onClick={() => onOpenRequest(task.requestId, task.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenRequest(task.requestId, task.id) } }}><td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpenRequest(task.requestId, task.id) }}>{task.request?.requestNo ?? '—'}</button></td><td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong>{subtitle && <small className="request-form-version">{subtitle}</small>}</td><td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td><td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td><td><strong>{task.stepName}</strong>{task.stepRunNo > 1 && <small>Lần duyệt thứ {task.stepRunNo}</small>}</td><td>{formatDateTime(task.assignedAt)}</td><td>{task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{scope === 'pending' && task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td><td><ApprovalTaskStatusBadge status={task.status} /></td></tr>
+            return <tr className="approval-inbox-row" key={task.id} tabIndex={0} onClick={() => onOpenRequest(task.requestId, task.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenRequest(task.requestId, task.id) } }}><td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpenRequest(task.requestId, task.id) }}>{task.request?.requestNo ?? '—'}</button></td><td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong>{subtitle && <small className="request-form-version">{subtitle}</small>}</td><td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td><td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td><td><strong>{task.stepName}</strong>{task.stepRunNo > 1 && <small>Lần duyệt thứ {task.stepRunNo}</small>}</td>{scope === 'processed' && <td>{formatDateTime(task.assignedAt)}</td>}<td>{task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{scope === 'pending' && task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td><td><ApprovalTaskStatusBadge status={task.status} /></td></tr>
           })}</tbody></DataTable>
           <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
         </>
