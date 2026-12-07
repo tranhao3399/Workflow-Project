@@ -42,7 +42,7 @@ interface RequestDetailPageProps {
   composeFormId?: string
   currentUserId: string
   taskId?: string
-  viewContext?: 'requester' | 'approver'
+  viewContext?: 'requester' | 'approver' | 'monitoring'
   onBack: () => void
   onDeleted: () => void
   onOpenRequest: (requestId: string, replace?: boolean) => void
@@ -83,7 +83,8 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const [migrationReview] = useState<DraftMigrationReviewItem[]>(() => (requestId ? readMigrationReview(requestId) : []))
 
   const isComposeMode = Boolean(!requestId && composeFormId)
-  const isApproverView = !isComposeMode && (viewContext === 'approver' || Boolean(taskId))
+  const isMonitoringView = !isComposeMode && viewContext === 'monitoring'
+  const isApproverView = !isComposeMode && (viewContext === 'approver' || isMonitoringView || Boolean(taskId))
   const fingerprint = useMemo(() => canonicalRequestFingerprint(title, formData), [formData, title])
   const canEditActive = isComposeMode || Boolean(!isApproverView && request?.availableActions.canEdit)
   const isDirty = Boolean(canEditActive && savedFingerprint && fingerprint !== savedFingerprint)
@@ -716,7 +717,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
       <button className="breadcrumb-link" type="button" onClick={navigateBack}>
-        {isApproverView ? 'Phê duyệt' : 'Phiếu của tôi'}
+        {isMonitoringView ? 'Theo dõi phiếu' : isApproverView ? 'Phê duyệt' : 'Phiếu của tôi'}
       </button>
       <span aria-hidden="true">/</span>
       <strong>{request.requestNo}</strong>

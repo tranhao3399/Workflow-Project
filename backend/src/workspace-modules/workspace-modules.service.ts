@@ -14,7 +14,7 @@ type WorkspaceModuleSeed = Pick<WorkspaceModule, 'moduleKey' | 'name' | 'path' |
 const SEEDS: WorkspaceModuleSeed[] = [
   { moduleKey: 'DASHBOARD', name: 'Tổng quan', path: '/overview', icon: 'layout-dashboard', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 10, isEnabled: true, isCore: true },
   { moduleKey: 'MY_REQUESTS', name: 'Phiếu của tôi', path: '/my-requests', icon: 'file-text', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 20, isEnabled: true, isCore: false },
-  { moduleKey: 'APPROVAL_INBOX', name: 'Chờ phê duyệt', path: '/approval-inbox', icon: 'check-square', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 30, isEnabled: true, requiredPermission: APPROVAL_HANDLE_PERMISSION, isCore: false },
+  { moduleKey: 'APPROVAL_INBOX', name: 'Phê duyệt', path: '/approval-inbox', icon: 'check-square', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 30, isEnabled: true, requiredPermission: APPROVAL_HANDLE_PERMISSION, isCore: false },
   { moduleKey: 'REQUEST_MONITORING', name: 'Theo dõi phiếu', path: '/request-monitoring', icon: 'clipboard-list', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 35, isEnabled: true, isCore: false },
   { moduleKey: 'FORM_BUILDER', name: 'Quản lý biểu mẫu', path: '/form-builder', icon: 'file-pen-line', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 40, isEnabled: true, requiredPermission: 'FORM_BUILDER.VIEW', isCore: false },
   { moduleKey: 'WORKFLOW_BUILDER', name: 'Quản lý quy trình', path: '/workflow-builder', icon: 'git-branch', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 50, isEnabled: true, requiredPermission: 'WORKFLOW_BUILDER.VIEW', isCore: false },

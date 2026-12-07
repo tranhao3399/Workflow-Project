@@ -84,18 +84,23 @@ const navigationKeyByPath: Record<string, NavigationKey> = {
   '/settings': 'settings',
 }
 
+function normalizePathname(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') || '/' : pathname
+}
+
 function getRouteKey(pathname: string): NavigationKey {
-  const direct = navigationKeyByPath[pathname]
+  const normalized = normalizePathname(pathname)
+  const direct = navigationKeyByPath[normalized]
   if (direct) return direct
-  if (/^\/employees\/[^/]+$/.test(pathname)) return 'employee-detail'
-  if (/^\/departments\/[^/]+$/.test(pathname)) return 'department-detail'
-  if (/^\/job-titles\/[^/]+(?:\/edit)?$/.test(pathname)) return 'job-title-detail'
-  if (/^\/users\/[^/]+$/.test(pathname)) return 'user-detail'
-  if (/^\/permissions\/[^/]+$/.test(pathname)) return 'role-detail'
-  if (/^\/form-groups\/[^/]+$/.test(pathname)) return 'form-group-detail'
-  if (/^\/form-builder\/[^/]+$/.test(pathname)) return 'form-definition-detail'
-  if (/^\/workflow-builder\/[^/]+$/.test(pathname)) return 'workflow-definition-detail'
-  if (/^\/requests\/[^/]+$/.test(pathname) || /^\/my-requests\/[^/]+$/.test(pathname)) return 'request-detail'
+  if (/^\/employees\/[^/]+$/.test(normalized)) return 'employee-detail'
+  if (/^\/departments\/[^/]+$/.test(normalized)) return 'department-detail'
+  if (/^\/job-titles\/[^/]+(?:\/edit)?$/.test(normalized)) return 'job-title-detail'
+  if (/^\/users\/[^/]+$/.test(normalized)) return 'user-detail'
+  if (/^\/permissions\/[^/]+$/.test(normalized)) return 'role-detail'
+  if (/^\/form-groups\/[^/]+$/.test(normalized)) return 'form-group-detail'
+  if (/^\/form-builder\/[^/]+$/.test(normalized)) return 'form-definition-detail'
+  if (/^\/workflow-builder\/[^/]+$/.test(normalized)) return 'workflow-definition-detail'
+  if (/^\/requests\/[^/]+$/.test(normalized) || /^\/my-requests\/[^/]+$/.test(normalized)) return 'request-detail'
   return 'overview'
 }
 
@@ -211,7 +216,7 @@ const pageMeta: Record<NavigationKey, { title: string; description?: string }> =
   'my-requests': { title: 'Phiếu của tôi', description: 'Theo dõi các phiếu bạn đã tạo và tiến độ xử lý hiện tại.' },
   'new-request': { title: 'Tạo phiếu' },
   'request-detail': { title: 'Chi tiết phiếu' },
-  'approval-inbox': { title: 'Chờ phê duyệt', description: 'Ưu tiên các yêu cầu theo hạn xử lý và mức độ cần chú ý.' },
+  'approval-inbox': { title: 'Phê duyệt', description: 'Ưu tiên các yêu cầu theo hạn xử lý và mức độ cần chú ý.' },
   'request-monitoring': { title: 'Theo dõi phiếu', description: 'Theo dõi tiến độ xử lý các phiếu trong phạm vi quản lý của bạn.' },
   notifications: { title: 'Thông báo', description: 'Theo dõi các cập nhật và công việc liên quan đến bạn.' },
   'form-builder': { title: 'Quản lý biểu mẫu' },
@@ -309,7 +314,11 @@ function toNavigationItems(modules: WorkspaceModule[]): NavigationItem[] {
         { key: 'job-titles', label: 'Chức danh', section },
       ] satisfies NavigationItem[]
     }
-    const label = module.moduleKey === 'USERS' ? 'Tài khoản người dùng' : module.name
+    const label = module.moduleKey === 'USERS'
+      ? 'Tài khoản người dùng'
+      : module.moduleKey === 'APPROVAL_INBOX'
+        ? 'Phê duyệt'
+        : module.name
     return [{ key, label, section } satisfies NavigationItem]
   })
 }
@@ -411,6 +420,12 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => window.localStorage.getItem('workflow:sidebar-collapsed') === 'true')
   const [approvalInboxReturnSearch, setApprovalInboxReturnSearch] = useState('')
   const [requestMonitoringReturnSearch, setRequestMonitoringReturnSearch] = useState('')
+  const [requestOrigin, setRequestOrigin] = useState<'inbox' | 'monitoring' | 'own'>(() => {
+    const from = new URLSearchParams(window.location.search).get('from')
+    if (from === 'approval-inbox') return 'inbox'
+    if (from === 'request-monitoring') return 'monitoring'
+    return 'own'
+  })
 
   const refreshCurrentUser = useCallback(() => {
     void getCurrentUser().then(onCurrentUserUpdated).catch(() => undefined)
@@ -433,9 +448,9 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const administrationNavigation = navigationItems.filter((item) => item.section === 'administration')
   const meta = pageMeta[activePage]
   const requestOpenedFromInbox = activePage === 'request-detail'
-    && new URLSearchParams(window.location.search).get('from') === 'approval-inbox'
+    && (requestOrigin === 'inbox' || new URLSearchParams(window.location.search).get('from') === 'approval-inbox')
   const requestOpenedFromMonitoring = activePage === 'request-detail'
-    && new URLSearchParams(window.location.search).get('from') === 'request-monitoring'
+    && (requestOrigin === 'monitoring' || new URLSearchParams(window.location.search).get('from') === 'request-monitoring')
   const selectedApprovalTaskId = activePage === 'request-detail'
     ? new URLSearchParams(window.location.search).get('taskId') ?? undefined
     : undefined
@@ -564,6 +579,14 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
       setSelectedRequestId(getRequestId(window.location.pathname))
       const nextRouteKey = getRouteKey(window.location.pathname)
       const nextParams = new URLSearchParams(window.location.search)
+      const fromParam = nextParams.get('from')
+      setRequestOrigin(
+        fromParam === 'approval-inbox'
+          ? 'inbox'
+          : fromParam === 'request-monitoring'
+            ? 'monitoring'
+            : 'own',
+      )
       setSelectedComposeFormId(
         nextRouteKey === 'new-request'
           ? nextParams.get('composeFormId')
@@ -611,7 +634,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
       document.activeElement.blur()
     }
-  }, [activePage])
+  }, [activeNavigationKey, activePage, selectedRequestId])
 
   useEffect(() => {
     const staysInEmployeeFlow = ['employees', 'new-employee', 'employee-detail'].includes(activePage)
@@ -685,6 +708,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setPendingNavigationAction(null)
     if (item.key !== 'approval-inbox') setApprovalInboxReturnSearch('')
     if (item.key !== 'request-monitoring') setRequestMonitoringReturnSearch('')
+    setRequestOrigin('own')
     updatePath(item.key, query)
     setActivePage(item.key)
     setSelectedUserId(null)
@@ -980,32 +1004,41 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   function openRequest(requestId: string, replace = false) {
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
-    setSelectedRequestId(requestId)
-    setActivePage('request-detail')
-    const path = `/requests/${requestId}`
+    const preservedOrigin = requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own'
+    setRequestOrigin(preservedOrigin)
+    const query = preservedOrigin === 'inbox'
+      ? '?from=approval-inbox'
+      : preservedOrigin === 'monitoring'
+        ? '?from=request-monitoring'
+        : ''
+    const path = `/requests/${requestId}${query}`
     if (replace) window.history.replaceState(null, '', path)
     else window.history.pushState(null, '', path)
+    setSelectedRequestId(requestId)
+    setActivePage('request-detail')
   }
 
   function openApprovalRequest(requestId: string, taskId?: string) {
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setApprovalInboxReturnSearch(window.location.pathname === '/approval-inbox' ? window.location.search : '')
-    setSelectedRequestId(requestId)
-    setActivePage('request-detail')
     const query = taskId
       ? `?from=approval-inbox&taskId=${encodeURIComponent(taskId)}`
       : '?from=approval-inbox'
     window.history.pushState(null, '', `/requests/${requestId}${query}`)
+    setRequestOrigin('inbox')
+    setSelectedRequestId(requestId)
+    setActivePage('request-detail')
   }
 
   function openMonitoringRequest(requestId: string) {
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setRequestMonitoringReturnSearch(window.location.pathname === '/request-monitoring' ? window.location.search : '')
+    window.history.pushState(null, '', `/requests/${requestId}?from=request-monitoring`)
+    setRequestOrigin('monitoring')
     setSelectedRequestId(requestId)
     setActivePage('request-detail')
-    window.history.pushState(null, '', `/requests/${requestId}?from=request-monitoring`)
   }
 
   function returnToRequests() {
@@ -1013,6 +1046,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setCreateModalState({ open: false })
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
+    setRequestOrigin('own')
     setActivePage('my-requests')
     updatePath('my-requests')
   }
@@ -1021,22 +1055,24 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
-    setActivePage('approval-inbox')
+    setRequestOrigin('own')
     const nextPath = approvalInboxReturnSearch ? `/approval-inbox${approvalInboxReturnSearch}` : '/approval-inbox'
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.pushState(null, '', nextPath)
     }
+    setActivePage('approval-inbox')
   }
 
   function returnToRequestMonitoring() {
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
-    setActivePage('request-monitoring')
+    setRequestOrigin('own')
     const nextPath = requestMonitoringReturnSearch ? `/request-monitoring${requestMonitoringReturnSearch}` : '/request-monitoring'
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.pushState(null, '', nextPath)
     }
+    setActivePage('request-monitoring')
   }
 
   function openNotifications() {
@@ -1062,9 +1098,11 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     const navigate = () => {
       setHasUnsavedChanges(false)
       if (target.requestId) {
+        const fromParam = new URL(target.path, window.location.origin).searchParams.get('from')
+        setRequestOrigin(fromParam === 'approval-inbox' ? 'inbox' : fromParam === 'request-monitoring' ? 'monitoring' : 'own')
+        window.history.pushState(null, '', target.path)
         setSelectedRequestId(target.requestId)
         setActivePage('request-detail')
-        window.history.pushState(null, '', target.path)
         return
       }
 
@@ -1159,9 +1197,11 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         : requestOpenedFromMonitoring
           ? returnToRequestMonitoring
           : returnToRequests
-      const detailContext = requestOpenedFromInbox || requestOpenedFromMonitoring || Boolean(selectedApprovalTaskId)
-        ? 'approver'
-        : 'requester'
+      const detailContext = requestOpenedFromMonitoring
+        ? 'monitoring'
+        : requestOpenedFromInbox || Boolean(selectedApprovalTaskId)
+          ? 'approver'
+          : 'requester'
       return (
         <RequestDetailPage
           key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own')}`}
@@ -1213,9 +1253,9 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     <nav aria-label="Điều hướng chính">
       {isMenuLoading && <p className="sidebar-menu-note">Đang tải menu...</p>}
       {!isMenuLoading && hasMenuError && <p className="sidebar-menu-note sidebar-menu-warning">Không thể tải cấu hình menu.</p>}
-      {workspaceNavigation.length > 0 && <><p className="nav-heading">KHÔNG GIAN LÀM VIỆC</p>{workspaceNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
-      {designNavigation.length > 0 && <><p className="nav-heading design-heading">BIỂU MẪU & QUY TRÌNH</p>{designNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
-      {administrationNavigation.length > 0 && <><p className="nav-heading administration-heading">QUẢN TRỊ</p>{administrationNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
+      {workspaceNavigation.length > 0 && <><p className="nav-heading">KHÔNG GIAN LÀM VIỆC</p>{workspaceNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} aria-current={activeNavigationKey === item.key ? 'page' : undefined} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
+      {designNavigation.length > 0 && <><p className="nav-heading design-heading">BIỂU MẪU & QUY TRÌNH</p>{designNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} aria-current={activeNavigationKey === item.key ? 'page' : undefined} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
+      {administrationNavigation.length > 0 && <><p className="nav-heading administration-heading">QUẢN TRỊ</p>{administrationNavigation.map((item) => <button className={activeNavigationKey === item.key ? 'nav-item active' : 'nav-item'} type="button" key={item.key} title={item.label} aria-current={activeNavigationKey === item.key ? 'page' : undefined} onClick={() => navigateTo(item)}><NavigationIcon navigationKey={item.key} /><span className="nav-label">{item.label}</span></button>)}</>}
       {!isMenuLoading && navigationItems.length === 0 && <p className="sidebar-menu-note">Không có module nào được cấu hình cho vai trò này.</p>}
     </nav>
   </>
