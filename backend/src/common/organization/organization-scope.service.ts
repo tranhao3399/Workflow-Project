@@ -42,11 +42,15 @@ export class OrganizationScopeService {
     const roles = user.roleIds?.length
       ? await this.roles
           .find({ _id: { $in: user.roleIds }, isActive: true })
-          .select({ key: 1 })
+          .select({ key: 1, permissionKeys: 1 })
           .lean()
           .exec()
       : [];
-    const fullAccess = roles.some((role) => FULL_SCOPE_ROLE_KEYS.has(role.key));
+    const fullAccess = roles.some(
+      (role) =>
+        FULL_SCOPE_ROLE_KEYS.has(role.key) ||
+        Boolean((role as { permissionKeys?: string[] }).permissionKeys?.includes('REQUESTS.VIEW_ALL')),
+    );
     const employee = user.employeeId
       ? await this.employees
           .findById(user.employeeId)
@@ -99,19 +103,12 @@ export class OrganizationScopeService {
     const workUnitRootIds = managedRoots
       .filter((department) => (department as { unitType?: string }).unitType !== 'DEPARTMENT')
       .map((department) => department._id.toString());
-    const [workUnitIds, functionalDepartmentIds, directReports] = await Promise.all([
+    const [workUnitIds, functionalDepartmentIds, directReportEmployeeIds] = await Promise.all([
       workUnitRootIds.length ? this.descendantIds(workUnitRootIds) : Promise.resolve([]),
       functionalRootIds.length ? this.descendantIds(functionalRootIds) : Promise.resolve([]),
-      typeof this.employees.find === 'function'
-        ? this.employees
-            .find({ managerId: user.employeeId, isActive: true })
-            .select({ _id: 1 })
-            .lean()
-            .exec()
-        : Promise.resolve([]),
+      this.recursiveDirectReportIds(user.employeeId),
     ]);
     const departmentIds = [...new Set([...workUnitIds, ...functionalDepartmentIds])];
-    const directReportEmployeeIds = directReports.map((item) => item._id.toString());
     return {
       fullAccess: false,
       employeeId: user.employeeId.toString(),
@@ -230,6 +227,76 @@ export class OrganizationScopeService {
     return (
       scope.fullAccess || scope.departmentIds.includes(departmentId.toString())
     );
+  }
+
+  async canAccessRequest(
+    userId: string,
+    request: {
+      requesterEmployeeId?: string | Types.ObjectId;
+      requesterSnapshot: {
+        departmentId?: string | Types.ObjectId;
+        workUnitId?: string | Types.ObjectId;
+      };
+    },
+  ): Promise<boolean> {
+    const scope = await this.resolve(userId);
+    if (scope.fullAccess) return true;
+    const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
+    const workUnitIds =
+      scope.workUnitIds ?? (functionalDepartmentIds.length ? [] : scope.departmentIds);
+    const requesterWorkUnitId = request.requesterSnapshot.workUnitId?.toString();
+    const requesterDepartmentId = request.requesterSnapshot.departmentId?.toString();
+    const effectiveWorkUnitId = requesterWorkUnitId ?? requesterDepartmentId;
+    if (
+      workUnitIds.length &&
+      effectiveWorkUnitId &&
+      workUnitIds.includes(effectiveWorkUnitId)
+    ) {
+      return true;
+    }
+    if (
+      functionalDepartmentIds.length &&
+      requesterDepartmentId &&
+      functionalDepartmentIds.includes(requesterDepartmentId)
+    ) {
+      return true;
+    }
+    const requesterEmployeeId = request.requesterEmployeeId?.toString();
+    return Boolean(
+      requesterEmployeeId &&
+        scope.directReportEmployeeIds?.includes(requesterEmployeeId),
+    );
+  }
+
+  async descendantUnitIds(rootId: string): Promise<string[]> {
+    return this.descendantIds([rootId]);
+  }
+
+  private async recursiveDirectReportIds(
+    rootEmployeeId: string | Types.ObjectId,
+  ): Promise<string[]> {
+    if (typeof this.employees.find !== 'function') return [];
+    const seen = new Set<string>([rootEmployeeId.toString()]);
+    const result: string[] = [];
+    let frontier = [rootEmployeeId.toString()];
+    while (frontier.length) {
+      const children = await this.employees
+        .find({ managerId: { $in: frontier }, isActive: true })
+        .select({ _id: 1 })
+        .lean()
+        .exec();
+      const nextFrontier: string[] = [];
+      for (const child of children) {
+        const id = child._id.toString();
+        if (!seen.has(id)) {
+          seen.add(id);
+          result.push(id);
+          nextFrontier.push(id);
+        }
+      }
+      frontier = nextFrontier;
+    }
+    return result;
   }
 
   private async descendantIds(rootIds: readonly string[]): Promise<string[]> {

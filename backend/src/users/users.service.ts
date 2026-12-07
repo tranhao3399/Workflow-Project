@@ -350,16 +350,23 @@ export class UsersService {
     roles: readonly RoleDocument[],
     employeeId?: Types.ObjectId | null,
   ): Promise<boolean> {
-    if (roles.some((role) => role.isActive && ['ADMIN', 'DIRECTOR', 'CEO'].includes(role.key))) {
+    if (
+      roles.some(
+        (role) =>
+          role.isActive &&
+          (['ADMIN', 'DIRECTOR', 'CEO'].includes(role.key) ||
+            (role.permissionKeys ?? []).includes('REQUESTS.VIEW_ALL')),
+      )
+    ) {
       return true;
     }
     if (!employeeId) return false;
     const [managesDepartment, managesEmployee] = await Promise.all([
       typeof this.departmentModel?.exists === 'function'
-        ? this.departmentModel.exists({ managerEmployeeId: employeeId, isActive: true })
+        ? this.departmentModel.exists({ managerEmployeeId: employeeId, isActive: { $ne: false } })
         : null,
       typeof this.employeeModel?.exists === 'function'
-        ? this.employeeModel.exists({ managerId: employeeId, isActive: true })
+        ? this.employeeModel.exists({ managerId: employeeId, isActive: { $ne: false } })
         : null,
     ]);
     return Boolean(managesDepartment || managesEmployee);

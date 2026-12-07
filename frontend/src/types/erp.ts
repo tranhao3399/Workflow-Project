@@ -144,6 +144,7 @@ export type NavigationKey =
   | 'new-request'
   | 'request-detail'
   | 'approval-inbox'
+  | 'request-monitoring'
   | 'notifications'
   | 'form-builder'
   | 'form-groups'

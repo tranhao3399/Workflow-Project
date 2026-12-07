@@ -20,7 +20,11 @@ export class WorkspaceModulesController {
   @ApiOperation({ summary: 'Menu module đang bật', description: 'Yêu cầu Bearer access token. Trả các module đang bật toàn hệ thống; frontend tiếp tục lọc theo effective permission của user.' })
   @ApiOkResponse({ description: 'Danh sách module đang bật.', type: [Object] })
   findMyMenu(@Req() request: RequestWithContext) {
-    return this.workspaceModulesService.findEnabled(request.user?.permissionKeys ?? []);
+    const permissionKeys = request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [];
+    const hasMonitoringAccess = Boolean(
+      request.user?.hasManagedScope || permissionKeys.includes('REQUESTS.VIEW_ALL'),
+    );
+    return this.workspaceModulesService.findEnabled(permissionKeys, hasMonitoringAccess);
   }
 
   @Get()

@@ -712,17 +712,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const currentApproverLabel = formatCurrentApproversLabel(request, approvalTask)
   const progressSteps = buildWorkflowProgressSteps(request, history, currentApproverLabel)
   const revisionRound = approvalTask?.revisionRound ?? request.revisionRound ?? 0
-  const leaveFieldLabel = request.leaveDeductionApplied
-    ? (request.formSnapshot?.fields.find((field) => field.key === request.leaveDeductionApplied?.fieldKey)?.label?.trim()
-      || request.leaveDeductionApplied.fieldKey)
-    : undefined
-  const leaveRefundReason = request.status === requestStatus.rejected
-    ? 'sau khi phiếu bị từ chối'
-    : request.status === requestStatus.cancelled
-      ? 'sau khi hủy phiếu'
-      : request.status === requestStatus.voided
-        ? 'sau khi vô hiệu hóa phiếu'
-        : 'sau khi dừng xử lý phiếu'
 
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
@@ -796,21 +785,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         )}
       </div>
     </section>
-
-    {request.leaveDeductionApplied && (
-      <section className="request-leave-deduction-callout" role="status">
-        <strong>
-          {request.leaveDeductionApplied.refundedAt
-            ? `Đã hoàn lại ${request.leaveDeductionApplied.days} ngày phép năm`
-            : `Đã trừ ${request.leaveDeductionApplied.days} ngày phép năm`}
-        </strong>
-        <span>
-          {request.leaveDeductionApplied.refundedAt
-            ? `Hoàn quỹ phép lúc ${formatDateTime(request.leaveDeductionApplied.refundedAt, 'date-first')} ${leaveRefundReason} (đã khấu trừ lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt, 'date-first')}).`
-            : `Khấu trừ tự động từ trường "${leaveFieldLabel}" lúc ${formatDateTime(request.leaveDeductionApplied.deductedAt, 'date-first')}.`}
-        </span>
-      </section>
-    )}
 
     {request.definitionVersion.status === 'OUTDATED' && (
       <section className="request-version-callout" role="alert">

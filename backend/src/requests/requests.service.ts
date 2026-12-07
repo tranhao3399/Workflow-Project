@@ -108,6 +108,10 @@ export class RequestsService {
     return this.queryService.findManaged(userId, query, permissionKeys);
   }
 
+  getManagedDepartments(userId: string, permissionKeys: readonly string[] = []) {
+    return this.queryService.getManagedDepartments(userId, permissionKeys);
+  }
+
   findOne(userId: string, id: string, permissionKeys: readonly string[]) {
     return this.queryService.findOne(userId, id, permissionKeys);
   }

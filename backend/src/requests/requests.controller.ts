@@ -89,6 +89,16 @@ export class RequestsController {
     return this.service.findManaged(this.userId(request), query, this.permissions(request));
   }
 
+  @Get('managed/departments')
+  @ApiOperation({ summary: 'Danh sách phòng ban / đơn vị thuộc phạm vi theo dõi phiếu của người gọi' })
+  @ApiOkResponse({ type: ApiDataResponseDto })
+  async managedDepartments(@Req() request: RequestWithContext) {
+    return dataResponse(await this.service.getManagedDepartments(
+      this.userId(request),
+      this.permissions(request),
+    ));
+  }
+
   @Get('compose/:formDefinitionId')
   @ApiOperation({ summary: 'Khởi tạo dữ liệu biểu mẫu trước khi lưu phiếu nháp' })
   @ApiParam({ name: 'formDefinitionId', description: 'MongoDB ObjectId của Form Definition đang PUBLISHED.' })

@@ -968,12 +968,12 @@ function buildOutgoingFlowOptions(element: DiagramElement): BpmnFlowOption[] {
     const flowName = flow.businessObject.name?.trim()
     const targetKind = flow.target ? selectionKind(flow.target.type) : null
     const targetName = flow.target?.businessObject.name?.trim() || (targetKind ? selectionKindTitle(targetKind) : 'Chưa có đích')
-    const baseLabel = flowName ? `${flowName} → ${targetName}` : `→ ${targetName}`
     return {
       id: flow.id,
       targetId: flow.target?.id ?? '',
       targetKind,
-      baseLabel,
+      flowName,
+      baseLabel: targetName,
     }
   })
   const counts = new Map<string, number>()
@@ -995,7 +995,7 @@ function buildOutgoingFlowOptions(element: DiagramElement): BpmnFlowOption[] {
     seen.set(entry.baseLabel, index)
     return {
       id: entry.id,
-      label: `${entry.baseLabel} (nhánh ${index})`,
+      label: entry.flowName ? `${entry.baseLabel} (${entry.flowName})` : `${entry.baseLabel} (#${index})`,
       targetId: entry.targetId,
       targetKind: entry.targetKind,
     }
