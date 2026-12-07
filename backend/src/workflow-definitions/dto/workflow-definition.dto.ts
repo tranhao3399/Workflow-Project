@@ -109,8 +109,10 @@ export class CreateWorkflowDefinitionDto {
 
 export class UpdateWorkflowDefinitionDto {
   @ApiProperty({ minimum: 0, description: 'Revision hiện tại của document để chống ghi đè.' }) @Type(() => Number) @IsInt() @Min(0) expectedRevision: number;
+  @ApiPropertyOptional({ example: 'LEAVE_APPROVAL' }) @IsOptional() @Transform(upper) @IsString() @Matches(/^[A-Z][A-Z0-9_]*$/) @MaxLength(80) code?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(160) name?: string;
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(2000) description?: string;
+  @ApiPropertyOptional({ description: 'Đổi biểu mẫu liên kết (chỉ áp dụng cho bản nháp phiên bản 1).' }) @IsOptional() @IsMongoId() formDefinitionId?: string;
   @ApiPropertyOptional({
     description: 'BPMN XML mới. Backend biên dịch và cập nhật đồng thời steps; client không được gửi steps trực tiếp.',
     maxLength: MAX_BPMN_XML_CHARACTERS,

@@ -257,14 +257,62 @@ export class WorkflowDefinitionsService {
     if (!current) throw new NotFoundException('Không tìm thấy Workflow Definition.');
     this.requireDraft(current);
     const update: Record<string, unknown> = { updatedBy: this.actorId(request) };
+    const isFirstVersionDraft = current.version === 1 && !current.previousVersionId;
+
+    const nextCode = input.code?.trim().toUpperCase() ?? current.code;
+    const codeChanged = nextCode !== current.code;
+    if (codeChanged) {
+      if (!isFirstVersionDraft) {
+        throw new ConflictException({
+          field: 'code',
+          message: 'Chỉ bản nháp phiên bản 1 mới được chỉnh sửa mã quy trình.',
+        });
+      }
+      if (await this.workflows.exists({ code: nextCode, _id: { $ne: current._id } })) {
+        throw new ConflictException({
+          field: 'code',
+          message: 'Mã quy trình đã tồn tại.',
+        });
+      }
+      update.code = nextCode;
+    }
+
+    const nextFormIdStr = input.formDefinitionId ?? current.formDefinitionId.toString();
+    const formChanged = nextFormIdStr !== current.formDefinitionId.toString();
+    if (formChanged) {
+      if (!isFirstVersionDraft) {
+        throw new ConflictException({
+          field: 'formDefinitionId',
+          message: 'Chỉ bản nháp phiên bản 1 mới được đổi biểu mẫu liên kết.',
+        });
+      }
+      const targetForm = await this.requireWorkflowForm(nextFormIdStr);
+      if (
+        await this.workflows.exists({
+          formDefinitionId: targetForm._id,
+          status: 'DRAFT',
+          _id: { $ne: current._id },
+        })
+      ) {
+        throw new ConflictException({
+          field: 'formDefinitionId',
+          message: 'Biểu mẫu được chọn đã có một Quy trình DRAFT đang chỉnh sửa.',
+        });
+      }
+      update.formDefinitionId = targetForm._id;
+    }
+
     if (input.name !== undefined) update.name = input.name.trim();
     if (input.description !== undefined) update.description = input.description.trim();
-    if (input.bpmnXml !== undefined) {
-      const form = await this.forms.findById(current.formDefinitionId).select({ fields: 1 }).lean().exec();
+
+    const xmlToCompile = input.bpmnXml ?? (formChanged ? current.bpmnXml : undefined);
+    if (xmlToCompile !== undefined) {
+      const effectiveFormId = formChanged ? nextFormIdStr : current.formDefinitionId.toString();
+      const form = await this.forms.findById(effectiveFormId).select({ fields: 1 }).lean().exec();
       if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
-      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
+      const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, { mode: 'draft' });
       await this.assertApprovalStepAssigneesAuthorized(compiled.steps);
-      update.bpmnXml = input.bpmnXml;
+      if (input.bpmnXml !== undefined) update.bpmnXml = input.bpmnXml;
       update.startStepKey = compiled.startStepKey;
       update.steps = compiled.steps;
     }
@@ -278,8 +326,28 @@ export class WorkflowDefinitionsService {
     await this.auditLogs.record(request, {
       action: 'WORKFLOW.UPDATED', description: 'Đã cập nhật Workflow nháp.', outcome: AuditOutcome.SUCCESS,
       resource: { type: 'WORKFLOW_DEFINITION', id: updated._id.toString(), code: updated.code, name: updated.name },
-      changes: { before: { name: current.name, version: current.version, status: current.status }, after: { name: updated.name, version: updated.version, status: updated.status } },
-      metadata: { changedGraph: input.bpmnXml !== undefined, changedDescription: input.description !== undefined },
+      changes: {
+        before: {
+          code: current.code,
+          name: current.name,
+          formDefinitionId: current.formDefinitionId.toString(),
+          version: current.version,
+          status: current.status,
+        },
+        after: {
+          code: updated.code,
+          name: updated.name,
+          formDefinitionId: updated.formDefinitionId.toString(),
+          version: updated.version,
+          status: updated.status,
+        },
+      },
+      metadata: {
+        changedCode: codeChanged,
+        changedFormDefinition: formChanged,
+        changedGraph: input.bpmnXml !== undefined,
+        changedDescription: input.description !== undefined,
+      },
     });
     return this.toResponse(updated, await this.formMap([updated as StoredWorkflow]));
   }

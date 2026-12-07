@@ -18,8 +18,10 @@ export interface CreateWorkflowDefinitionInput {
 
 export interface UpdateWorkflowDefinitionInput {
   expectedRevision: number
+  code?: string
   name?: string
   description?: string
+  formDefinitionId?: string
   bpmnXml?: string
 }
 

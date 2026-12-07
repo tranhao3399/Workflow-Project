@@ -127,6 +127,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
   const isDraft = isNew || definition.status === 'DRAFT'
   const canRevertToDraft = definition?.status === 'PUBLISHED' && definition.hasRequests === false && canUpdate
   const isEditable = isDraft && (isNew ? canCreate : canUpdate)
+  const canEditIdentity = isEditable && (isNew || (definition.version === 1 && !definition.previousVersionId))
   const isDirty = diagramDirty || fingerprint(draft) !== originalFingerprint
   const availableForms = forms.filter((form) => form.status === 'DRAFT' || form.status === 'PUBLISHED' || form.id === draft.formDefinitionId)
   const linkedFormStatus = forms.find((form) => form.id === draft.formDefinitionId)?.status ?? definition?.formDefinition?.status
@@ -202,6 +203,12 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       const saved = definition
         ? await updateWorkflowDefinition(definition.id, {
             expectedRevision: definition.revision,
+            ...(canEditIdentity
+              ? {
+                  code: draft.code.trim().toUpperCase(),
+                  formDefinitionId: draft.formDefinitionId,
+                }
+              : {}),
             name: draft.name.trim(),
             description: draft.description.trim(),
             bpmnXml,
@@ -488,7 +495,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
       {!isInfoCollapsed && <div id="workflow-builder-general-information" className="form-builder-info-grid">
         <label className="form-builder-top-field">
           <span className="required-field-label">Mã quy trình</span>
-          <UppercaseCodeInput data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!isEditable || Boolean(definition)} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onValueChange={(value) => changeDraft({ code: value })} onBlur={() => { if (!definition) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
+          <UppercaseCodeInput data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!canEditIdentity} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onValueChange={(value) => changeDraft({ code: value })} onBlur={() => { if (canEditIdentity) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
           {metadataIssue('code') && <small className="field-error">{metadataIssue('code')}</small>}
         </label>
         <label className="form-builder-top-field">
@@ -505,7 +512,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
         >
           <span className="required-field-label">Biểu mẫu liên kết</span>
           <FilterSelect
-            disabled={!isEditable || Boolean(definition)}
+            disabled={!canEditIdentity}
             invalid={Boolean(metadataIssue('formDefinitionId'))}
             menuPortal
             menuPlacement="auto"
@@ -517,7 +524,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
               label: `${form.name} (v${form.version})`,
             }))}
             onChange={selectFormDefinition}
-            onBlur={() => { if (!definition) setTouchedMetadata((current) => ({ ...current, formDefinitionId: true })) }}
+            onBlur={() => { if (canEditIdentity) setTouchedMetadata((current) => ({ ...current, formDefinitionId: true })) }}
           />
           {metadataIssue('formDefinitionId') && <small className="field-error">{metadataIssue('formDefinitionId')}</small>}
         </div>

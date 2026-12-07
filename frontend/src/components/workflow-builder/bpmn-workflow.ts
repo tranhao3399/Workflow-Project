@@ -189,7 +189,7 @@ export const defaultWorkflowBpmnXml = `<?xml version="1.0" encoding="UTF-8"?>
 
 export const assigneeRuleLabels: Record<AssigneeRuleType, string> = {
   REQUESTER_DIRECT_MANAGER: 'Quản lý trực tiếp của người gửi',
-  REQUESTER_WORK_UNIT_MANAGER: 'Quản lý đơn vị / Phòng ban',
+  REQUESTER_WORK_UNIT_MANAGER: 'Quản lý đơn vị làm việc',
   REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER: 'Trưởng phòng chuyên môn',
   REQUESTER_PARENT_WORK_UNIT_MANAGER: 'Quản lý đơn vị cấp trên',
   REQUESTER_DEPARTMENT_MANAGER: 'Quản lý đơn vị làm việc (quy tắc cũ)',
