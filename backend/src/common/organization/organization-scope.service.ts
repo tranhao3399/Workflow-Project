@@ -46,10 +46,8 @@ export class OrganizationScopeService {
           .lean()
           .exec()
       : [];
-    const fullAccess = roles.some(
-      (role) =>
-        FULL_SCOPE_ROLE_KEYS.has(role.key) ||
-        Boolean((role as { permissionKeys?: string[] }).permissionKeys?.includes('REQUESTS.VIEW_ALL')),
+    const fullAccess = roles.some((role) =>
+      FULL_SCOPE_ROLE_KEYS.has(role.key),
     );
     const employee = user.employeeId
       ? await this.employees
@@ -151,6 +149,16 @@ export class OrganizationScopeService {
       clauses.push({ _id: { $in: visibleIds } });
     }
     if (clauses.length) {
+      if (scope.employeeId) {
+        const homeUnitId = scope.homeWorkUnitId ?? scope.homeDepartmentId;
+        const selfIncluded =
+          (homeUnitId && workUnitIds.includes(homeUnitId))
+          || (scope.homeDepartmentId && functionalDepartmentIds.includes(scope.homeDepartmentId))
+          || directReportEmployeeIds.length > 0;
+        if (!selfIncluded) {
+          clauses.push({ _id: scope.employeeId });
+        }
+      }
       return { $or: clauses };
     }
     return scope.employeeId ? { _id: scope.employeeId } : { _id: { $in: [] } };

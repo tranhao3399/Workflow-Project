@@ -1,5 +1,5 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import { Injectable, ForbiddenException, Optional } from '@nestjs/common';
 import { Model, Types, type QueryFilter } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLog } from '../audit-logs/schemas/audit-log.schema.js';
@@ -10,6 +10,7 @@ import { FormDefinition } from '../form-definitions/schemas/form-definition.sche
 import { Position } from '../positions/schemas/position.schema.js';
 import { Request } from '../requests/schemas/request.schema.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
+import { Role } from '../roles/schemas/role.schema.js';
 import {
   type ApprovalStepProgress,
   findWorkflowSnapshotStep,
@@ -53,24 +54,31 @@ export interface DashboardWorkflowGovernance {
 
 export interface DashboardHrSummary {
   activeEmployees: number;
-  newEmployeesThisMonth: number;
-  unlinkedEmployees: number;
+  activeDepartments: number;
+  activePositions: number;
 }
 
 export interface DashboardSystemSummary {
   canViewUsers: boolean;
   activeUsers: number;
-  unlinkedUsers: number;
+  canViewRoles: boolean;
+  activeRoles: number;
   canViewAudit: boolean;
   failedLogins24h: number;
 }
 
-const securityAlertActions = [
-  'USER.LOGIN_FAILED',
-  'AUTH.LOGIN_FAILED',
-  'USER.ACCOUNT_LOCKED',
-  'USER.LOGIN_LOCKED',
-] as const;
+export interface DashboardAuditEvent {
+  id: string;
+  action: string;
+  description: string;
+  actor: string;
+  target?: string;
+  resourceType?: string;
+  resourceCode?: string;
+  resourceName?: string;
+  outcome: string;
+  occurredAt: Date;
+}
 
 const readNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
@@ -94,6 +102,7 @@ export class DashboardService {
     @InjectModel(AuditLog.name) private readonly auditLogs: Model<AuditLog>,
     @InjectModel(WorkspaceModule.name) private readonly workspaceModules: Model<WorkspaceModule>,
     private readonly organizationScope: OrganizationScopeService,
+    @Optional() @InjectModel(Role.name) private readonly roles?: Model<Role>,
   ) {}
 
   async getDashboard(
@@ -145,6 +154,7 @@ export class DashboardService {
             directReportsTotal: 0,
             recentEmployees: [],
             securityEvents: [],
+            recentAuditEvents: [],
             workspaceModules: [],
             analytics: [],
           }),
@@ -196,8 +206,11 @@ export class DashboardService {
     if (
       hasAnyPermission(permissions, [
         'USER.VIEW',
+        'ROLE.VIEW',
         'AUDIT_LOG.VIEW',
         'WORKSPACE_MODULE.VIEW',
+        'FORM_BUILDER.VIEW',
+        'WORKFLOW_BUILDER.VIEW',
       ])
     ) {
       views.push('SYSTEM');
@@ -214,7 +227,13 @@ export class DashboardService {
     const canViewOwnRequests = Boolean(user.employeeId);
     const canViewApprovals = Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION));
     const now = new Date();
-    const requestFilter = { requesterUserId: userObjectId };
+    const ownRequestFilter: QueryFilter<Request> = { requesterUserId: userObjectId };
+    const visibleRequestFilter: QueryFilter<Request> = {
+      $or: [
+        { requesterUserId: userObjectId },
+        { notifiedUserIds: userObjectId, status: { $ne: 'DRAFT' } },
+      ],
+    };
 
     const [
       pendingApprovals,
@@ -237,22 +256,22 @@ export class DashboardService {
         ? this.approvalTasks.countDocuments({ assigneeUserId: userObjectId, status: 'PENDING', dueAt: { $lt: now } }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.countDocuments({ ...requestFilter, status: 'IN_PROGRESS' }).exec()
+        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'IN_PROGRESS' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.countDocuments({ ...requestFilter, status: 'APPROVED' }).exec()
+        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'APPROVED' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.countDocuments({ ...requestFilter, status: 'REVISION_REQUESTED' }).exec()
+        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'REVISION_REQUESTED' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.countDocuments({ ...requestFilter, status: 'REJECTED' }).exec()
+        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'REJECTED' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.countDocuments({ ...requestFilter, status: 'DRAFT' }).exec()
+        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'DRAFT' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.find(requestFilter).sort({ updatedAt: -1 }).limit(5).lean().exec()
+        ? this.requests.find(visibleRequestFilter).sort({ updatedAt: -1 }).limit(5).lean().exec()
         : [],
       canViewApprovals
         ? this.approvalTasks
@@ -321,13 +340,13 @@ export class DashboardService {
             filter: { status: 'IN_PROGRESS' },
           },
           {
-            key: 'revision-requests',
-            label: 'Cần bổ sung',
-            value: revisionRequests,
-            description: 'Phiếu cần bạn cập nhật thêm thông tin.',
-            tone: revisionRequests ? 'warning' : 'neutral',
+            key: 'attention-requests',
+            label: 'Cần lưu ý',
+            value: revisionRequests + rejectedRequests,
+            description: 'Phiếu cần bổ sung hoặc đã bị từ chối.',
+            tone: revisionRequests + rejectedRequests ? 'danger' : 'neutral',
             target: 'my-requests',
-            filter: { status: 'REVISION_REQUESTED' },
+            filter: { status: attentionStatus },
           },
         ]
       : [
@@ -396,6 +415,7 @@ export class DashboardService {
       directReportsTotal,
       recentEmployees: [],
       securityEvents: [],
+      recentAuditEvents: [],
       workspaceModules: [],
       analytics: [],
     };
@@ -408,16 +428,31 @@ export class DashboardService {
     workflowGovernance?: DashboardWorkflowGovernance;
     hrSummary?: DashboardHrSummary;
     systemSummary?: DashboardSystemSummary;
-    securityEvents: Array<{
-      id: string;
-      action: string;
-      description: string;
-      actor: string;
-      target?: string;
-      outcome: string;
-      occurredAt: Date;
-    }>;
+    recentAuditEvents: DashboardAuditEvent[];
+    securityEvents: DashboardAuditEvent[];
   }> {
+    const roleKeys = new Set(
+      [user.role, ...(user.roles ?? [])]
+        .filter((role): role is string => typeof role === 'string' && role.trim().length > 0)
+        .map((role) => role.trim().toUpperCase()),
+    );
+    const isAdmin = roleKeys.has('ADMIN');
+    const isDirector = !isAdmin && (roleKeys.has('DIRECTOR') || roleKeys.has('CEO'));
+    const hasAdminSystemAccess = hasAnyPermission(permissions, [
+      'USER.VIEW',
+      'ROLE.VIEW',
+      'AUDIT_LOG.VIEW',
+      'WORKSPACE_MODULE.VIEW',
+      'FORM_BUILDER.VIEW',
+      'WORKFLOW_BUILDER.VIEW',
+    ]);
+    if (!isAdmin && !isDirector && !hasAdminSystemAccess) {
+      return {
+        recentAuditEvents: [],
+        securityEvents: [],
+      };
+    }
+
     const canViewManagedRequests =
       Boolean(user.hasManagedScope) || permissions.has('REQUESTS.VIEW_ALL');
     const canViewForms = permissions.has('FORM_BUILDER.VIEW');
@@ -425,28 +460,31 @@ export class DashboardService {
     const hasWorkflowGovernance =
       canViewManagedRequests || canViewForms || canViewWorkflows;
     const canViewEmployees = permissions.has('EMPLOYEE.VIEW');
-    const canViewUsers = permissions.has('USER.VIEW');
-    const canViewAudit = permissions.has('AUDIT_LOG.VIEW');
+    const canViewUsers = isAdmin && permissions.has('USER.VIEW');
+    const canViewRoles = isAdmin && permissions.has('ROLE.VIEW');
+    const canViewAudit = (isAdmin || !isDirector) && permissions.has('AUDIT_LOG.VIEW');
 
     const [workflowGovernance, hrSummary, systemResult] = await Promise.all([
       hasWorkflowGovernance
         ? this.workflowGovernanceSection(
             user.id,
             canViewManagedRequests,
+            permissions.has('REQUESTS.VIEW_ALL') || isAdmin || isDirector,
             canViewForms,
             canViewWorkflows,
           )
         : Promise.resolve(undefined),
       canViewEmployees ? this.hrSummarySection(user.id) : Promise.resolve(undefined),
-      canViewUsers || canViewAudit
-        ? this.systemSummarySection(canViewUsers, canViewAudit)
-        : Promise.resolve({ systemSummary: undefined, securityEvents: [] }),
+      canViewUsers || canViewRoles || canViewAudit
+        ? this.systemSummarySection(canViewUsers, canViewRoles, canViewAudit)
+        : Promise.resolve({ systemSummary: undefined, recentAuditEvents: [], securityEvents: [] }),
     ]);
 
     return {
       ...(workflowGovernance ? { workflowGovernance } : {}),
       ...(hrSummary ? { hrSummary } : {}),
       ...(systemResult.systemSummary ? { systemSummary: systemResult.systemSummary } : {}),
+      recentAuditEvents: systemResult.recentAuditEvents,
       securityEvents: systemResult.securityEvents,
     };
   }
@@ -454,13 +492,16 @@ export class DashboardService {
   private async workflowGovernanceSection(
     userId: string,
     canViewRequests: boolean,
+    hasViewAllRequests: boolean,
     canViewForms: boolean,
     canViewWorkflows: boolean,
   ): Promise<DashboardWorkflowGovernance> {
     const now = new Date();
-    const managedRequestFilter = canViewRequests
-      ? await this.organizationScope.managedRequestFilter(userId)
-      : { _id: { $in: [] } };
+    const managedRequestFilter = !canViewRequests
+      ? { _id: { $in: [] } }
+      : hasViewAllRequests
+        ? {}
+        : await this.organizationScope.managedRequestFilter(userId);
 
     const [
       inProgressRequestRows,
@@ -512,53 +553,37 @@ export class DashboardService {
     const activeEmployeeFilter: QueryFilter<Employee> = {
       $and: [employeeScope, { isActive: true }],
     };
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
 
-    const linkedEmployeeIds = await this.users
-      .distinct('employeeId', { employeeId: { $exists: true, $ne: null } })
-      .exec();
-
-    const [activeEmployees, newEmployeesThisMonth, unlinkedEmployees] =
+    const [activeEmployees, activeDepartments, activePositions] =
       await Promise.all([
         this.employees.countDocuments(activeEmployeeFilter).exec(),
-        this.employees
-          .countDocuments({
-            $and: [activeEmployeeFilter, { hiredAt: { $gte: startOfMonth } }],
-          })
-          .exec(),
-        this.employees
-          .countDocuments({
-            $and: [activeEmployeeFilter, { _id: { $nin: linkedEmployeeIds } }],
-          })
-          .exec(),
+        typeof this.departments?.countDocuments === 'function'
+          ? this.departments.countDocuments({ isActive: { $ne: false } }).exec()
+          : 0,
+        typeof this.positions?.countDocuments === 'function'
+          ? this.positions.countDocuments({ isActive: { $ne: false } }).exec()
+          : 0,
       ]);
 
     return {
       activeEmployees,
-      newEmployeesThisMonth,
-      unlinkedEmployees,
+      activeDepartments,
+      activePositions,
     };
   }
 
   private async systemSummarySection(
     canViewUsers: boolean,
+    canViewRoles: boolean,
     canViewAudit: boolean,
   ) {
     const since24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const since7Days = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
-    const [activeUsers, unlinkedUsers, failedLogins24h, rawSecurityEvents] =
+    const [activeUsers, activeRoles, failedLogins24h, rawAuditEvents] =
       await Promise.all([
         canViewUsers ? this.users.countDocuments({ isActive: true }).exec() : 0,
-        canViewUsers
-          ? this.users
-              .countDocuments({
-                isActive: true,
-                $or: [{ employeeId: { $exists: false } }, { employeeId: null }],
-              })
-              .exec()
+        canViewRoles && typeof this.roles?.countDocuments === 'function'
+          ? this.roles.countDocuments({ isActive: { $ne: false } }).exec()
           : 0,
         canViewAudit
           ? this.auditLogs
@@ -570,10 +595,7 @@ export class DashboardService {
           : 0,
         canViewAudit
           ? this.auditLogs
-              .find({
-                action: { $in: [...securityAlertActions] },
-                occurredAt: { $gte: since7Days },
-              })
+              .find({})
               .sort({ occurredAt: -1 })
               .limit(5)
               .lean()
@@ -581,33 +603,40 @@ export class DashboardService {
           : [],
       ]);
 
+    const mappedEvents: DashboardAuditEvent[] = rawAuditEvents.map((event) => {
+      const actorName = readNonEmptyString(event.actor?.fullName);
+      const target =
+        readNonEmptyString(event.metadata?.attemptedEmail) ??
+        readNonEmptyString(event.metadata?.email) ??
+        readNonEmptyString(event.metadata?.username) ??
+        readNonEmptyString(event.resource?.code) ??
+        readNonEmptyString(event.actor?.email);
+
+      return {
+        id: event._id.toString(),
+        action: event.action,
+        description: event.description,
+        actor: actorName ?? target ?? 'Không rõ tài khoản',
+        ...(target ? { target } : {}),
+        ...(event.resource?.type ? { resourceType: event.resource.type } : {}),
+        ...(event.resource?.code ? { resourceCode: event.resource.code } : {}),
+        ...(event.resource?.name ? { resourceName: event.resource.name } : {}),
+        outcome: event.outcome,
+        occurredAt: event.occurredAt,
+      };
+    });
+
     return {
       systemSummary: {
         canViewUsers,
         activeUsers,
-        unlinkedUsers,
+        canViewRoles,
+        activeRoles,
         canViewAudit,
         failedLogins24h,
       },
-      securityEvents: rawSecurityEvents.map((event) => {
-        const actorName = readNonEmptyString(event.actor?.fullName);
-        const target =
-          readNonEmptyString(event.metadata?.attemptedEmail) ??
-          readNonEmptyString(event.metadata?.email) ??
-          readNonEmptyString(event.metadata?.username) ??
-          readNonEmptyString(event.resource?.code) ??
-          readNonEmptyString(event.actor?.email);
-
-        return {
-          id: event._id.toString(),
-          action: event.action,
-          description: event.description,
-          actor: actorName ?? target ?? 'Không rõ tài khoản',
-          ...(target ? { target } : {}),
-          outcome: event.outcome,
-          occurredAt: event.occurredAt,
-        };
-      }),
+      recentAuditEvents: mappedEvents,
+      securityEvents: mappedEvents,
     };
   }
 

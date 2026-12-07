@@ -353,9 +353,7 @@ export class UsersService {
     if (
       roles.some(
         (role) =>
-          role.isActive &&
-          (['ADMIN', 'DIRECTOR', 'CEO'].includes(role.key) ||
-            (role.permissionKeys ?? []).includes('REQUESTS.VIEW_ALL')),
+          role.isActive && ['ADMIN', 'DIRECTOR', 'CEO'].includes(role.key),
       )
     ) {
       return true;

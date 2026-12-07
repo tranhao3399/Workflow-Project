@@ -54,14 +54,15 @@ export interface DashboardWorkflowGovernance {
 
 export interface DashboardHrSummary {
   activeEmployees: number
-  newEmployeesThisMonth: number
-  unlinkedEmployees: number
+  activeDepartments: number
+  activePositions: number
 }
 
 export interface DashboardSystemSummary {
   canViewUsers: boolean
   activeUsers: number
-  unlinkedUsers: number
+  canViewRoles?: boolean
+  activeRoles: number
   canViewAudit: boolean
   failedLogins24h: number
 }
@@ -91,6 +92,9 @@ export interface DashboardSecurityEvent {
   description: string
   actor: string
   target?: string
+  resourceType?: string
+  resourceCode?: string
+  resourceName?: string
   outcome: string
   occurredAt: string
   ipAddress?: string
@@ -130,6 +134,7 @@ export interface DashboardData {
   directReports: DashboardEmployee[]
   directReportsTotal?: number
   recentEmployees: DashboardEmployee[]
+  recentAuditEvents?: DashboardSecurityEvent[]
   securityEvents: DashboardSecurityEvent[]
   workspaceModules: DashboardWorkspaceModule[]
   analytics: DashboardAnalytics[]

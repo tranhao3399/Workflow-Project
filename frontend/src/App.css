@@ -16224,7 +16224,7 @@ button.dashboard-metric-card:focus-visible {
 .dashboard-work-grid {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  align-items: start;
+  align-items: stretch;
   gap: 16px;
 }
 .dashboard-work-grid-single {
@@ -16277,6 +16277,16 @@ button.dashboard-metric-card:focus-visible {
 .dashboard-side-card,
 .dashboard-analytics-card {
   min-width: 0;
+}
+.dashboard-work-grid > .dashboard-main-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.dashboard-work-grid > .dashboard-main-card .empty-state {
+  flex: 1;
+  display: grid;
+  place-content: center;
 }
 .dashboard-side-stack {
   display: grid;
