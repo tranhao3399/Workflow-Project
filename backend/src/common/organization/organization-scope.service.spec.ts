@@ -318,4 +318,63 @@ describe('OrganizationScopeService', () => {
       }),
     ).resolves.toBe(false);
   });
+
+  it('given a non-executive role with REQUESTS.VIEW_ALL, when scope and employeeFilter resolve, then fullAccess stays false and employee visibility stays self-only', async () => {
+    const users = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          employeeId: ids.employee,
+          roleIds: ['64b64b64b64b64b64b64b620'],
+        }),
+      ),
+    };
+    const roles = {
+      find: vi.fn().mockReturnValue(
+        query([{ key: 'ACCOUNTANT', permissionKeys: ['APPROVALS.HANDLE', 'REQUESTS.VIEW_ALL'] }]),
+      ),
+    };
+    const employees = {
+      findById: vi.fn().mockReturnValue(
+        query({
+          _id: ids.employee,
+          departmentId: ids.hcmStore1,
+        }),
+      ),
+      find: vi.fn().mockReturnValue(query([])),
+    };
+    const departments = {
+      find: vi.fn().mockReturnValue(query([])),
+    };
+    const service = new OrganizationScopeService(
+      users as never,
+      roles as never,
+      employees as never,
+      departments as never,
+    );
+
+    const scope = await service.resolve('64b64b64b64b64b64b64b637');
+    expect(scope.fullAccess).toBe(false);
+    await expect(service.employeeFilter('64b64b64b64b64b64b64b637')).resolves.toEqual({
+      _id: ids.employee,
+    });
+  });
+
+  it('given a unit manager belonging to a different department without direct reports, when employeeFilter resolves, then self employeeId is also included', async () => {
+    const otherDeptId = '64b64b64b64b64b64b64b698';
+    const service = createService({
+      roleKey: 'MANAGER',
+      employeeId: ids.manager,
+      homeDepartmentId: otherDeptId,
+      homeWorkUnitId: otherDeptId,
+      managedRootIds: [ids.hcmStore1],
+    });
+
+    await expect(service.employeeFilter('64b64b64b64b64b64b64b638')).resolves.toEqual({
+      $or: [
+        { workUnitId: { $in: [ids.hcmStore1] } },
+        { workUnitId: { $exists: false }, departmentId: { $in: [ids.hcmStore1] } },
+        { _id: ids.manager },
+      ],
+    });
+  });
 });

@@ -333,4 +333,39 @@ describe('RequestQueryService managed monitoring', () => {
       },
     ]);
   });
+
+  it('given a userId calling findOwn, when listing requests, then own requests and non-draft requests containing userId in notifiedUserIds are queried', async () => {
+    const userId = new Types.ObjectId().toString();
+    const listChain = {
+      sort: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
+    };
+    const requestsModel = {
+      find: vi.fn().mockReturnValue(listChain),
+      countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
+    };
+    const service = new RequestQueryService(
+      requestsModel as never,
+      { find: vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }) }) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await service.findOwn(userId, { page: 1, limit: 10, sortBy: 'updatedAt', sortOrder: 'desc' });
+
+    const expectedObjectId = new Types.ObjectId(userId);
+    expect(requestsModel.find).toHaveBeenCalledWith({
+      $or: [
+        { requesterUserId: expectedObjectId },
+        { notifiedUserIds: expectedObjectId, status: { $ne: 'DRAFT' } },
+      ],
+    });
+  });
 });

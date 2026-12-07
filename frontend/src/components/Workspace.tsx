@@ -284,6 +284,9 @@ function canAccessPage(page: NavigationKey, permissionKeys: readonly string[], u
   if (page === 'request-detail') {
     return true
   }
+  if (page === 'my-requests' || page === 'new-request' || page === 'approval-inbox') {
+    if (!user?.employeeId) return false
+  }
   if (page === 'request-monitoring') {
     return Boolean(user?.hasManagedScope || hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL'))
   }

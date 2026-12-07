@@ -239,7 +239,13 @@ export class RequestQueryService {
   }
 
   findOwn(userId: string, query: ListRequestsDto) {
-    return this.list(query, { requesterUserId: new Types.ObjectId(userId) });
+    const userObjectId = new Types.ObjectId(userId);
+    return this.list(query, {
+      $or: [
+        { requesterUserId: userObjectId },
+        { notifiedUserIds: userObjectId, status: { $ne: 'DRAFT' } },
+      ],
+    });
   }
 
   findAll(query: ListRequestsDto) {

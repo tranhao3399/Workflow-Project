@@ -202,6 +202,7 @@ RequestSchema.pre('validate', function validateRequestState() {
   }
 });
 RequestSchema.index({ requesterUserId: 1, status: 1, createdAt: -1 });
+RequestSchema.index({ notifiedUserIds: 1, updatedAt: -1 });
 RequestSchema.index({ requesterEmployeeId: 1, createdAt: -1 });
 RequestSchema.index({ 'requesterSnapshot.departmentId': 1, createdAt: -1 });
 RequestSchema.index({ 'requesterSnapshot.workUnitId': 1, createdAt: -1 });

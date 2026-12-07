@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
@@ -24,6 +25,7 @@ import type {
   NavigationItem,
   NavigationKey,
 } from '../types/erp'
+import { auditModuleLabel, formatAuditSentence } from '../utils/audit-display'
 import { formatFormCategory } from '../utils/form-builder'
 import { formatDateTime } from '../utils/formatters'
 
@@ -57,33 +59,17 @@ interface GovernanceStatItem {
   filter?: Record<string, string>
 }
 
-function formatSecurityEventTitle(action: string, target?: string): string {
-  const normalized = action.trim().toUpperCase()
-  const baseLabel =
-    normalized === 'USER.ACCOUNT_LOCKED' || normalized === 'USER.LOGIN_LOCKED'
-      ? 'Tạm khóa tài khoản'
-      : 'Đăng nhập thất bại'
-  return target ? `${baseLabel} · ${target}` : baseLabel
-}
-
-function formatSecurityEventMeta(action: string, actor?: string, target?: string): string {
-  const normalized = action.trim().toUpperCase()
-  const isLocked = normalized === 'USER.ACCOUNT_LOCKED' || normalized === 'USER.LOGIN_LOCKED'
-  const cleanActor = actor?.trim()
-  const hasDistinctActor = Boolean(
-    cleanActor &&
-      cleanActor !== target &&
-      cleanActor !== 'Hệ thống' &&
-      cleanActor !== 'Không rõ tài khoản',
-  )
-  if (isLocked) {
-    return hasDistinctActor
-      ? `${cleanActor} · Tạm khóa do đăng nhập sai nhiều lần`
-      : 'Tạm khóa do đăng nhập sai nhiều lần'
-  }
-  return hasDistinctActor
-    ? `Người dùng: ${cleanActor}`
-    : 'Thử đăng nhập không thành công'
+function formatGovernanceSubtitle(cardKeys: readonly string[]): string {
+  const labels = cardKeys.flatMap((key) => {
+    if (key === 'workflow') return ['vận hành quy trình']
+    if (key === 'hr') return ['tổ chức & nhân sự']
+    if (key === 'system') return ['bảo mật hệ thống']
+    return []
+  })
+  if (labels.length === 0) return 'Số liệu quản trị theo phạm vi quyền của bạn.'
+  if (labels.length === 1) return `Số liệu ${labels[0]} theo phạm vi quyền của bạn.`
+  const joined = `${labels.slice(0, -1).join(', ')} và ${labels[labels.length - 1]}`
+  return `Số liệu ${joined} theo phạm vi quyền của bạn.`
 }
 
 function MetricCard({ metric, onClick }: { metric: DashboardMetric; onClick?: () => void }) {
@@ -234,10 +220,16 @@ export function OverviewDashboard({
       })
     }
     if (items.length > 0) {
+      const hasBuilders = wf.canViewForms || wf.canViewWorkflows
+      const workflowSubtitle = wf.canViewRequests && hasBuilders
+        ? 'Theo dõi phiếu toàn phạm vi và gói biểu mẫu – quy trình.'
+        : wf.canViewRequests
+          ? 'Theo dõi số lượng phiếu đang xử lý và quá hạn SLA.'
+          : 'Theo dõi số lượng biểu mẫu và quy trình đang phát hành.'
       governanceCards.push({
         key: 'workflow',
         title: 'Vận hành quy trình',
-        subtitle: 'Theo dõi phiếu toàn phạm vi và gói biểu mẫu – quy trình.',
+        subtitle: workflowSubtitle,
         icon: Workflow,
         items,
       })
@@ -248,8 +240,8 @@ export function OverviewDashboard({
     const hr = data.hrSummary
     governanceCards.push({
       key: 'hr',
-      title: 'Nhân sự',
-      subtitle: 'Tình trạng hồ sơ và tài khoản trong phạm vi quản lý.',
+      title: 'Tổ chức & Nhân sự',
+      subtitle: 'Quy mô nhân sự và cơ cấu đơn vị đang hoạt động.',
       icon: UsersRound,
       items: [
         {
@@ -261,20 +253,18 @@ export function OverviewDashboard({
           filter: { isActive: 'true' },
         },
         {
-          key: 'hr-new',
-          label: 'Nhân sự mới trong tháng',
-          value: hr.newEmployeesThisMonth,
+          key: 'hr-departments',
+          label: 'Phòng ban / Cửa hàng',
+          value: hr.activeDepartments,
           tone: 'neutral',
-          target: 'employees',
-          filter: { hiredThisMonth: 'true' },
+          target: 'departments',
         },
         {
-          key: 'hr-unlinked',
-          label: 'Chưa cấp tài khoản',
-          value: hr.unlinkedEmployees,
-          tone: hr.unlinkedEmployees > 0 ? 'warning' : 'neutral',
-          target: 'employees',
-          filter: { hasAccount: 'false' },
+          key: 'hr-positions',
+          label: 'Chức danh',
+          value: hr.activePositions,
+          tone: 'neutral',
+          target: 'job-titles',
         },
       ],
     })
@@ -284,24 +274,23 @@ export function OverviewDashboard({
     const sys = data.systemSummary
     const items: GovernanceStatItem[] = []
     if (sys.canViewUsers) {
-      items.push(
-        {
-          key: 'sys-active-users',
-          label: 'Tài khoản hoạt động',
-          value: sys.activeUsers,
-          tone: 'success',
-          target: 'users',
-          filter: { isActive: 'true' },
-        },
-        {
-          key: 'sys-unlinked-users',
-          label: 'Chưa liên kết hồ sơ',
-          value: sys.unlinkedUsers,
-          tone: sys.unlinkedUsers > 0 ? 'warning' : 'neutral',
-          target: 'users',
-          filter: { hasEmployee: 'false' },
-        },
-      )
+      items.push({
+        key: 'sys-active-users',
+        label: 'Tài khoản hoạt động',
+        value: sys.activeUsers,
+        tone: 'success',
+        target: 'users',
+        filter: { isActive: 'true' },
+      })
+    }
+    if (sys.canViewRoles) {
+      items.push({
+        key: 'sys-active-roles',
+        label: 'Vai trò hệ thống',
+        value: sys.activeRoles,
+        tone: 'neutral',
+        target: 'permissions',
+      })
     }
     if (sys.canViewAudit) {
       items.push({
@@ -317,14 +306,16 @@ export function OverviewDashboard({
       governanceCards.push({
         key: 'system',
         title: 'Hệ thống & bảo mật',
-        subtitle: 'Tài khoản truy cập và sự kiện đăng nhập gần đây.',
+        subtitle: 'Tài khoản truy cập, phân quyền và đăng nhập hệ thống.',
         icon: ShieldCheck,
         items,
       })
     }
   }
 
-  const showSecurityAlerts = Boolean(data.systemSummary?.canViewAudit && data.securityEvents.length > 0)
+  const recentAuditEvents = data.recentAuditEvents ?? data.securityEvents
+  const showRecentAuditEvents = Boolean(data.systemSummary?.canViewAudit)
+  const governanceSubtitle = formatGovernanceSubtitle(governanceCards.map((card) => card.key))
 
   return <div className="dashboard-page">
     <header className="dashboard-hero">
@@ -360,7 +351,7 @@ export function OverviewDashboard({
         <SurfaceCard className="dashboard-main-card">
           <SectionHeader
             title="Theo dõi phiếu"
-            description={activeWorkTab === 'APPROVALS' ? 'Các phiếu đang chờ bạn phê duyệt, ưu tiên phiếu quá hạn.' : 'Các phiếu do bạn gửi và cập nhật gần đây.'}
+            description={activeWorkTab === 'APPROVALS' ? 'Các phiếu đang chờ bạn phê duyệt, ưu tiên phiếu quá hạn.' : 'Các phiếu của bạn hoặc được gửi thông báo gần đây.'}
             action={<div className="dashboard-main-actions">
               {hasApprovalScope && (
                 <div className="dashboard-card-tabs" role="tablist" aria-label="Danh sách theo dõi phiếu">
@@ -388,10 +379,15 @@ export function OverviewDashboard({
               <span className="dashboard-row-meta">{task.dueAt ? <>Hạn {formatDateTime(task.dueAt, 'date-first')}</> : 'Không đặt hạn'}<ArrowRight size={16} aria-hidden="true" /></span>
             </button>)}</div> : <EmptyState title="Không có phiếu nào đang chờ bạn duyệt" description="Các phiếu mới gửi tới lượt bạn xử lý sẽ xuất hiện tại đây." />
           ) : (
-            data.recentRequests.length ? <div className="dashboard-action-list">{data.recentRequests.map((request) => <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpenRequest(request.id)}>
-              <span className="dashboard-row-copy"><strong>{request.requestNo}</strong><b>{request.title}</b><small>{request.currentStepName ? `Bước hiện tại: ${request.currentStepName} · ` : ''}Cập nhật {formatDateTime(request.updatedAt, 'date-first')}</small></span>
-              <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} /><ArrowRight size={16} aria-hidden="true" /></span>
-            </button>)}</div> : <EmptyState title="Chưa có phiếu gần đây" description="Tạo phiếu mới để bắt đầu một quy trình nội bộ." />
+            data.recentRequests.length ? <div className="dashboard-action-list">{data.recentRequests.map((request) => {
+              const requesterPrefix = request.requester && request.requester !== data.profile.fullName
+                ? `${request.requester} · `
+                : ''
+              return <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpenRequest(request.id)}>
+                <span className="dashboard-row-copy"><strong>{request.requestNo}</strong><b>{request.title}</b><small>{requesterPrefix}{request.currentStepName ? `Bước hiện tại: ${request.currentStepName} · ` : ''}Cập nhật {formatDateTime(request.updatedAt, 'date-first')}</small></span>
+                <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} /><ArrowRight size={16} aria-hidden="true" /></span>
+              </button>
+            })}</div> : <EmptyState title="Chưa có phiếu gần đây" description="Tạo phiếu mới để bắt đầu một quy trình nội bộ." />
           )}
         </SurfaceCard>
 
@@ -431,11 +427,11 @@ export function OverviewDashboard({
       </div>
     )}
 
-    {(governanceCards.length > 0 || showSecurityAlerts) && (
+    {(governanceCards.length > 0 || showRecentAuditEvents) && (
       <section className="dashboard-governance-section" aria-label="Tổng quan quản trị">
         <div className="dashboard-governance-section-title">
           <h2>Tổng quan quản trị</h2>
-          <p>Số liệu vận hành quy trình, nhân sự và an toàn hệ thống theo phạm vi quyền của bạn.</p>
+          <p>{governanceSubtitle}</p>
         </div>
 
         {governanceCards.length > 0 && (
@@ -454,48 +450,65 @@ export function OverviewDashboard({
           </div>
         )}
 
-        {showSecurityAlerts && (
+        {showRecentAuditEvents && (
           <SurfaceCard className="dashboard-main-card">
             <SectionHeader
-              title="Cảnh báo bảo mật gần đây"
-              description="Các sự kiện đăng nhập bất thường trong 7 ngày gần nhất."
+              title="Hoạt động hệ thống gần đây"
+              description="5 sự kiện mới nhất được ghi nhận trên Nhật ký hệ thống."
               action={canNavigateTo('audit-logs') ? (
                 <button
                   className="dashboard-text-action"
                   type="button"
-                  onClick={() => navigateToKey('audit-logs', { module: 'AUTH_ACCOUNT', outcome: 'FAILED' })}
+                  onClick={() => navigateToKey('audit-logs')}
                 >
                   Mở nhật ký <ArrowRight size={14} aria-hidden="true" />
                 </button>
               ) : undefined}
             />
-            <div className="dashboard-action-list">
-              {data.securityEvents.map((event) => {
-                const target = event.target ?? (event.actor && event.actor !== 'Hệ thống' && event.actor !== 'Không rõ tài khoản' ? event.actor : undefined)
-                return <button
-                  className="dashboard-action-row"
-                  type="button"
-                  key={event.id}
-                  onClick={() => navigateToKey('audit-logs', { module: 'AUTH_ACCOUNT', outcome: 'FAILED' })}
-                >
-                  <span className="dashboard-security-icon"><ShieldAlert size={17} aria-hidden="true" /></span>
-                  <span className="dashboard-row-copy">
-                    <b>{formatSecurityEventTitle(event.action, target)}</b>
-                    <small>{formatSecurityEventMeta(event.action, event.actor, target)}</small>
-                  </span>
-                  <span className="dashboard-row-meta">
-                    {formatDateTime(event.occurredAt, 'date-first')}
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </span>
-                </button>
-              })}
-            </div>
+            {recentAuditEvents.length > 0 ? (
+              <div className="dashboard-action-list">
+                {recentAuditEvents.slice(0, 5).map((event) => {
+                  const isFailed = event.outcome === 'FAILED'
+                  const moduleName = event.resourceType ? auditModuleLabel(event.action, event.resourceType) : ''
+                  const sentence = formatAuditSentence({
+                    action: event.action,
+                    resourceType: event.resourceType ?? '',
+                    resourceName: event.resourceName ?? event.target ?? '',
+                    resourceCode: event.resourceCode,
+                    actor: event.actor ? { fullName: event.actor } : undefined,
+                    actorLabel: event.actor,
+                  }) || event.description
+                  return <button
+                    className="dashboard-action-row"
+                    type="button"
+                    key={event.id}
+                    onClick={() => navigateToKey('audit-logs')}
+                  >
+                    <span className={isFailed ? 'dashboard-security-icon' : 'dashboard-governance-icon'}>
+                      {isFailed
+                        ? <ShieldAlert size={17} aria-hidden="true" />
+                        : <Activity size={17} aria-hidden="true" />}
+                    </span>
+                    <span className="dashboard-row-copy">
+                      <b>{sentence}</b>
+                      <small>{moduleName ? `${moduleName} · ` : ''}{event.description}</small>
+                    </span>
+                    <span className="dashboard-row-meta">
+                      {formatDateTime(event.occurredAt, 'date-first')}
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </span>
+                  </button>
+                })}
+              </div>
+            ) : (
+              <EmptyState title="Chưa có hoạt động hệ thống gần đây" description="Các thao tác tạo/phát hành quy trình, phân quyền và đăng nhập sẽ hiển thị tại đây." />
+            )}
           </SurfaceCard>
         )}
       </section>
     )}
 
-    {!hasPersonalSection && governanceCards.length === 0 && !showSecurityAlerts && (
+    {!hasPersonalSection && governanceCards.length === 0 && !showRecentAuditEvents && (
       <SurfaceCard>
         <EmptyState title="Chưa có dữ liệu hiển thị" description="Liên hệ quản trị viên để được cấp quyền truy cập phân hệ phù hợp." />
       </SurfaceCard>
