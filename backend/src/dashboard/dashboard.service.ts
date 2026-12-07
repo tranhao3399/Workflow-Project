@@ -116,13 +116,25 @@ export class DashboardService {
           .lean()
           .exec()
       : null;
+    const linkedPosition =
+      linkedEmployee?.positionId && typeof this.positions?.findById === 'function'
+        ? await this.positions.findById(linkedEmployee.positionId).select({ code: 1 }).lean().exec()
+        : null;
+    const actorScopeProfile: FormAccessActorProfile | undefined = linkedEmployee
+      ? {
+          departmentId: linkedEmployee.departmentId,
+          workUnitId: linkedEmployee.workUnitId,
+          positionId: linkedEmployee.positionId,
+          ...(linkedPosition?.code ? { positionCode: linkedPosition.code } : {}),
+        }
+      : undefined;
 
     const hasPersonalSection =
       Boolean(user.employeeId) || availableViews.includes('MY_WORK');
 
     const [personal, governance] = await Promise.all([
       hasPersonalSection
-        ? this.myWorkDashboard(user, permissions, linkedEmployee ?? undefined)
+        ? this.myWorkDashboard(user, permissions, actorScopeProfile)
         : Promise.resolve({
             scopeLabel: 'Toàn hệ thống',
             metrics: [] as DashboardMetric[],

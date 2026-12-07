@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogModule } from '../audit-logs/audit-log.module.js';
+import { DepartmentPosition, DepartmentPositionSchema } from '../departments/schemas/department-position.schema.js';
 import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Position, PositionSchema } from '../positions/schemas/position.schema.js';
 import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
@@ -28,6 +29,7 @@ import { FormGroup, FormGroupSchema } from './schemas/form-group.schema.js';
       { name: User.name, schema: UserSchema },
       { name: Employee.name, schema: EmployeeSchema },
       { name: Department.name, schema: DepartmentSchema },
+      { name: DepartmentPosition.name, schema: DepartmentPositionSchema },
       { name: Position.name, schema: PositionSchema },
     ]),
   ],

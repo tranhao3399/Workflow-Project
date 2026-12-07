@@ -43,6 +43,7 @@ import { ConfirmDialog } from './ui/ConfirmDialog';
 import { DataTable, EmptyTableRow } from './ui/DataTable';
 import { FilterSelect } from './ui/FilterSelect';
 import { DepartmentStatusBadge } from './ui/MasterDataStatusBadge';
+import { UppercaseCodeInput } from './ui/UppercaseCodeInput';
 import { OrganizationManagerSelect } from './ui/OrganizationManagerSelect';
 import { OrganizationParentSelect } from './ui/OrganizationParentSelect';
 import { SurfaceCard } from './ui/SurfaceCard';
@@ -824,11 +825,10 @@ export function DepartmentDetailPage({
             </span>
             {isEditing && canUpdateDepartment ? (
               <>
-                <input
+                <UppercaseCodeInput
                   className="department-info-input"
                   value={draftCode}
-                  onChange={(event) => {
-                    const nextValue = event.target.value.toUpperCase();
+                  onValueChange={(nextValue) => {
                     setDraftCode(nextValue);
                     if (codeError) {
                       const trimmed = nextValue.trim();

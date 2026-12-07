@@ -246,11 +246,19 @@ export class DynamicFormValidatorService {
       const deptIds = Array.isArray(settings.allowedDepartmentIds)
         ? settings.allowedDepartmentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
         : [];
-      if (deptIds.length === 0) {
+      const positionCodes = Array.isArray(settings.allowedPositionCodes)
+        ? settings.allowedPositionCodes.filter((code): code is string => typeof code === 'string' && code.trim().length > 0)
+        : [];
+      if (deptIds.length === 0 || positionCodes.length === 0) {
         errors.push({
           path: 'settings.accessScope',
           code: 'FORM_ACCESS_SCOPE_TARGETS_REQUIRED',
-          message: 'Vui lòng chọn ít nhất một phòng ban/đơn vị.',
+          message:
+            deptIds.length === 0 && positionCodes.length === 0
+              ? 'Vui lòng chọn ít nhất một phòng ban/đơn vị và một chức danh.'
+              : deptIds.length === 0
+                ? 'Vui lòng chọn ít nhất một phòng ban/đơn vị.'
+                : 'Vui lòng chọn ít nhất một chức danh.',
         });
       }
     }

@@ -579,10 +579,16 @@ export function validateFormBuilderDefinition(
   }
   if (settings?.accessScope === 'RESTRICTED') {
     const deptCount = settings.allowedDepartmentIds?.length ?? 0
-    if (deptCount === 0) {
+    const positionCount = settings.allowedPositionCodes?.length ?? 0
+    if (deptCount === 0 || positionCount === 0) {
       issues.push({
         path: 'settings.accessScope',
-        message: 'Vui lòng chọn ít nhất một đơn vị áp dụng.',
+        message:
+          deptCount === 0 && positionCount === 0
+            ? 'Vui lòng chọn ít nhất một phòng ban và một chức danh.'
+            : deptCount === 0
+              ? 'Vui lòng chọn ít nhất một phòng ban.'
+              : 'Vui lòng chọn ít nhất một chức danh.',
       })
     }
   }

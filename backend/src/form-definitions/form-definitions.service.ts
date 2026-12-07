@@ -10,6 +10,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
@@ -49,17 +50,38 @@ export class FormDefinitionsService {
     @Optional() @InjectConnection() private readonly connection?: Connection,
     @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
     @Optional() @InjectModel(Position.name) private readonly positions?: Model<Position>,
+    @Optional() @InjectModel(DepartmentPosition.name)
+    private readonly departmentPositions?: Model<DepartmentPosition>,
   ) {}
 
   async referenceData() {
-    const [departments, positions] = await Promise.all([
+    const [departments, positions, mappings] = await Promise.all([
       this.departments
         ? this.departments.find({ isActive: true }).select({ code: 1, name: 1, unitType: 1, parentId: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec()
         : Promise.resolve([]),
       this.positions
-        ? this.positions.find({ isActive: true }).select({ code: 1, name: 1, departmentId: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec()
+        ? this.positions.find({ isActive: true }).select({ code: 1, name: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec()
+        : Promise.resolve([]),
+      this.departmentPositions
+        ? this.departmentPositions.find({}).select({ departmentId: 1, positionId: 1 }).lean().exec()
         : Promise.resolve([]),
     ]);
+
+    const positionCodeById = new Map(
+      positions.map((position) => [position._id.toString(), position.code]),
+    );
+    const positionCodesByDepartmentId = new Map<string, string[]>();
+    for (const mapping of mappings) {
+      const deptId = mapping.departmentId?.toString();
+      const posCode = positionCodeById.get(mapping.positionId?.toString() ?? '');
+      if (!deptId || !posCode) continue;
+      const existing = positionCodesByDepartmentId.get(deptId) ?? [];
+      if (!existing.includes(posCode)) {
+        existing.push(posCode);
+        positionCodesByDepartmentId.set(deptId, existing);
+      }
+    }
+
     return {
       departments: departments.map((department) => ({
         id: department._id.toString(),
@@ -67,6 +89,7 @@ export class FormDefinitionsService {
         name: department.name,
         ...(department.unitType ? { unitType: department.unitType } : {}),
         ...(department.parentId ? { parentId: department.parentId.toString() } : {}),
+        positionCodes: positionCodesByDepartmentId.get(department._id.toString()) ?? [],
       })),
       positions: positions.map((position) => ({
         id: position._id.toString(),
@@ -689,6 +712,24 @@ export class FormDefinitionsService {
     }]));
   }
 
+  private normalizeScopeIds(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(
+      value
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim()),
+    )];
+  }
+
+  private normalizeScopeCodes(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(
+      value
+        .filter((code): code is string => typeof code === 'string' && code.trim().length > 0)
+        .map((code) => code.trim().toUpperCase()),
+    )];
+  }
+
   private normalizeSettings(
     settings?: unknown,
   ): Partial<FormDefinition['settings']> | undefined {
@@ -698,12 +739,12 @@ export class FormDefinitionsService {
     delete plain.allowedPositionIds;
     if (plain.accessScope === 'RESTRICTED') {
       plain.accessScope = 'RESTRICTED';
-      plain.allowedDepartmentIds = Array.isArray(plain.allowedDepartmentIds)
-        ? [...new Set(plain.allowedDepartmentIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim()))]
-        : [];
+      plain.allowedDepartmentIds = this.normalizeScopeIds(plain.allowedDepartmentIds);
+      plain.allowedPositionCodes = this.normalizeScopeCodes(plain.allowedPositionCodes);
     } else {
       plain.accessScope = 'ALL';
       delete plain.allowedDepartmentIds;
+      delete plain.allowedPositionCodes;
     }
     const leaveDeduction = this.isRecord(plain.leaveDeduction) ? plain.leaveDeduction : undefined;
     if (leaveDeduction) {

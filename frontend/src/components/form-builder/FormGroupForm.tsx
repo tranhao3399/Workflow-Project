@@ -15,6 +15,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { FilterSelect } from '../ui/FilterSelect'
 import { ActiveStatusBadge } from '../ui/MasterDataStatusBadge'
 import { SurfaceCard } from '../ui/SurfaceCard'
+import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 
 interface FormGroupFormProps {
   formGroupId?: string
@@ -318,13 +319,13 @@ export function FormGroupForm({
             <>
               <label className="job-title-form-field">
                 <span className="required-field-label">Mã nhóm</span>
-                <input
+                <UppercaseCodeInput
                   ref={codeInputRef}
                   value={form.code}
                   disabled={isSaving}
                   maxLength={80}
                   placeholder="VD: NHAN_SU"
-                  onChange={(event) => updateText('code', event.target.value)}
+                  onValueChange={(value) => updateText('code', value)}
                   onBlur={() => blurField('code')}
                   aria-invalid={Boolean(touched.code && errors.code)}
                 />
