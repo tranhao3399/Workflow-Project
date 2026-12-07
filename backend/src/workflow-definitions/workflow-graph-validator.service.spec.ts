@@ -542,4 +542,95 @@ describe('WorkflowGraphValidatorService', () => {
     expect(missingEnd.errors.some((error) => error.code === 'END_STEP_REQUIRED')).toBe(true);
     expect(missingEnd.errors.some((error) => error.code === 'PATH_DOES_NOT_REACH_END')).toBe(true);
   });
+
+  it('emits field-specific paths and user-friendly messages for Exclusive Gateway condition and branch errors', () => {
+    const compiler = new BpmnWorkflowCompilerService(validator);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="${WORKFLOW_BPMN_EXTENSION_NAMESPACE}" id="Defs_Gateway_Errors" targetNamespace="http://workflow.internal/bpmn">
+  <bpmn:process id="Process_Gateway_Errors" isExecutable="true">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Gateway_Amount" name="Số tiền vượt 10 triệu?">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="COND_AMOUNT" source="FORM_FIELD" fieldKey="" operator="GREATER_THAN" valueJson="10000000" trueFlow="Flow_True" falseFlow="" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_True</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Unmapped</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Approved" name="Hoàn tất"><bpmn:extensionElements><wf:end stepKey="END_OK" endResult="APPROVED" /></bpmn:extensionElements><bpmn:incoming>Flow_True</bpmn:incoming><bpmn:incoming>Flow_Unmapped</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Gateway_Amount" />
+    <bpmn:sequenceFlow id="Flow_True" sourceRef="Gateway_Amount" targetRef="End_Approved" />
+    <bpmn:sequenceFlow id="Flow_Unmapped" sourceRef="Gateway_Amount" targetRef="End_Approved" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const result = compiler.compile(xml, [
+      { key: 'amount', label: 'Số tiền', type: 'NUMBER', required: true, order: 1 },
+    ]);
+
+    expect(result.valid).toBe(false);
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'BPMN_METADATA_REQUIRED',
+          path: 'bpmnXml.fieldKey',
+          elementId: 'Gateway_Amount',
+        }),
+        expect.objectContaining({
+          code: 'BPMN_METADATA_REQUIRED',
+          path: 'bpmnXml.falseFlow',
+          elementId: 'Gateway_Amount',
+          message: 'Vui lòng chọn đường nối khi không thỏa điều kiện.',
+        }),
+        expect.objectContaining({
+          code: 'BPMN_OUTGOING_FLOW_UNMAPPED',
+          path: 'bpmnXml.outgoingFlow',
+          elementId: 'Flow_Unmapped',
+          message: 'Đường nối đi ra từ cổng rẽ nhánh chưa được gán nhánh điều kiện.',
+        }),
+      ]),
+    );
+    expect(result.errors.some((error) => error.path === 'bpmnXml.name')).toBe(false);
+  });
+
+  it('emits bpmnXml.trueFlow with user-friendly message when trueFlow is missing and bpmnXml.name when Gateway name is blank', () => {
+    const compiler = new BpmnWorkflowCompilerService(validator);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:wf="${WORKFLOW_BPMN_EXTENSION_NAMESPACE}" id="Defs_Gateway_MissingTrue" targetNamespace="http://workflow.internal/bpmn">
+  <bpmn:process id="Process_Gateway_MissingTrue" isExecutable="true">
+    <bpmn:startEvent id="Start_1" name="Bắt đầu"><bpmn:outgoing>Flow_1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Gateway_Amount" name="   ">
+      <bpmn:extensionElements>
+        <wf:condition stepKey="COND_AMOUNT" source="FORM_FIELD" fieldKey="amount" operator="GREATER_THAN" valueJson="10000000" trueFlow="" falseFlow="Flow_False" />
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_False</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="End_Rejected" name="Từ chối"><bpmn:extensionElements><wf:end stepKey="END_NO" endResult="REJECTED" /></bpmn:extensionElements><bpmn:incoming>Flow_False</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="Start_1" targetRef="Gateway_Amount" />
+    <bpmn:sequenceFlow id="Flow_False" sourceRef="Gateway_Amount" targetRef="End_Rejected" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
+    const result = compiler.compile(xml, [
+      { key: 'amount', label: 'Số tiền', type: 'NUMBER', required: true, order: 1 },
+    ]);
+
+    expect(result.valid).toBe(false);
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'BPMN_NODE_NAME_REQUIRED',
+          path: 'bpmnXml.name',
+          elementId: 'Gateway_Amount',
+        }),
+        expect.objectContaining({
+          code: 'BPMN_METADATA_REQUIRED',
+          path: 'bpmnXml.trueFlow',
+          elementId: 'Gateway_Amount',
+          message: 'Vui lòng chọn đường nối khi thỏa điều kiện.',
+        }),
+      ]),
+    );
+  });
 });

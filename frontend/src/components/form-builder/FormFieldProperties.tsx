@@ -608,31 +608,6 @@ export function FormFieldProperties({
                     </div>
                   )}
                 </div>
-                {field.type === 'NUMBER' && (
-                  <PropertyField label="Bước nhảy hợp lệ">
-                    <FilterSelect
-                      menuPortal
-                      menuPlacement="auto"
-                      disabled={disabled}
-                      ariaLabel="Bước nhảy hợp lệ"
-                      value={field.validation?.step !== undefined ? String(field.validation.step) : ''}
-                      options={[
-                        { value: '', label: 'Tự do (bất kỳ số nào)' },
-                        { value: '1', label: 'Số nguyên (bước 1)' },
-                        { value: '0.5', label: 'Nửa đơn vị (bước 0,5)' },
-                      ]}
-                      onChange={(value) =>
-                        update(
-                          'validation',
-                          compactValidation({
-                            ...(field.validation ?? {}),
-                            step: value ? Number(value) : undefined,
-                          }),
-                        )
-                      }
-                    />
-                  </PropertyField>
-                )}
               </div>
             )
           })()}
@@ -1587,7 +1562,7 @@ function VisibilityConditionSection({
         </small>
       )}
       {condition && (
-        <>
+        <div className="form-builder-visibility-fields">
           <PropertyField label="Khi trường" required error={generalError}>
             <FilterSelect
               menuPortal
@@ -1645,7 +1620,7 @@ function VisibilityConditionSection({
             error={valueError}
             onChange={(value) => onChange({ ...condition, value })}
           />
-        </>
+        </div>
       )}
     </section>
   )
