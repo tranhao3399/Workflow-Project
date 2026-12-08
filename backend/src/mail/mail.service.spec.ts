@@ -199,7 +199,7 @@ describe('MailService', () => {
     })).resolves.toBe(true);
 
     const revisionMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string; text: string };
-    expect(revisionMail.subject).toBe('[Cần bổ sung] MUONTHIETBI-000003 - Phiếu cần bổ sung thông tin');
+    expect(revisionMail.subject).toBe('[Yêu cầu bổ sung] MUONTHIETBI-000003 - Phiếu cần bổ sung thông tin');
     expect(revisionMail.html).toContain('Nội dung cần bổ sung');
     expect(revisionMail.html).toContain('Bổ sung mã tài sản thiết bị cần mượn.');
     expect(revisionMail.text).toContain('Nội dung cần bổ sung: Bổ sung mã tài sản thiết bị cần mượn.');
@@ -403,5 +403,98 @@ describe('MailService', () => {
     expect(result.sent).toBe(false);
     expect(result.message).toContain('Mail Webhook');
     expect(result.message).toContain('Unauthorized');
+  });
+
+  it('given a resubmitted revision email, when sending to approver, then uses approver-facing intro, resubmittedAt timestamp, and hides duplicate requestTitle', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({
+      MAIL_HOST: 'smtp.example.com',
+      MAIL_PORT: '587',
+      MAIL_SECURE: 'false',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'secret',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
+    }));
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'accountant@example.com',
+      recipientName: 'Trần Chí Hào',
+      type: 'REVISION',
+      notificationAction: 'RESUBMITTED',
+      title: 'Phiếu đã được gửi lại',
+      message: 'Trần Minh Hào vừa gửi lại Đề xuất thanh toán chi phí (DE_XUAT_THANH_TOAN-000003) sau khi bổ sung thông tin.',
+      requestNo: 'DE_XUAT_THANH_TOAN-000003',
+      formName: 'Đề xuất thanh toán chi phí',
+      requestTitle: 'Đề xuất thanh toán chi phí',
+      requesterName: 'Trần Minh Hào',
+      stepName: 'Kế toán kiểm tra chứng từ',
+      statusLabel: 'Đang xử lý',
+      submittedAt: new Date('2026-12-08T07:07:00.000Z'),
+      resubmittedAt: new Date('2026-12-08T08:12:00.000Z'),
+      actionUrl: 'http://localhost:5173/requests/123',
+    })).resolves.toBe(true);
+
+    const sent = sendMail.mock.calls[0]?.[0] as { subject: string; html: string; text: string };
+    expect(sent.subject).toBe('[Đã gửi lại] DE_XUAT_THANH_TOAN-000003 - Đề xuất thanh toán chi phí');
+    expect(sent.html).toContain(
+      '<strong>Trần Minh Hào</strong> đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý tại bước <strong>Kế toán kiểm tra chứng từ</strong>.',
+    );
+    expect(sent.html).not.toContain('Phiếu yêu cầu của bạn cần bổ sung thông tin');
+    expect(sent.html).toContain('Thời gian gửi lại');
+    expect(sent.html).toContain('08/12/2026 15:12');
+    expect(sent.html).not.toContain('08/12/2026 14:07');
+    expect(sent.html).toContain('>Biểu mẫu<');
+    expect(sent.html).not.toContain('>Tiêu đề phiếu<');
+    expect(sent.text).toContain('Thời gian gửi lại: 08/12/2026 15:12');
+    expect(sent.text).not.toContain('Tiêu đề phiếu:');
+  });
+
+  it('given workflow service task and reassigned approval emails, when sending, then formats [Thông báo] and [Chuyển giao phê duyệt] subjects cleanly', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({
+      MAIL_HOST: 'smtp.example.com',
+      MAIL_PORT: '587',
+      MAIL_SECURE: 'false',
+      MAIL_USER: 'sender@example.com',
+      MAIL_PASSWORD: 'secret',
+      MAIL_FROM: 'NexaSport <noreply@example.com>',
+    }));
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'accountant@example.com',
+      recipientName: 'Trần Chí Hào',
+      type: 'WORKFLOW',
+      title: 'Phiếu thanh toán chi phí đã được duyệt',
+      message: 'Phiếu DE_XUAT_THANH_TOAN-000004 đã được phê duyệt.',
+      requestNo: 'DE_XUAT_THANH_TOAN-000004',
+      formName: 'Đề xuất thanh toán chi phí',
+      requestTitle: 'Đề xuất thanh toán chi phí',
+      stepName: 'Thông báo Kế toán',
+    })).resolves.toBe(true);
+
+    await expect(service.sendRequestNotification({
+      toEmail: 'delegate@example.com',
+      recipientName: 'Lê Quản Lý',
+      type: 'APPROVAL',
+      notificationAction: 'REASSIGNED',
+      title: 'Bạn được chuyển giao một task phê duyệt',
+      message: 'Trần Minh Hào — DE_XUAT_THANH_TOAN-000004 được chuyển cho bạn.',
+      requestNo: 'DE_XUAT_THANH_TOAN-000004',
+      formName: 'Đề xuất thanh toán chi phí',
+      requesterName: 'Trần Minh Hào',
+      stepName: 'Quản lý phê duyệt',
+    })).resolves.toBe(true);
+
+    const workflowMail = sendMail.mock.calls[0]?.[0] as { subject: string };
+    const reassignedMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string };
+    expect(workflowMail.subject).toBe(
+      '[Thông báo] DE_XUAT_THANH_TOAN-000004 - Phiếu thanh toán chi phí đã được duyệt',
+    );
+    expect(reassignedMail.subject).toBe(
+      '[Chuyển giao phê duyệt] DE_XUAT_THANH_TOAN-000004 - Đề xuất thanh toán chi phí',
+    );
+    expect(reassignedMail.html).toContain('vừa được chuyển giao cho bạn xử lý');
   });
 });

@@ -54,6 +54,7 @@ export interface CreatePersonalNotificationInput {
     id: string | Types.ObjectId;
   };
   data?: Record<string, unknown>;
+  actorUserId?: string | Types.ObjectId;
   createdByUserId?: string | Types.ObjectId;
   dedupeKey: string;
 }
@@ -285,8 +286,12 @@ export class NotificationsService {
   async createPersonal(
     input: CreatePersonalNotificationInput,
     session?: ClientSession,
-  ): Promise<NotificationResult> {
+  ): Promise<NotificationResult | null> {
     const recipientUserId = this.toObjectId(input.recipientUserId);
+    const actorUserId = input.actorUserId ?? input.createdByUserId;
+    if (actorUserId && recipientUserId.equals(this.toObjectId(actorUserId))) {
+      return null;
+    }
     const dedupeKey = input.dedupeKey.trim();
     const existing = await this.findByDedupeKey(
       dedupeKey,
@@ -311,8 +316,8 @@ export class NotificationsService {
         },
       } : {}),
       ...(input.data ? { data: input.data } : {}),
-      ...(input.createdByUserId ? {
-        createdByUserId: this.toObjectId(input.createdByUserId),
+      ...(actorUserId ? {
+        createdByUserId: this.toObjectId(actorUserId),
       } : {}),
       dedupeKey,
     };
@@ -584,7 +589,9 @@ export class NotificationsService {
     const formName = this.resolveFormName(request?.formSnapshot);
     const requestNo = request?.requestNo ?? this.dataString(input.data, 'requestNo');
     const assignedAt = this.dataDate(input.data, 'assignedAt');
+    const resubmittedAt = this.dataDate(input.data, 'resubmittedAt');
     const dueAt = this.dataDate(input.data, 'dueAt');
+    const notificationAction = this.dataString(input.data, 'action');
     const decisionComment = this.dataString(input.data, 'comment');
     const actorName = this.dataString(input.data, 'actorName');
     const rawResult = this.dataString(input.data, 'result');
@@ -606,11 +613,13 @@ export class NotificationsService {
       requesterDepartment: request?.requesterSnapshot?.departmentName,
       stepName,
       statusLabel: request?.status ? requestStatusLabels[request.status] : undefined,
+      ...(notificationAction ? { notificationAction } : {}),
       ...(decisionResult ? { decisionResult } : {}),
       ...(decisionComment ? { decisionComment } : {}),
       ...(actorName ? { actorName } : {}),
       submittedAt: request?.submittedAt,
       assignedAt,
+      resubmittedAt,
       dueAt,
       actionUrl: this.buildActionUrl(input, requestId),
     });

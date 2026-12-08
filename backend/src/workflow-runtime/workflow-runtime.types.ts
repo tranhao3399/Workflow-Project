@@ -76,6 +76,7 @@ export type WorkflowRuntimeState = 'AWAITING_APPROVAL' | 'REVISION_REQUESTED' | 
 
 export interface ApprovalDecisionContext {
   comment?: string;
+  actorUserId?: string;
   actorName?: string;
   decisionStepKey?: string;
 }

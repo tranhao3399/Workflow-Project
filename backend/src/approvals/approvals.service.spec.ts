@@ -205,11 +205,12 @@ describe('ApprovalsService conflict context', () => {
 });
 
 describe('ApprovalsService reassign candidate security and self-approval', () => {
-  it('given eligible active approvers with active employee records, when listing reassign candidates, then excludes current assignee (allows requester) and returns minimal work identity fields without email', async () => {
+  it('given eligible active approvers with active employee records, when listing reassign candidates, then excludes acting user, requester, current step assignees, and prior step approvers for Segregation of Duties', async () => {
     const taskId = new Types.ObjectId();
     const requestId = new Types.ObjectId();
     const requesterUserId = new Types.ObjectId();
     const assigneeUserId = new Types.ObjectId();
+    const priorApproverUserId = new Types.ObjectId();
     const eligibleRoleId = new Types.ObjectId();
     const candidateUserId = new Types.ObjectId();
     const unlinkedOrInactiveCandidateUserId = new Types.ObjectId();
@@ -221,7 +222,7 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
     const task = {
       _id: taskId,
       requestId,
-      stepKey: 'APPROVAL_1',
+      stepKey: 'APPROVAL_2',
       stepRunNo: 1,
       assigneeUserId,
       status: 'PENDING',
@@ -230,13 +231,19 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       _id: requestId,
       requesterUserId,
       workflowSnapshot: {
-        steps: [{ stepKey: 'APPROVAL_1', type: 'APPROVAL', allowSelfApproval: true }],
+        steps: [
+          { stepKey: 'APPROVAL_1', type: 'APPROVAL' },
+          { stepKey: 'APPROVAL_2', type: 'APPROVAL', allowSelfApproval: true },
+        ],
       },
     };
 
     const tasks = {
       findById: vi.fn().mockReturnValue(createChainQuery(task)),
-      find: vi.fn().mockReturnValue(createChainQuery([{ assigneeUserId }])),
+      find: vi.fn().mockReturnValue(createChainQuery([
+        { assigneeUserId },
+        { assigneeUserId: priorApproverUserId },
+      ])),
     };
     const requests = {
       findById: vi.fn().mockReturnValue(createChainQuery(request)),
@@ -306,7 +313,13 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
     expect(users.find).toHaveBeenCalledWith(expect.objectContaining({
       isActive: true,
       employeeId: { $exists: true, $ne: null },
-      _id: { $nin: [assigneeUserId] },
+      _id: {
+        $nin: expect.arrayContaining([
+          assigneeUserId,
+          requesterUserId,
+          priorApproverUserId,
+        ]),
+      },
     }));
     expect(employees.find).toHaveBeenCalledWith(expect.objectContaining({ isActive: true }));
     expect(result).toEqual([
@@ -325,6 +338,61 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       },
     ]);
     expect(result[0]).not.toHaveProperty('email');
+  });
+
+  it('given requester as newAssigneeUserId, when reassigning an approval task, then rejects with BadRequestException for Segregation of Duties', async () => {
+    const taskId = new Types.ObjectId();
+    const requestId = new Types.ObjectId();
+    const requesterUserId = new Types.ObjectId();
+    const assigneeUserId = new Types.ObjectId();
+    const session = createSessionMock();
+    const connection = { startSession: vi.fn().mockResolvedValue(session) };
+    const tasks = {
+      findById: vi.fn().mockReturnValue(createChainQuery({
+        _id: taskId,
+        requestId,
+        stepKey: 'APPROVAL_2',
+        stepRunNo: 1,
+        assigneeUserId,
+        status: 'PENDING',
+      })),
+    };
+    const requests = {
+      findById: vi.fn().mockReturnValue(createChainQuery({
+        _id: requestId,
+        requesterUserId,
+        status: 'IN_PROGRESS',
+        currentStepKey: 'APPROVAL_2',
+        currentStepRunNo: 1,
+        workflowSnapshot: { steps: [{ stepKey: 'APPROVAL_2', type: 'APPROVAL', allowReassign: true }] },
+      })),
+    };
+    const service = new ApprovalsService(
+      connection as never,
+      tasks as never,
+      {} as never,
+      requests as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.reassign(
+        dummyContext,
+        assigneeUserId.toString(),
+        taskId.toString(),
+        requesterUserId.toString(),
+        'Đi công tác',
+        ['APPROVALS.HANDLE'],
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('given requester is assigned to the current pending approval task, when checking availableActions, then APPROVALS.HANDLE enables approve, reject, revision, and reassign according to step config', () => {
@@ -568,5 +636,29 @@ describe('ApprovalsService inbox request grouping', () => {
         limit: 10,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+
+    await service.inbox(userId.toString(), {
+      scope: 'pending',
+      overdue: false,
+      sortBy: 'assignedAt',
+      sortOrder: 'desc',
+      page: 1,
+      limit: 10,
+    });
+    const onTimePipeline = aggregate.mock.calls[1]?.[0] as Array<Record<string, unknown>>;
+    expect(onTimePipeline[6]).toEqual({
+      $match: expect.objectContaining({
+        status: { $in: ['PENDING'] },
+        $and: [
+          {
+            $or: [
+              { dueAt: { $gte: expect.any(Date) } },
+              { dueAt: null },
+              { dueAt: { $exists: false } },
+            ],
+          },
+        ],
+      }),
+    });
   });
 });
