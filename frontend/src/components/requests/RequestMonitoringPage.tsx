@@ -10,7 +10,7 @@ import {
   type RequestStatus,
   type RequestSummary,
 } from '../../types/workflow'
-import { formatDateTime, toFilterDateIso } from '../../utils/formatters'
+import { toFilterDateIso } from '../../utils/formatters'
 import { buildRequestStatusFilterOptions } from '../../utils/workflow-status'
 import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
 import { RequestStatusBadge } from '../StatusBadge'
@@ -84,16 +84,6 @@ function formatRequesterUnit(item: RequestSummary): string {
     return `${departmentName} · ${workUnitName}`
   }
   return departmentName || (workUnitName?.trim().toLowerCase() !== 'nexasport' ? workUnitName : undefined) || '—'
-}
-
-function formatDateTimeLines(value?: string): { date: string; time?: string } {
-  if (!value) return { date: '—' }
-  const formatted = formatDateTime(value)
-  const parts = formatted.split(' ')
-  if (parts.length >= 2) {
-    return { date: parts[0], time: parts.slice(1).join(' ') }
-  }
-  return { date: formatted }
 }
 
 function formatDepartmentOptionLabel(option: ManagedDepartmentOption): string {
@@ -419,15 +409,13 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                 <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
                 <th>Bước hiện tại</th>
                 <th>Người đang xử lý</th>
-                <SortableTableHeader column="updatedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Cập nhật lúc</SortableTableHeader>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
-                <EmptyTableRow colSpan={7} message="Không có phiếu nào trong phạm vi theo dõi." />
+                <EmptyTableRow colSpan={6} message="Không có phiếu nào trong phạm vi theo dõi." />
               ) : items.map((item) => {
                 const assignees = formatCurrentAssignees(item)
-                const updatedAtParts = formatDateTimeLines(item.updatedAt)
                 return (
                   <tr
                     className="request-row"
@@ -472,10 +460,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     <td title={assignees.title}>
                       <strong>{assignees.primary}</strong>
                       {assignees.secondary && <small className="request-form-version">{assignees.secondary}</small>}
-                    </td>
-                    <td>
-                      <span>{updatedAtParts.date}</span>
-                      {updatedAtParts.time && <small className="request-form-version">{updatedAtParts.time}</small>}
                     </td>
                   </tr>
                 )

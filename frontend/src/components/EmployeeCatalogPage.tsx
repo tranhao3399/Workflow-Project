@@ -415,26 +415,6 @@ export function EmployeeCatalogPage({
                   {viewMode === "LIST" && (
                     <>
                       <label>
-                        <span>Trạng thái</span>
-                        <FilterSelect
-                          ariaLabel="Lọc theo trạng thái nhân viên"
-                          value={status}
-                          options={[
-                            { value: "ALL", label: "Tất cả trạng thái" },
-                            { value: "ACTIVE", label: "Hoạt động" },
-                            { value: "INACTIVE", label: "Ngưng hoạt động" },
-                          ]}
-                          onChange={(value) => {
-                            setStatus(value as typeof status);
-                            setPage(1);
-                          }}
-                          isOpen={openSelect === "status"}
-                          onOpenChange={(open) =>
-                            setOpenSelect(open ? "status" : null)
-                          }
-                        />
-                      </label>
-                      <label>
                         <span>Chức danh</span>
                         <FilterSelect
                           ariaLabel="Lọc theo chức danh"
@@ -453,6 +433,26 @@ export function EmployeeCatalogPage({
                           isOpen={openSelect === "position"}
                           onOpenChange={(open) =>
                             setOpenSelect(open ? "position" : null)
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>Trạng thái</span>
+                        <FilterSelect
+                          ariaLabel="Lọc theo trạng thái nhân viên"
+                          value={status}
+                          options={[
+                            { value: "ALL", label: "Tất cả trạng thái" },
+                            { value: "ACTIVE", label: "Hoạt động" },
+                            { value: "INACTIVE", label: "Ngưng hoạt động" },
+                          ]}
+                          onChange={(value) => {
+                            setStatus(value as typeof status);
+                            setPage(1);
+                          }}
+                          isOpen={openSelect === "status"}
+                          onOpenChange={(open) =>
+                            setOpenSelect(open ? "status" : null)
                           }
                         />
                       </label>

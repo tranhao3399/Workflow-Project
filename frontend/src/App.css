@@ -11830,32 +11830,27 @@ td strong,
   min-width: 960px;
 }
 .request-table-managed th:nth-child(1) {
-  width: 18%;
+  width: 19%;
 }
 .request-table-managed th:nth-child(2) {
-  width: 21%;
+  width: 23%;
 }
 .request-table-managed th:nth-child(3) {
-  width: 15%;
+  width: 16%;
 }
 .request-table-managed th:nth-child(4) {
-  width: 11%;
-}
-.request-table-managed th:nth-child(5) {
-  width: 13%;
-}
-.request-table-managed th:nth-child(6) {
   width: 12%;
 }
-.request-table-managed th:nth-child(7) {
-  width: 10%;
+.request-table-managed th:nth-child(5) {
+  width: 16%;
+}
+.request-table-managed th:nth-child(6) {
+  width: 14%;
 }
 .request-table-managed th:nth-child(1),
 .request-table-managed td:nth-child(1),
 .request-table-managed th:nth-child(4),
-.request-table-managed td:nth-child(4),
-.request-table-managed th:nth-child(7),
-.request-table-managed td:nth-child(7) {
+.request-table-managed td:nth-child(4) {
   overflow-wrap: normal;
   white-space: nowrap;
 }
