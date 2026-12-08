@@ -27,6 +27,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { DatePicker } from "./ui/DatePicker";
 import { FilterSelect } from "./ui/FilterSelect";
 import { ProfileField } from "./ui/ProfileField";
+import { SanitizedInput } from "./ui/SanitizedInput";
 import { SurfaceCard } from "./ui/SurfaceCard";
 
 interface NewEmployeePageProps {
@@ -558,18 +559,15 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
                     (touched.citizenId ? validation.citizenId : undefined)
                   }
                   editControl={
-                    <input
+                    <SanitizedInput
                       inputMode="numeric"
                       autoComplete="off"
                       maxLength={12}
                       value={form.citizenId ?? ""}
                       disabled={isSaving}
-                      onChange={(event) =>
-                        update(
-                          "citizenId",
-                          event.target.value.replace(/\D/g, "").slice(0, 12) ||
-                            undefined,
-                        )
+                      sanitize={(raw) => raw.replace(/\D/g, "").slice(0, 12)}
+                      onValueChange={(nextValue) =>
+                        update("citizenId", nextValue || undefined)
                       }
                       onBlur={() => touchField("citizenId")}
                     />

@@ -10,6 +10,7 @@ import { ConfirmDialog } from './ui/ConfirmDialog'
 import { FilterSelect } from './ui/FilterSelect'
 import { ActiveStatusBadge } from './ui/MasterDataStatusBadge'
 import { SurfaceCard } from './ui/SurfaceCard'
+import { UppercaseCodeInput } from './ui/UppercaseCodeInput'
 
 interface RoleDetailPageProps {
   roleId?: string
@@ -415,7 +416,7 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
         <section className="role-information-section" aria-labelledby="role-information-title">
           <h2 id="role-information-title">Thông tin vai trò</h2>
           <div className="role-information-grid">
-            <label><span className={isEditing && canEditKey ? 'required-field-label' : undefined}>Mã vai trò</span>{isEditing && canEditKey ? <><input value={form.key} onChange={(event) => updateText('key', event.target.value)} onBlur={() => { setTouched((current) => ({ ...current, key: true })); setErrors((current) => ({ ...current, key: validation.key })) }} aria-invalid={Boolean(touched.key && errors.key)} />{touched.key && errors.key && <small className="job-title-form-error">{errors.key}</small>}</> : <strong>{role?.key}</strong>}</label>
+            <label><span className={isEditing && canEditKey ? 'required-field-label' : undefined}>Mã vai trò</span>{isEditing && canEditKey ? <><UppercaseCodeInput value={form.key} onValueChange={(nextKey) => updateText('key', nextKey)} onBlur={() => { setTouched((current) => ({ ...current, key: true })); setErrors((current) => ({ ...current, key: validation.key })) }} aria-invalid={Boolean(touched.key && errors.key)} />{touched.key && errors.key && <small className="job-title-form-error">{errors.key}</small>}</> : <strong>{role?.key}</strong>}</label>
             <label><span className={isEditing ? 'required-field-label' : undefined}>Tên vai trò</span>{isEditing ? <><input value={form.name} onChange={(event) => updateText('name', event.target.value)} onBlur={() => { setTouched((current) => ({ ...current, name: true })); setErrors((current) => ({ ...current, name: validation.name })) }} aria-invalid={Boolean(touched.name && errors.name)} />{touched.name && errors.name && <small className="job-title-form-error">{errors.name}</small>}</> : <strong>{role?.name}</strong>}</label>
             <label><span>Trạng thái</span>{isEditing ? <FilterSelect ariaLabel="Chọn trạng thái vai trò" value={String(form.isActive)} options={[{ value: 'true', label: 'Hoạt động' }, { value: 'false', label: 'Ngưng hoạt động' }]} onChange={(value) => setForm((current) => ({ ...current, isActive: value === 'true' }))} /> : <ActiveStatusBadge isActive={role?.isActive ?? true} />}</label>
           </div>

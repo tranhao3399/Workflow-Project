@@ -32,6 +32,7 @@ import { FormulaEditorPanel, type FormulaVariableOption } from './FormulaTokenIn
 import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
 import { FilterSelect } from '../ui/FilterSelect'
+import { SanitizedInput } from '../ui/SanitizedInput'
 
 interface FormFieldPropertiesProps {
   field: FormField
@@ -1309,7 +1310,7 @@ export function FormFieldProperties({
                 required={!isLockedKey}
                 error={keyError}
               >
-                <input
+                <SanitizedInput
                   value={field.key}
                   disabled={disabled || isLockedKey}
                   readOnly={isLockedKey}
@@ -1321,9 +1322,10 @@ export function FormFieldProperties({
                       : undefined
                   }
                   aria-invalid={Boolean(keyError)}
-                  onChange={(event) => {
+                  sanitize={(raw) => raw.replace(/\s+/g, '_')}
+                  onValueChange={(nextKey) => {
                     if (isLockedKey) return
-                    update('key', event.target.value.replace(/\s+/g, '_'))
+                    update('key', nextKey)
                   }}
                 />
               </PropertyField>

@@ -653,17 +653,13 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
               disabled={Boolean(mutation)}
               aria-required="true"
               aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? 'request-title-error' : 'request-title-help'}
+              aria-describedby={titleError ? 'request-title-error' : undefined}
               placeholder={`VD: ${composeContext.formSnapshot.name} - ${composeContext.requesterSnapshot.fullName}`}
               onChange={(event) => setTitle(event.target.value)}
               onBlur={() => setTitleTouched(true)}
             />
-            {titleError ? (
+            {titleError && (
               <small id="request-title-error" className="dynamic-form-error" role="alert">{titleError}</small>
-            ) : (
-              <small id="request-title-help" className="dynamic-form-help">
-                Mặc định theo tên biểu mẫu. Bạn có thể sửa để tóm tắt nội dung phiếu giúp người duyệt nhận diện nhanh hơn.
-              </small>
             )}
           </label>
           <DynamicFormRenderer
@@ -875,17 +871,13 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
               disabled={Boolean(mutation)}
               aria-required="true"
               aria-invalid={Boolean(titleError)}
-              aria-describedby={titleError ? 'request-title-error' : 'request-title-help'}
+              aria-describedby={titleError ? 'request-title-error' : undefined}
               placeholder={`VD: ${formName} - ${request.requesterSnapshot.fullName}`}
               onChange={(event) => setTitle(event.target.value)}
               onBlur={() => setTitleTouched(true)}
             />
-            {titleError ? (
+            {titleError && (
               <small id="request-title-error" className="dynamic-form-error" role="alert">{titleError}</small>
-            ) : (
-              <small id="request-title-help" className="dynamic-form-help">
-                Mặc định theo tên biểu mẫu. Bạn có thể sửa để tóm tắt nội dung phiếu giúp người duyệt nhận diện nhanh hơn.
-              </small>
             )}
           </label>
         )}

@@ -14,6 +14,7 @@ import { legacyAssigneeRuleTypes, selectableAssigneeRuleTypes, workflowActionTyp
 import { normalizeSearchText } from '../../utils/formatters'
 import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
+import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 import { assigneeRuleLabels, workflowActionTypeLabels, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
 
 interface WorkflowDraftProperties {
@@ -52,7 +53,7 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
   if (!selection) {
     const issue = (path: string) => issues.find((item) => item.path === path)?.message
     return <div className="workflow-properties-body">
-      <PropertyField label="Mã quy trình" required error={issue('code')}><input value={workflow.code} disabled={disabled || Boolean(definition)} maxLength={80} onChange={(event) => onWorkflowChange({ code: event.target.value.toUpperCase() })} /></PropertyField>
+      <PropertyField label="Mã quy trình" required error={issue('code')}><UppercaseCodeInput value={workflow.code} disabled={disabled || Boolean(definition)} maxLength={80} onValueChange={(code) => onWorkflowChange({ code })} /></PropertyField>
       <PropertyField label="Tên quy trình" required error={issue('name')}><input value={workflow.name} disabled={disabled} maxLength={160} onChange={(event) => onWorkflowChange({ name: event.target.value })} /></PropertyField>
       <PropertyField label="Mô tả"><textarea value={workflow.description} disabled={disabled} rows={4} maxLength={2000} onChange={(event) => onWorkflowChange({ description: event.target.value })} /></PropertyField>
       <PropertyField label="Biểu mẫu liên kết" required error={issue('formDefinitionId')}><FilterSelect disabled={disabled || Boolean(definition)} menuPortal menuPlacement="auto" ariaLabel="Chọn biểu mẫu liên kết" value={workflow.formDefinitionId} options={[{ value: '', label: 'Chọn biểu mẫu nháp hoặc đã công bố' }, ...forms.map((form) => ({ value: form.id, label: `${form.code} · v${form.version} · ${form.name}` }))]} onChange={(value) => onWorkflowChange({ formDefinitionId: value })} /></PropertyField>

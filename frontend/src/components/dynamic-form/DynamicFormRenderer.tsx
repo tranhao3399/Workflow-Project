@@ -27,6 +27,11 @@ import type {
 } from '../../types/workflow'
 import { formatFormDateValue } from '../../utils/formatters'
 import {
+  resolveCurrencyCaret,
+  resolveLocalizedNumberCaret,
+  usePreservedCaret,
+} from '../../utils/caret-input'
+import {
   activeFieldOptions,
   dynamicFieldError,
   dynamicFieldVisibility,
@@ -43,6 +48,7 @@ import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
 import { FilePreviewDialog } from '../ui/FilePreviewDialog'
 import { FilterSelect } from '../ui/FilterSelect'
+import { SanitizedInput } from '../ui/SanitizedInput'
 
 export type DynamicFormMode = 'edit' | 'readonly' | 'preview'
 
@@ -408,7 +414,17 @@ function EditableField({
     return <textarea {...common} rows={4} value={stringValue(value)} onChange={(event) => { if (!locked) onChange(event.target.value) }} />
   }
   if (field.type === 'PHONE') {
-    return <input {...common} type="tel" inputMode="tel" maxLength={16} value={stringValue(value)} onChange={(event) => { if (!locked) onChange(sanitizePhoneInput(event.target.value)) }} />
+    return (
+      <SanitizedInput
+        {...common}
+        type="tel"
+        inputMode="tel"
+        maxLength={16}
+        value={stringValue(value)}
+        sanitize={sanitizePhoneInput}
+        onValueChange={(nextValue) => { if (!locked) onChange(nextValue) }}
+      />
+    )
   }
   if (field.type === 'TEXT' || field.type === 'EMAIL') {
     const type = field.type === 'EMAIL' ? 'email' : 'text'
@@ -755,6 +771,7 @@ function CurrencyInput({
   onChange: (value: unknown) => void
   onBlur: () => void
 }) {
+  const { setRef, preserveSelection } = usePreservedCaret()
   const formattedValue = typeof value === 'number' && Number.isFinite(value)
     ? formatLocalizedCurrency(value)
     : ''
@@ -766,6 +783,7 @@ function CurrencyInput({
   return (
     <span className={controlClass}>
       <input
+        ref={setRef}
         className="dynamic-currency-input"
         type="text"
         inputMode="numeric"
@@ -779,7 +797,10 @@ function CurrencyInput({
         onChange={(event) => {
           if (locked) return
           const digits = event.target.value.replace(/\D/g, '').slice(0, 15)
-          onChange(digits ? Number(digits) : undefined)
+          const numericValue = digits ? Number(digits) : undefined
+          const nextFormatted = numericValue === undefined ? '' : formatLocalizedCurrency(numericValue)
+          preserveSelection(event, nextFormatted, resolveCurrencyCaret)
+          onChange(numericValue)
         }}
         onBlur={onBlur}
       />
@@ -813,6 +834,7 @@ function LocalizedNumberInput({
   onChange: (value: unknown) => void
   onBlur: () => void
 }) {
+  const { setRef, preserveSelection } = usePreservedCaret()
   const initialValue = typeof value === 'number' && Number.isFinite(value) ? value : undefined
   const [editState, setEditState] = useState<{
     sourceValue?: number
@@ -824,6 +846,7 @@ function LocalizedNumberInput({
 
   return (
     <input
+      ref={setRef}
       className={locked ? 'dynamic-number-input is-autofill-locked' : 'dynamic-number-input'}
       type="text"
       inputMode="decimal"
@@ -838,6 +861,12 @@ function LocalizedNumberInput({
         if (locked) return
         const { draft, numericValue } = formatLiveNumericDraft(event.target.value, state.draft)
         if (numericValue !== undefined && (!Number.isFinite(numericValue) || numericValue < 0)) return
+        preserveSelection(
+          event,
+          draft,
+          (rawBeforeCaret, rawValue, nextDraft) =>
+            resolveLocalizedNumberCaret(rawBeforeCaret, rawValue, state.draft, nextDraft),
+        )
         setEditState({ sourceValue: numericValue, draft })
         onChange(numericValue)
       }}
