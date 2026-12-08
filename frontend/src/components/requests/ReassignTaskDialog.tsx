@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Search, UserCheck, X } from 'lucide-react'
+import { Check, Search, X } from 'lucide-react'
 import { useMotionTokens, useShouldReduceMotion } from '@animate-ui/react/utils/motion'
 import { motion } from 'motion/react'
 import { listReassignCandidates } from '../../services/approvals.service'
@@ -88,11 +88,6 @@ export function ReassignTaskDialog({
     )
   }, [candidates, peerCandidates, scopeFilter, search])
 
-  const selectedCandidate = useMemo(
-    () => candidates.find((item) => item.userId === selectedUserId),
-    [candidates, selectedUserId],
-  )
-
   const canSubmit = Boolean(selectedUserId && reason.trim() && !isSubmitting)
 
   return (
@@ -114,8 +109,7 @@ export function ReassignTaskDialog({
       >
         <div className="reassign-dialog-header">
           <div>
-            <p className="state-kicker">CHUYỂN GIAO PHÊ DUYỆT</p>
-            <h2 id="reassign-dialog-title">Chọn người duyệt thay</h2>
+            <h2 id="reassign-dialog-title">Chuyển giao phê duyệt</h2>
             <p className="reassign-dialog-subtitle">
               Phiếu <strong>{requestNo}</strong> · Bước hiện tại: <strong>{stepName}</strong>
             </p>
@@ -140,7 +134,7 @@ export function ReassignTaskDialog({
               value={search}
               disabled={isLoading || isSubmitting}
               placeholder="Tìm theo tên, mã nhân viên (NV-...), chức danh, phòng ban..."
-              aria-label="Tìm kiếm nhân viên nhận bàn giao"
+              aria-label="Tìm kiếm người nhận chuyển giao"
               onChange={(event) => setSearch(event.target.value)}
             />
             {search && (
@@ -197,8 +191,8 @@ export function ReassignTaskDialog({
             </div>
           ) : candidates.length === 0 ? (
             <div className="reassign-empty-state">
-              <strong>Chưa có nhân viên khác đủ điều kiện nhận chuyển giao</strong>
-              <span>Nhân viên nhận bàn giao cần đang hoạt động và có quyền phê duyệt phiếu.</span>
+              <strong>Không có người nhận chuyển giao phù hợp</strong>
+              <span>Người nhận chuyển giao cần đang hoạt động, có quyền phê duyệt phiếu và chưa tham gia tạo hoặc duyệt phiếu này.</span>
             </div>
           ) : filteredCandidates.length === 0 ? (
             <div className="reassign-empty-state">
@@ -251,20 +245,6 @@ export function ReassignTaskDialog({
           )}
         </div>
 
-        {selectedCandidate && (
-          <div className="reassign-selected-banner" role="status">
-            <UserCheck size={16} aria-hidden="true" />
-            <span>
-              Người nhận bàn giao:{' '}
-              <strong>
-                {selectedCandidate.fullName}
-                {selectedCandidate.employeeCode ? ` (${selectedCandidate.employeeCode})` : ''}
-              </strong>
-              {selectedCandidate.positionName ? ` · ${selectedCandidate.positionName}` : ''}
-            </span>
-          </div>
-        )}
-
         <label className="request-reason-field">
           <span>
             Lý do chuyển giao <b aria-hidden="true">*</b>
@@ -275,7 +255,7 @@ export function ReassignTaskDialog({
             value={reason}
             disabled={isSubmitting}
             aria-invalid={reasonTouched && reason.trim().length === 0}
-            placeholder="Nhập lý do chuyển giao bước phê duyệt cho nhân viên này..."
+            placeholder="Nhập lý do chuyển giao (VD: Đi công tác, nghỉ phép)..."
             onChange={(event) => setReason(event.target.value)}
             onBlur={() => setReasonTouched(true)}
           />

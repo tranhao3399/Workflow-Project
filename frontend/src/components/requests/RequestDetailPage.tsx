@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Clock3, MessageSquareText } from 'lucide-react'
+import { Check, Clock3, MessageSquareText, RotateCcw, X } from 'lucide-react'
 import {
   addRequestComment,
   createRequest,
@@ -687,6 +687,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     currentStepName: request.currentStepName,
   })
   const statusCallout = buildRequestStatusCallout(request, history)
+  const progressFooter = buildRequestProgressFooter(request, history)
   const formName = request.formSnapshot?.name ?? request.form?.name ?? `Form v${request.formVersion}`
   const headerTitle = request.title?.trim() || formName
   const showFormNameInMeta =
@@ -708,7 +709,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const detailFormSnapshot = stripHeaderFieldsFromSnapshot(request.formSnapshot)
   const currentApproverLabel = formatCurrentApproversLabel(request, approvalTask)
   const progressSteps = buildWorkflowProgressSteps(request, history, currentApproverLabel)
-  const revisionRound = approvalTask?.revisionRound ?? request.revisionRound ?? 0
+  const hasActiveApprovalSla = request.status === requestStatus.inProgress
+  const activeDueAt = hasActiveApprovalSla && isApproverView ? approvalTask?.dueAt : undefined
+  const showOverdueBadge = hasActiveApprovalSla && (isApproverView || ownsPendingTask) && Boolean(approvalTask?.isOverdue)
 
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
@@ -724,7 +727,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         <div className="request-summary-title-row">
           <h1 className="break-words">{headerTitle}</h1>
           <RequestStatusBadge status={request.status} />
-          {(isApproverView || ownsPendingTask) && approvalTask?.isOverdue && (
+          {showOverdueBadge && (
             <span className="approval-overdue-badge">Quá hạn</span>
           )}
         </div>
@@ -807,17 +810,20 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     {progressSteps.length > 0 && (request.status !== requestStatus.draft || Boolean(isApproverView && approvalTask)) && (
       <section className="request-progress-strip" aria-label="Tiến độ xử lý phiếu">
         <div className="request-progress-track">
-          {(revisionRound > 0 || (isApproverView && approvalTask?.dueAt)) && (
+          {(Boolean(activeDueAt) || Boolean(progressFooter?.occurredAt)) && (
             <div className="request-progress-header">
               <span className="request-progress-heading">Tiến trình phê duyệt</span>
               <div className="request-progress-meta">
-                {revisionRound > 0 && <span className="request-progress-revision">Bổ sung lần {revisionRound}</span>}
-                {isApproverView && approvalTask?.dueAt && (
-                  <span className={`request-progress-due${approvalTask.isOverdue ? ' is-overdue' : ''}`}>
-                    Hạn bước hiện tại: <strong>{formatDateTime(approvalTask.dueAt, 'date-first')}</strong>
-                    {approvalTask.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}
+                {progressFooter?.occurredAt ? (
+                  <span className="request-progress-due">
+                    {progressFooter.timestampLabel} <strong>{progressFooter.occurredAt}</strong>
                   </span>
-                )}
+                ) : activeDueAt ? (
+                  <span className={`request-progress-due${approvalTask?.isOverdue ? ' is-overdue' : ''}`}>
+                    Hạn bước hiện tại: <strong>{formatDateTime(activeDueAt, 'date-first')}</strong>
+                    {approvalTask?.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}
+                  </span>
+                ) : null}
               </div>
             </div>
           )}
@@ -825,7 +831,13 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
             {progressSteps.map((step, index) => (
               <li key={step.key} className={`request-progress-step is-${step.state}`}>
                 <span className="request-progress-dot" aria-hidden="true">
-                  {step.state === 'done' ? <Check size={11} strokeWidth={2.8} /> : index + 1}
+                  {step.state === 'done'
+                    ? <Check size={11} strokeWidth={2.8} />
+                    : step.state === 'danger'
+                      ? <X size={11} strokeWidth={2.8} />
+                      : step.state === 'warning'
+                        ? <RotateCcw size={11} strokeWidth={2.6} />
+                        : index + 1}
                 </span>
                 <span className="request-progress-copy">
                   <strong>{step.label}</strong>
@@ -834,6 +846,22 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
               </li>
             ))}
           </ol>
+          {progressFooter && (
+            <footer className="request-progress-footer" role="status">
+              <div className="request-progress-rejection-reason">
+                <span
+                  className={`request-progress-rejection-dot is-${progressFooter.tone}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  <strong>{progressFooter.label}</strong> {progressFooter.message}
+                </span>
+              </div>
+              {progressFooter.meta && (
+                <span className="request-progress-rejection-meta">{progressFooter.meta}</span>
+              )}
+            </footer>
+          )}
         </div>
       </section>
     )}
@@ -1231,16 +1259,16 @@ function buildWorkflowProgressSteps(
   }
 
   const completionState: ProgressStepItem = request.status === requestStatus.approved
-    ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã duyệt', state: 'done' }
+    ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã duyệt', state: 'done' }
     : request.status === requestStatus.rejected
-      ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã từ chối', state: 'danger' }
+      ? { key: '__END__', label: 'Kết thúc', state: 'pending' }
       : request.status === requestStatus.cancelled
-        ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã hủy', state: 'danger' }
+        ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã hủy', state: 'danger' }
         : request.status === requestStatus.voided
-          ? { key: '__END__', label: 'Hoàn tất', sublabel: 'Đã vô hiệu hóa', state: 'danger' }
+          ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã vô hiệu hóa', state: 'danger' }
           : {
               key: '__END__',
-              label: 'Hoàn tất',
+              label: 'Kết thúc',
               ...(hasUndeterminedBranch ? { sublabel: 'Theo nhánh điều kiện' } : {}),
               state: 'pending',
             }
@@ -1260,48 +1288,68 @@ interface RequestStatusCallout {
   meta: string
 }
 
-function buildRequestStatusCallout(
+interface RequestProgressFooter {
+  tone: 'danger' | 'warning'
+  label: string
+  message: string
+  meta: string
+  timestampLabel: string
+  occurredAt?: string
+}
+
+function buildRequestProgressFooter(
   request: RequestRecord,
   history: readonly ApprovalHistory[],
-): RequestStatusCallout | null {
+): RequestProgressFooter | null {
   const stepOptions = {
     workflowSnapshot: request.workflowSnapshot,
     currentStepKey: request.currentStepKey,
     currentStepName: request.currentStepName,
   }
+  if (request.status === requestStatus.rejected) {
+    const latestRejection = [...history].reverse().find((item) => item.action === 'REJECTED')
+    const occurredAtRaw = latestRejection?.occurredAt ?? request.completedAt
+    if (!latestRejection && !occurredAtRaw) return null
+    const stepName = latestRejection ? resolveHistoryStepName(latestRejection, stepOptions) : undefined
+    const occurredAt = occurredAtRaw ? formatDateTime(occurredAtRaw, 'date-first') : undefined
+    return {
+      tone: 'danger',
+      label: 'Lý do từ chối:',
+      message: latestRejection?.comment?.trim() || 'Không có lý do cụ thể',
+      meta: [
+        latestRejection ? actorName(latestRejection) : 'Hệ thống',
+        stepName,
+        occurredAt,
+      ].filter(Boolean).join(' · '),
+      timestampLabel: 'Từ chối lúc:',
+      occurredAt,
+    }
+  }
   if (request.status === requestStatus.revisionRequested) {
     const latestRevision = [...history].reverse().find((item) => item.action === 'REVISION_REQUESTED')
     if (!latestRevision) return null
     const stepName = resolveHistoryStepName(latestRevision, stepOptions)
+    const occurredAt = formatDateTime(latestRevision.occurredAt, 'date-first')
     return {
       tone: 'warning',
-      title: 'Phiếu cần được bổ sung',
+      label: 'Yêu cầu bổ sung:',
       message: latestRevision.comment?.trim() || 'Người phê duyệt yêu cầu cập nhật lại thông tin trên phiếu.',
       meta: [
         actorName(latestRevision),
-        stepName ? `Bước ${stepName}` : undefined,
-        formatDateTime(latestRevision.occurredAt, 'date-first'),
+        stepName,
+        occurredAt,
       ].filter(Boolean).join(' · '),
+      timestampLabel: 'Yêu cầu lúc:',
+      occurredAt,
     }
   }
-  if (request.status === requestStatus.rejected) {
-    const latestRejection = [...history].reverse().find((item) => item.action === 'REJECTED')
-    if (!latestRejection && !request.completedAt) return null
-    const stepName = latestRejection ? resolveHistoryStepName(latestRejection, stepOptions) : undefined
-    const reason = latestRejection?.comment?.trim()
-    const occurredAt = latestRejection?.occurredAt ?? request.completedAt
-    return {
-      tone: 'danger',
-      title: 'Phiếu đã bị từ chối',
-      reasonLabel: reason ? 'Lý do' : undefined,
-      message: reason || 'Phiếu đã bị từ chối trong quá trình phê duyệt.',
-      meta: [
-        latestRejection ? actorName(latestRejection) : 'Hệ thống',
-        stepName ? `Bước ${stepName}` : undefined,
-        occurredAt ? formatDateTime(occurredAt, 'date-first') : undefined,
-      ].filter(Boolean).join(' · '),
-    }
-  }
+  return null
+}
+
+function buildRequestStatusCallout(
+  request: RequestRecord,
+  history: readonly ApprovalHistory[],
+): RequestStatusCallout | null {
   if (request.status === requestStatus.voided) {
     const latestVoid = [...history].reverse().find((item) => item.action === 'VOIDED')
     const reason = request.voidReason?.trim() || latestVoid?.comment?.trim()

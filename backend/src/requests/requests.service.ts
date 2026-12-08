@@ -643,6 +643,7 @@ export class RequestsService {
         });
       }
 
+      const resubmittedAt = new Date();
       request.status = 'IN_PROGRESS';
       request.revisionRound += 1;
       request.updatedBy = new Types.ObjectId(userId);
@@ -662,7 +663,8 @@ export class RequestsService {
         request.revisionRound - 1,
         session,
       );
-      revisionActors.add(request.requesterUserId.toString());
+      revisionActors.delete(userId);
+      revisionActors.delete(request.requesterUserId.toString());
       const requesterName = request.requesterSnapshot?.fullName?.trim();
       const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       for (const recipientUserId of revisionActors) {
@@ -675,10 +677,12 @@ export class RequestsService {
           resource: { type: 'REQUEST', id: request._id },
           createdByUserId: userId,
           data: {
+            action: 'RESUBMITTED',
             requestId: request._id.toString(),
             requestNo: request.requestNo,
             stepKey: notificationStepKey,
             stepRunNo: notificationStepRunNo,
+            resubmittedAt: resubmittedAt.toISOString(),
           },
           dedupeKey: this.notificationDedupeKey(
             request._id,

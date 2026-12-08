@@ -76,6 +76,7 @@ export class WorkflowRuntimeService {
     request: RequestDocument,
     step: RuntimeWorkflowStep,
     session: ClientSession,
+    actorUserId?: string,
   ): Promise<WorkflowRuntimeResult> {
     if (step.type !== 'APPROVAL' || !step.assigneeRule || !step.approvalMode) {
       throw this.invalidSnapshot(`Bước ${step.stepKey} không có cấu hình phê duyệt hợp lệ.`);
@@ -136,6 +137,7 @@ export class WorkflowRuntimeService {
         action: 'ASSIGNED',
         metadata: { approvalMode: step.approvalMode, requiredApprovals },
       }, session);
+      const createdByUserId = actorUserId ?? request.requesterUserId;
       await this.notifications.createPersonal({
         recipientUserId: task.assigneeUserId,
         type: 'APPROVAL',
@@ -143,6 +145,7 @@ export class WorkflowRuntimeService {
         message: `${requesterName} vừa gửi ${requestSummary} — Bước: ${step.name}.`,
         link: `/requests/${request._id.toString()}?from=approval-inbox`,
         resource: { type: 'APPROVAL_TASK', id: task._id },
+        ...(createdByUserId ? { createdByUserId } : {}),
         data: {
           requestId: request._id.toString(),
           requestNo: request.requestNo,
@@ -210,6 +213,7 @@ export class WorkflowRuntimeService {
         message: `${requestSummary} cần bổ sung thông tin tại bước ${currentStep.name}.`,
         link: `/requests/${request._id.toString()}`,
         resource: { type: 'REQUEST', id: request._id },
+        ...(decisionContext?.actorUserId ? { createdByUserId: decisionContext.actorUserId } : {}),
         data: {
           requestId: request._id.toString(),
           requestNo: request.requestNo,
@@ -380,6 +384,7 @@ export class WorkflowRuntimeService {
         : `${requestSummary} đã ${resolvedEndResult === 'APPROVED' ? 'được phê duyệt' : 'bị từ chối'}.`,
       link: `/requests/${request._id.toString()}`,
       resource: { type: 'REQUEST', id: request._id },
+      ...(decisionContext?.actorUserId ? { createdByUserId: decisionContext.actorUserId } : {}),
       data: {
         requestId: request._id.toString(),
         requestNo: request.requestNo,
@@ -413,7 +418,9 @@ export class WorkflowRuntimeService {
     for (let hop = 0; hop < snapshot.steps.length; hop += 1) {
       const step = steps.get(stepKey);
       if (!step) throw this.invalidSnapshot(`Không tìm thấy Workflow step: ${stepKey}`);
-      if (step.type === 'APPROVAL') return this.enterApprovalStep(request, step, session);
+      if (step.type === 'APPROVAL') {
+        return this.enterApprovalStep(request, step, session, decisionContext?.actorUserId);
+      }
       if (step.type === 'END') {
         const effectiveEndResult = step.endResult === 'REJECTED' || lastApprovalOutcome === 'REJECTED'
           ? 'REJECTED'

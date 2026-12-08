@@ -76,8 +76,8 @@ export class ApprovalsService {
     if (query.status && !scopeStatuses.includes(query.status)) {
       throw new BadRequestException('Trạng thái task không thuộc scope đã chọn.');
     }
-    if (query.overdue && query.scope !== 'pending') {
-      throw new BadRequestException('Bộ lọc quá hạn chỉ áp dụng cho scope pending.');
+    if (query.overdue !== undefined && query.scope !== 'pending') {
+      throw new BadRequestException('Bộ lọc tình trạng hạn chỉ áp dụng cho scope pending.');
     }
     const dateFrom = query.dateFrom ? new Date(query.dateFrom) : undefined;
     const dateTo = query.dateTo ? new Date(query.dateTo) : undefined;
@@ -119,7 +119,15 @@ export class ApprovalsService {
       status: query.status ?? { $in: scopeStatuses },
     };
     if (query.approvalMode) postGroupMatch.approvalMode = query.approvalMode;
-    if (query.overdue) postGroupMatch.dueAt = { $lt: new Date() };
+    const now = new Date();
+    if (query.overdue === true) {
+      postGroupMatch.dueAt = { $lt: now };
+    } else if (query.overdue === false) {
+      postGroupMatch.$and = [
+        ...((postGroupMatch.$and as Array<Record<string, unknown>> | undefined) ?? []),
+        { $or: [{ dueAt: { $gte: now } }, { dueAt: null }, { dueAt: { $exists: false } }] },
+      ];
+    }
     if (dateFrom || dateTo) {
       postGroupMatch.assignedAt = {
         ...(dateFrom ? { $gte: dateFrom } : {}),
@@ -274,30 +282,38 @@ export class ApprovalsService {
     const request = await this.requests.findById(storedTask.requestId).lean().exec();
     if (!request) throw this.notFound();
 
-    const [eligibleRoles, existingStepTasks, callerUser] = await Promise.all([
+    const [eligibleRoles, excludedTaskDocs, callerUser] = await Promise.all([
       this.roles.find({
         isActive: true,
         permissionKeys: 'APPROVALS.HANDLE',
       }).select({ _id: 1 }).lean().exec(),
       this.tasks.find({
         requestId: storedTask.requestId,
-        stepKey: storedTask.stepKey,
-        stepRunNo: storedTask.stepRunNo,
+        $or: [
+          { stepKey: storedTask.stepKey, stepRunNo: storedTask.stepRunNo },
+          { status: 'APPROVED' },
+        ],
       }).select({ assigneeUserId: 1 }).lean().exec(),
       this.users.findById(userId).select({ employeeId: 1 }).lean().exec(),
     ]);
     if (!eligibleRoles.length) return [];
 
     const excludedUserIds = new Set<string>([
+      userId,
       storedTask.assigneeUserId.toString(),
-      ...existingStepTasks.map((item) => item.assigneeUserId.toString()),
+      ...(request.requesterUserId ? [request.requesterUserId.toString()] : []),
+      ...excludedTaskDocs.map((item) => item.assigneeUserId.toString()),
     ]);
 
     const candidateUsers = await this.users.find({
       isActive: true,
       employeeId: { $exists: true, $ne: null },
       roleIds: { $in: eligibleRoles.map((role) => role._id) },
-      _id: { $nin: [...excludedUserIds].map((candidateId) => new Types.ObjectId(candidateId)) },
+      _id: {
+        $nin: [...excludedUserIds]
+          .filter((candidateId) => Types.ObjectId.isValid(candidateId))
+          .map((candidateId) => new Types.ObjectId(candidateId)),
+      },
     })
       .select({ _id: 1, employeeId: 1 })
       .lean()
@@ -426,17 +442,36 @@ export class ApprovalsService {
           message: 'Người nhận mới phải khác người đang được giao task.',
         });
       }
+      if (newAssigneeUserId === request.requesterUserId?.toString()) {
+        throw new BadRequestException({
+          code: 'REQUESTER_CANNOT_REASSIGN',
+          message: 'Không thể chuyển giao phê duyệt cho chính người tạo phiếu.',
+        });
+      }
       const assignee = await this.resolveEligibleAssignee(newAssigneeUserId, session);
-      const existing = await this.tasks.exists({
-        requestId: task.requestId,
-        stepKey: task.stepKey,
-        stepRunNo: task.stepRunNo,
-        assigneeUserId: assignee.userId,
-      }).session(session);
+      const [existing, approvedPriorStep] = await Promise.all([
+        this.tasks.exists({
+          requestId: task.requestId,
+          stepKey: task.stepKey,
+          stepRunNo: task.stepRunNo,
+          assigneeUserId: assignee.userId,
+        }).session(session),
+        this.tasks.exists({
+          requestId: task.requestId,
+          assigneeUserId: assignee.userId,
+          status: 'APPROVED',
+        }).session(session),
+      ]);
       if (existing) {
         throw new ConflictException({
           code: 'ASSIGNEE_ALREADY_HAS_TASK',
           message: 'Người dùng này đã có task trong cùng bước xử lý.',
+        });
+      }
+      if (approvedPriorStep) {
+        throw new ConflictException({
+          code: 'PRIOR_APPROVER_CANNOT_REASSIGN',
+          message: 'Người này đã phê duyệt ở bước trước của phiếu nên không thể nhận chuyển giao.',
         });
       }
 
@@ -513,6 +548,7 @@ export class ApprovalsService {
         resource: { type: 'APPROVAL_TASK', id: replacement._id },
         createdByUserId: userId,
         data: {
+          action: 'REASSIGNED',
           requestId: request._id.toString(),
           requestNo: request.requestNo,
           stepKey: task.stepKey,
@@ -633,6 +669,7 @@ export class ApprovalsService {
         await this.closeRemainingTasks(request, updated, outcome, runTasks, session);
         await this.runtime.continueTransition(request, outcome, session, {
           comment: comment?.trim() || undefined,
+          actorUserId: userId,
           actorName: updated.assigneeSnapshot?.fullName,
           decisionStepKey: updated.stepKey,
         });

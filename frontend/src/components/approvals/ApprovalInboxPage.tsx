@@ -11,6 +11,7 @@ import type {
   ApprovalTaskStatus,
 } from '../../types/workflow'
 import { formatDateTime, toFilterDateIso } from '../../utils/formatters'
+import { workflowStatusLabel } from '../../utils/workflow-status'
 import { ApprovalTaskStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
@@ -24,21 +25,23 @@ import { SortableTableHeader } from '../ui/SortableTableHeader'
 import { TablePagination } from '../ui/TablePagination'
 
 type ApprovalCatalogTab = 'pending' | 'processed'
+type PendingDeadlineFilter = '' | 'overdue' | 'on-time'
 
 interface ApprovalInboxPageProps {
   onOpenRequest: (requestId: string, taskId?: string) => void
 }
 
 const pendingDeadlineOptions: FilterSelectOption[] = [
-  { value: '', label: 'Tất cả hạn xử lý' },
-  { value: 'overdue', label: 'Chỉ quá hạn' },
+  { value: '', label: 'Tất cả' },
+  { value: 'overdue', label: 'Quá hạn' },
+  { value: 'on-time', label: 'Trong hạn' },
 ]
 
 const processedStatusOptions: FilterSelectOption[] = [
-  { value: '', label: 'Tất cả trạng thái' },
-  { value: approvalTaskStatus.approved, label: 'Đã phê duyệt' },
-  { value: approvalTaskStatus.revisionRequested, label: 'Yêu cầu bổ sung' },
-  { value: approvalTaskStatus.rejected, label: 'Từ chối' },
+  { value: '', label: 'Tất cả kết quả' },
+  { value: approvalTaskStatus.approved, label: workflowStatusLabel(approvalTaskStatus.approved) },
+  { value: approvalTaskStatus.revisionRequested, label: workflowStatusLabel(approvalTaskStatus.revisionRequested) },
+  { value: approvalTaskStatus.rejected, label: workflowStatusLabel(approvalTaskStatus.rejected) },
 ]
 
 const allowedPageSizes = [10, 20, 50]
@@ -63,28 +66,37 @@ function readInitialInboxState() {
       : ''
 
   const search = (params.get('search') ?? '').trim()
-  const overdueOnly = scope === 'pending' && params.get('overdue') === 'true'
+  const rawOverdue = params.get('overdue')
+  const deadlineFilter: PendingDeadlineFilter =
+    scope === 'pending'
+      ? rawOverdue === 'true'
+        ? 'overdue'
+        : rawOverdue === 'false'
+          ? 'on-time'
+          : ''
+      : ''
   const dateFrom = params.get('dateFrom') ?? ''
   const dateTo = params.get('dateTo') ?? ''
   const parsedPage = Number.parseInt(params.get('page') ?? '1', 10)
   const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
   const parsedLimit = Number.parseInt(params.get('limit') ?? '10', 10)
   const limit = allowedPageSizes.includes(parsedLimit) ? parsedLimit : 10
+  const defaultSort = scope === 'processed' ? 'actedAt:desc' : DEFAULT_SORT
   const rawSort = params.get('sort')
-  const sort = isValidSort(rawSort) ? rawSort : DEFAULT_SORT
+  const sort = isValidSort(rawSort) ? rawSort : defaultSort
 
   return {
     scope,
     search,
     status,
-    overdueOnly,
+    deadlineFilter,
     dateFrom,
     dateTo,
     page,
     limit,
     sort,
-    hasUserSorted: sort !== DEFAULT_SORT,
-    isFilterOpen: Boolean(status || overdueOnly || dateFrom || dateTo),
+    hasUserSorted: sort !== defaultSort,
+    isFilterOpen: Boolean(status || deadlineFilter || dateFrom || dateTo),
   }
 }
 
@@ -95,7 +107,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const [searchInput, setSearchInput] = useState(initialState.search)
   const [search, setSearch] = useState(initialState.search)
   const [status, setStatus] = useState(initialState.status)
-  const [overdueOnly, setOverdueOnly] = useState(initialState.overdueOnly)
+  const [deadlineFilter, setDeadlineFilter] = useState<PendingDeadlineFilter>(initialState.deadlineFilter)
   const [dateFrom, setDateFrom] = useState(initialState.dateFrom)
   const [dateTo, setDateTo] = useState(initialState.dateTo)
   const [sort, setSort] = useState(initialState.sort)
@@ -134,7 +146,9 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     if (scope !== 'pending') params.set('scope', scope)
     if (search) params.set('search', search)
     if (scope === 'processed' && status) params.set('status', status)
-    if (scope === 'pending' && overdueOnly) params.set('overdue', 'true')
+    if (scope === 'pending' && deadlineFilter) {
+      params.set('overdue', deadlineFilter === 'overdue' ? 'true' : 'false')
+    }
     if (dateFrom) params.set('dateFrom', dateFrom)
     if (dateTo) params.set('dateTo', dateTo)
     if (page > 1) params.set('page', String(page))
@@ -144,7 +158,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.replaceState(null, '', nextPath)
     }
-  }, [dateFrom, dateTo, hasUserSorted, limit, overdueOnly, page, scope, search, sort, status])
+  }, [dateFrom, dateTo, deadlineFilter, hasUserSorted, limit, page, scope, search, sort, status])
 
   const load = useCallback(async () => {
     const dateFromIso = toFilterDateIso(dateFrom, 'start')
@@ -161,7 +175,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
         limit,
         search: search || undefined,
         status: scope === 'processed' && status ? status as ApprovalTaskStatus : undefined,
-        overdue: scope === 'pending' && overdueOnly ? true : undefined,
+        overdue: scope === 'pending' && deadlineFilter ? deadlineFilter === 'overdue' : undefined,
         dateFrom: dateFromIso,
         dateTo: dateToIso,
         sortBy,
@@ -178,7 +192,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       setIsLoading(false)
       setIsRefreshing(false)
     }
-  }, [dateFrom, dateTo, limit, overdueOnly, page, scope, search, sort, status])
+  }, [dateFrom, dateTo, deadlineFilter, limit, page, scope, search, sort, status])
 
   // Data fetching intentionally synchronizes the inbox with server-side filters.
   // oxlint-disable-next-line react/set-state-in-effect
@@ -198,9 +212,9 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     if (nextScope === scope) return
     setScope(nextScope)
     setStatus('')
-    setOverdueOnly(false)
+    setDeadlineFilter('')
     setOpenSelect(null)
-    setSort(DEFAULT_SORT)
+    setSort(nextScope === 'processed' ? 'actedAt:desc' : DEFAULT_SORT)
     setHasUserSorted(false)
     setPage(1)
     setIsLoading(true)
@@ -216,7 +230,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
 
   function resetAdvancedFilters() {
     setStatus('')
-    setOverdueOnly(false)
+    setDeadlineFilter('')
     setDateFrom('')
     setDateTo('')
     setOpenSelect(null)
@@ -231,7 +245,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     setReloadVersion((value) => value + 1)
   }
 
-  const activeFilterCount = Number(scope === 'pending' && overdueOnly)
+  const activeFilterCount = Number(scope === 'pending' && deadlineFilter !== '')
     + Number(scope === 'processed' && status !== '')
     + Number(dateFrom !== '')
     + Number(dateTo !== '')
@@ -242,7 +256,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     const [currentColumn, currentOrder] = sort.split(':')
     const nextOrder = currentColumn === column
       ? (currentOrder === 'asc' ? 'desc' : 'asc')
-      : (column === 'assignedAt' || column === 'dueAt' || column === 'createdAt' || column === 'updatedAt' ? 'desc' : 'asc')
+      : (column === 'assignedAt' || column === 'dueAt' || column === 'actedAt' || column === 'createdAt' || column === 'updatedAt' ? 'desc' : 'asc')
     setSort(`${column}:${nextOrder}`)
     setHasUserSorted(true)
     setPage(1)
@@ -323,21 +337,21 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
               <div className="advanced-filter-fields">
                 {scope === 'pending' ? (
                   <label>
-                    <span>Hạn xử lý</span>
+                    <span>Tình trạng hạn</span>
                     <FilterSelect
-                      ariaLabel="Lọc hạn xử lý"
-                      value={overdueOnly ? 'overdue' : ''}
+                      ariaLabel="Lọc tình trạng hạn"
+                      value={deadlineFilter}
                       options={pendingDeadlineOptions}
                       isOpen={openSelect === 'overdue'}
                       onOpenChange={(open) => setOpenSelect(open ? 'overdue' : null)}
-                      onChange={(value) => { setOverdueOnly(value === 'overdue'); setPage(1); setIsLoading(true) }}
+                      onChange={(value) => { setDeadlineFilter(value as PendingDeadlineFilter); setPage(1); setIsLoading(true) }}
                     />
                   </label>
                 ) : (
                   <label>
-                    <span>Trạng thái</span>
+                    <span>Kết quả xử lý</span>
                     <FilterSelect
-                      ariaLabel="Lọc trạng thái"
+                      ariaLabel="Lọc kết quả xử lý"
                       value={status}
                       options={processedStatusOptions}
                       isOpen={openSelect === 'status'}
@@ -382,15 +396,26 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable className={scope === 'pending' ? 'admin-table approval-inbox-table approval-inbox-table-pending' : 'admin-table approval-inbox-table'} fixedLayout><thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
+          <DataTable className="admin-table approval-inbox-table" fixedLayout>
+            <colgroup>
+              <col className="approval-col-code" />
+              <col className="approval-col-title" />
+              <col className="approval-col-requester" />
+              <col className="approval-col-department" />
+              <col className="approval-col-step" />
+              <col className="approval-col-time" />
+              <col className="approval-col-status" />
+            </colgroup>
+            <thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
             <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước</SortableTableHeader>
-            {scope === 'processed' && (
-              <SortableTableHeader column="assignedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày giao</SortableTableHeader>
+            {scope === 'processed' ? (
+              <SortableTableHeader column="actedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Thời gian xử lý</SortableTableHeader>
+            ) : (
+              <SortableTableHeader column="dueAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Hạn xử lý</SortableTableHeader>
             )}
-            <SortableTableHeader column="dueAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Hạn xử lý</SortableTableHeader>
-            <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
-          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 7 : 8} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
-            return <tr className="approval-inbox-row" key={task.id} tabIndex={0} onClick={() => onOpenRequest(task.requestId, task.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenRequest(task.requestId, task.id) } }}><td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpenRequest(task.requestId, task.id) }}>{task.request?.requestNo ?? '—'}</button></td><td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td><td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td><td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td><td><strong>{task.stepName}</strong>{task.stepRunNo > 1 && <small>Lần duyệt thứ {task.stepRunNo}</small>}</td>{scope === 'processed' && <td>{formatDateTime(task.assignedAt)}</td>}<td>{task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{scope === 'pending' && task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td><td><ApprovalTaskStatusBadge status={task.status} /></td></tr>
+            <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>{scope === 'processed' ? 'Kết quả xử lý' : 'Trạng thái'}</SortableTableHeader>
+          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={7} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
+            return <tr className="approval-inbox-row" key={task.id} tabIndex={0} onClick={() => onOpenRequest(task.requestId, task.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenRequest(task.requestId, task.id) } }}><td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpenRequest(task.requestId, task.id) }}>{task.request?.requestNo ?? '—'}</button></td><td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td><td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td><td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td><td><strong>{task.stepName}</strong></td><td>{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td><td><ApprovalTaskStatusBadge status={task.status} /></td></tr>
           })}</tbody></DataTable>
           <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
         </>

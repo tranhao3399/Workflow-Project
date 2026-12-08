@@ -17,11 +17,13 @@ export interface RequestNotificationEmailPayload {
   requesterDepartment?: string;
   stepName?: string;
   statusLabel?: string;
+  notificationAction?: string;
   decisionResult?: 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED';
   decisionComment?: string;
   actorName?: string;
   submittedAt?: Date | string;
   assignedAt?: Date | string;
+  resubmittedAt?: Date | string;
   dueAt?: Date | string;
   actionUrl?: string;
 }
@@ -33,10 +35,10 @@ const notificationAccentStyles: Record<
   { subjectTag: string; color: string }
 > = {
   APPROVAL: { subjectTag: 'Cần phê duyệt', color: '#1d4ed8' },
-  REVISION: { subjectTag: 'Cần bổ sung', color: '#b45309' },
+  REVISION: { subjectTag: 'Yêu cầu bổ sung', color: '#b45309' },
   DECISION: { subjectTag: 'Kết quả xử lý', color: '#15803d' },
   SLA: { subjectTag: 'Quá hạn duyệt', color: '#b91c1c' },
-  WORKFLOW: { subjectTag: 'Quy trình', color: '#0f766e' },
+  WORKFLOW: { subjectTag: 'Thông báo', color: '#0f766e' },
   SYSTEM: { subjectTag: 'Thông báo phiếu', color: '#334155' },
 };
 
@@ -219,8 +221,17 @@ export class MailService {
       : 'Xin chào,';
 
     const isApproverEmail = payload.type === 'APPROVAL' || payload.type === 'SLA';
-    const stepReceivedSource = isApproverEmail ? (payload.assignedAt ?? payload.submittedAt) : payload.submittedAt;
-    const stepReceivedLabel = isApproverEmail && payload.assignedAt ? 'Thời gian nhận bước' : 'Thời gian gửi';
+    const isResubmitted = this.isResubmittedEmail(payload);
+    const stepReceivedSource = isResubmitted
+      ? (payload.resubmittedAt ?? payload.assignedAt ?? payload.submittedAt)
+      : isApproverEmail
+        ? (payload.assignedAt ?? payload.submittedAt)
+        : payload.submittedAt;
+    const stepReceivedLabel = isResubmitted
+      ? 'Thời gian gửi lại'
+      : isApproverEmail && payload.assignedAt
+        ? 'Thời gian nhận bước'
+        : 'Thời gian gửi';
     const stepReceivedText = formatEmailDateTime(stepReceivedSource, timeZone);
 
     const dueDate = parseEmailDate(payload.dueAt);
@@ -241,6 +252,14 @@ export class MailService {
         : payload.requesterName
       : undefined;
 
+    const normalizedFormName = payload.formName?.trim();
+    const normalizedRequestTitle = payload.requestTitle?.trim();
+    const hideDuplicateTitle = Boolean(
+      normalizedFormName
+      && normalizedRequestTitle
+      && normalizedFormName.toLocaleLowerCase('vi') === normalizedRequestTitle.toLocaleLowerCase('vi'),
+    );
+
     const rawRows: Array<{
       label: string;
       value?: string;
@@ -249,8 +268,10 @@ export class MailService {
       isOverdue?: boolean;
     }> = [
       { label: 'Mã phiếu', value: payload.requestNo, isCode: true },
-      { label: 'Biểu mẫu', value: payload.formName },
-      { label: 'Tiêu đề phiếu', value: payload.requestTitle, isBreakWord: true },
+      { label: 'Biểu mẫu', value: normalizedFormName },
+      ...(!hideDuplicateTitle
+        ? [{ label: 'Tiêu đề phiếu', value: normalizedRequestTitle, isBreakWord: true }]
+        : []),
       { label: 'Người gửi', value: requesterSummary },
       { label: 'Bước xử lý', value: payload.stepName },
       { label: stepReceivedLabel, value: stepReceivedText },
@@ -338,7 +359,30 @@ export class MailService {
     );
   }
 
+  private isResubmittedEmail(payload: RequestNotificationEmailPayload): boolean {
+    if (payload.type !== 'REVISION') return false;
+    return (
+      payload.notificationAction?.toUpperCase() === 'RESUBMITTED'
+      || (!payload.decisionResult && payload.title.includes('đã được gửi lại'))
+    );
+  }
+
+  private isReassignedApprovalEmail(payload: RequestNotificationEmailPayload): boolean {
+    if (payload.type !== 'APPROVAL') return false;
+    return (
+      payload.notificationAction?.toUpperCase() === 'REASSIGNED'
+      || payload.title.includes('chuyển giao')
+      || payload.message.includes('được chuyển cho bạn')
+    );
+  }
+
   private resolveAccentStyle(payload: RequestNotificationEmailPayload): { subjectTag: string; color: string } {
+    if (this.isReassignedApprovalEmail(payload)) {
+      return { subjectTag: 'Chuyển giao phê duyệt', color: '#1d4ed8' };
+    }
+    if (this.isResubmittedEmail(payload)) {
+      return { subjectTag: 'Đã gửi lại', color: '#1d4ed8' };
+    }
     if (
       payload.type === 'DECISION'
       && (payload.decisionResult === 'REJECTED' || payload.statusLabel === 'Đã từ chối')
@@ -420,13 +464,17 @@ export class MailService {
     subjectTag: string,
   ): string {
     const rawFormName = payload.formName?.trim();
-    const rawTopic = rawFormName
-      ? truncateEmailTopic(rawFormName, MAX_EMAIL_SUBJECT_TOPIC_LENGTH)
-      : payload.requestTitle?.trim()
-        ? truncateEmailTopic(payload.requestTitle, MAX_EMAIL_SUBJECT_TOPIC_LENGTH)
-        : undefined;
+    const rawRequestTitle = payload.requestTitle?.trim();
+    const rawNotificationTitle = payload.title.trim();
+    const isCustomWorkflowTitle =
+      payload.type === 'WORKFLOW'
+      && rawNotificationTitle.length > 0
+      && rawNotificationTitle !== 'Thông báo theo dõi phiếu';
+    const topicSource = isCustomWorkflowTitle
+      ? rawNotificationTitle
+      : rawFormName || rawRequestTitle || rawNotificationTitle;
+    const topic = truncateEmailTopic(topicSource, MAX_EMAIL_SUBJECT_TOPIC_LENGTH);
     const requestNo = payload.requestNo?.trim();
-    const topic = rawTopic ?? truncateEmailTopic(payload.title, MAX_EMAIL_SUBJECT_TOPIC_LENGTH);
     return requestNo
       ? `[${subjectTag}] ${requestNo} - ${topic}`
       : `[${subjectTag}] ${topic}`;
@@ -437,9 +485,7 @@ export class MailService {
     const step = payload.stepName?.trim();
     const boldText = (value: string) => `<strong>${escapeHtml(value)}</strong>`;
     if (payload.type === 'APPROVAL') {
-      const isReassigned =
-        payload.title.includes('chuyển giao') || payload.message.includes('được chuyển cho bạn');
-      if (isReassigned) {
+      if (this.isReassignedApprovalEmail(payload)) {
         return {
           text: `${requester ? `Phiếu yêu cầu từ ${requester}` : 'Một phiếu yêu cầu'} vừa được chuyển giao cho bạn xử lý${step ? ` tại bước ${step}` : ''}.`,
           html: `${requester ? `Phiếu yêu cầu từ ${boldText(requester)}` : 'Một phiếu yêu cầu'} vừa được chuyển giao cho bạn xử lý${step ? ` tại bước ${boldText(step)}` : ''}.`,
@@ -457,6 +503,13 @@ export class MailService {
       };
     }
     if (payload.type === 'REVISION') {
+      if (this.isResubmittedEmail(payload)) {
+        const sender = requester || 'Người tạo phiếu';
+        return {
+          text: `${sender} đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý${step ? ` tại bước ${step}` : ''}.`,
+          html: `${boldText(sender)} đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý${step ? ` tại bước ${boldText(step)}` : ''}.`,
+        };
+      }
       return {
         text: `Phiếu yêu cầu của bạn cần bổ sung thông tin${step ? ` tại bước ${step}` : ''}.`,
         html: `Phiếu yêu cầu của bạn cần bổ sung thông tin${step ? ` tại bước ${boldText(step)}` : ''}.`,

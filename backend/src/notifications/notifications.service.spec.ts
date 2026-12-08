@@ -329,6 +329,117 @@ describe('NotificationsService request email dispatch', () => {
     }));
   });
 
+  it('forwards notificationAction and resubmittedAt when dispatching RESUBMITTED emails', async () => {
+    const recipientUserId = new Types.ObjectId('64b64b64b64b64b64b64b652');
+    const requestId = new Types.ObjectId('64b64b64b64b64b64b64b653');
+    const notifications = {
+      findOne: vi.fn().mockReturnValue(findOneChain(null)),
+      create: vi.fn().mockResolvedValue([{ _id: notificationId, toObject: () => ({ _id: notificationId }) }]),
+    };
+    const users = {
+      findOne: vi.fn().mockReturnValue(chainSelectLean({
+        _id: recipientUserId,
+        email: 'accountant@example.com',
+        displayName: 'Trần Chí Hào',
+      })),
+    };
+    const requests = {
+      findById: vi.fn().mockReturnValue(chainSelectLean({
+        _id: requestId,
+        requestNo: 'DE_XUAT_THANH_TOAN-000003',
+        title: 'Đề xuất thanh toán chi phí',
+        status: 'IN_PROGRESS',
+        submittedAt: new Date('2026-12-08T07:07:00.000Z'),
+        requesterSnapshot: { fullName: 'Trần Minh Hào', departmentName: 'Vận hành' },
+        formSnapshot: { name: 'Đề xuất thanh toán chi phí' },
+        workflowSnapshot: {
+          steps: [{ stepKey: 'APPROVAL_2', name: 'Kế toán kiểm tra chứng từ' }],
+        },
+      })),
+    };
+    const mailService = { sendRequestNotification: vi.fn().mockResolvedValue(true) };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      mailService as never,
+      users as never,
+      undefined,
+      requests as never,
+    );
+
+    const resubmittedAt = new Date('2026-12-08T08:12:00.000Z');
+    await service.createPersonal({
+      recipientUserId,
+      type: 'REVISION',
+      title: 'Phiếu đã được gửi lại',
+      message: 'Trần Minh Hào vừa gửi lại Đề xuất thanh toán chi phí.',
+      resource: { type: 'REQUEST', id: requestId },
+      data: {
+        action: 'RESUBMITTED',
+        requestId: requestId.toString(),
+        requestNo: 'DE_XUAT_THANH_TOAN-000003',
+        stepKey: 'APPROVAL_2',
+        resubmittedAt: resubmittedAt.toISOString(),
+      },
+      dedupeKey: 'REQ:RESUBMITTED:1',
+    });
+
+    await vi.waitFor(() => {
+      expect(mailService.sendRequestNotification).toHaveBeenCalledTimes(1);
+    });
+    expect(mailService.sendRequestNotification).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'REVISION',
+      notificationAction: 'RESUBMITTED',
+      stepName: 'Kế toán kiểm tra chứng từ',
+      resubmittedAt,
+    }));
+  });
+
+  it('skips creating notifications and emails when recipientUserId matches actorUserId or createdByUserId', async () => {
+    const actorUserId = new Types.ObjectId('64b64b64b64b64b64b64b654');
+    const requestId = new Types.ObjectId('64b64b64b64b64b64b64b655');
+    const notifications = {
+      findOne: vi.fn(),
+      create: vi.fn(),
+    };
+    const mailService = { sendRequestNotification: vi.fn() };
+    const service = new NotificationsService(
+      notifications as never,
+      {} as never,
+      { record: vi.fn() } as never,
+      undefined,
+      mailService as never,
+      { findOne: vi.fn() } as never,
+    );
+
+    const byCreatedBy = await service.createPersonal({
+      recipientUserId: actorUserId,
+      createdByUserId: actorUserId.toString(),
+      type: 'REVISION',
+      title: 'Phiếu đã được gửi lại',
+      message: 'Tự gửi lại phiếu.',
+      resource: { type: 'REQUEST', id: requestId },
+      dedupeKey: 'REQ:RESUBMITTED:SELF-1',
+    });
+    const byActorUser = await service.createPersonal({
+      recipientUserId: actorUserId.toString(),
+      actorUserId,
+      type: 'DECISION',
+      title: 'Phiếu đã được phê duyệt',
+      message: 'Tự phê duyệt.',
+      resource: { type: 'REQUEST', id: requestId },
+      dedupeKey: 'REQ:DECISION:SELF-2',
+    });
+
+    expect(byCreatedBy).toBeNull();
+    expect(byActorUser).toBeNull();
+    expect(notifications.findOne).not.toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+    expect(mailService.sendRequestNotification).not.toHaveBeenCalled();
+  });
+
   it('given full workflow request codes, when formatting notification summaries, then preserves the full request code without shortening', async () => {
     const {
       formatRequestNotificationSummary,
