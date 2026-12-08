@@ -24,7 +24,8 @@ export function DefinitionStatusBadge({ status }: { status: DefinitionStatus }) 
 }
 
 export function ApprovalTaskStatusBadge({ status }: { status: ApprovalTaskStatus }) {
-  return <WorkflowEntityStatusBadge status={status} />
+  const normalizedStatus: WorkflowEntityStatus = status === 'PENDING' ? 'IN_PROGRESS' : status
+  return <WorkflowEntityStatusBadge status={normalizedStatus} />
 }
 
 export function ActivityStatusBadge({ isActive }: { isActive: boolean }) {

@@ -20,7 +20,7 @@ const labels: Record<WorkflowEntityStatus, string> = {
   REJECTED: 'Đã từ chối',
   CANCELLED: 'Đã hủy',
   VOIDED: 'Đã vô hiệu hóa',
-  PENDING: 'Đang chờ',
+  PENDING: 'Đang xử lý',
   SKIPPED: 'Đã bỏ qua',
   EXPIRED: 'Quá hạn',
   TEMPORARY: 'Tạm thời',
@@ -36,7 +36,8 @@ export function workflowStatusLabel(status: WorkflowEntityStatus): string {
 }
 
 export function workflowStatusClass(status: WorkflowEntityStatus): string {
-  return `status-${status.toLowerCase()}`
+  const normalized = status === 'PENDING' ? 'IN_PROGRESS' : status
+  return `status-${normalized.toLowerCase()}`
 }
 
 export function buildRequestStatusFilterOptions(): Array<{ value: string; label: string }> {

@@ -102,6 +102,7 @@ export function buildRequestTimeline(
 
   const resolveStepName = (item: ApprovalHistory) => resolveHistoryStepName(item, options, stepNamesByKey)
 
+  const hasRejectionAction = entries.some((entry) => entry.action === 'REJECTED')
   const timeline: RequestTimelineDisplayItem[] = []
   let mergedSubmitId: string | null = null
   for (let index = 0; index < entries.length; index += 1) {
@@ -215,6 +216,7 @@ export function buildRequestTimeline(
           tone = 'success'
           isCompletedSuccess = true
         } else if (endResult === 'REJECTED') {
+          if (hasRejectionAction) continue
           actorLabel = 'Phiếu'
           actionLabel = 'đã bị từ chối'
           tone = 'danger'

@@ -137,11 +137,6 @@ function RequestCreateModalContent({
         <header className="modal-header request-create-modal-header">
           <div className="request-create-modal-heading">
             <h2 id="request-create-modal-title">Tạo phiếu mới</h2>
-            {!isLoading && !hasError && (
-              <span className="request-create-modal-count">
-                {visibleForms.length} biểu mẫu khả dụng
-              </span>
-            )}
           </div>
           <button
             className="icon-close"
