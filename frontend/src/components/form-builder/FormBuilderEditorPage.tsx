@@ -2592,15 +2592,15 @@ export function FormBuilderEditorPage({
           <div className="form-builder-duplicate-fields">
             <label className="form-builder-top-field">
               <span className="required-field-label">Mã biểu mẫu mới</span>
-              <input
+              <UppercaseCodeInput
                 ref={duplicateCodeInputRef}
                 value={duplicateDraft.code}
                 maxLength={80}
                 aria-invalid={Boolean(duplicateErrors.code)}
-                onChange={(event) => {
+                onValueChange={(code) => {
                   const nextDraft = {
                     ...duplicateDraft,
-                    code: event.target.value.toUpperCase(),
+                    code,
                   };
                   setDuplicateDraft(nextDraft);
                   if (duplicateTouched.code || duplicateErrors.code) {

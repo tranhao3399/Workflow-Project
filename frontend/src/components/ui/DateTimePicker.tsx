@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CalendarClock } from 'lucide-react'
+import { SanitizedInput } from './SanitizedInput'
 
 interface DateTimePickerProps {
   value?: string
@@ -216,7 +217,7 @@ export function DateTimePicker({
         <div className="date-picker-month-panel">
           <div className="date-picker-year-controls">
             <button type="button" aria-label="Năm trước" onClick={() => { const year = visibleMonth.getFullYear() - 1; setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); setYearDraft(String(year)) }}>−</button>
-            <input className="date-picker-year-input" value={yearDraft} inputMode="numeric" maxLength={4} aria-label="Năm" onChange={(event) => setYearDraft(event.target.value.replace(/\D/g, '').slice(0, 4))} onBlur={() => { const year = Number(yearDraft); if (year >= 1900 && year <= 9999) setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); else setYearDraft(String(visibleMonth.getFullYear())) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
+            <SanitizedInput className="date-picker-year-input" value={yearDraft} inputMode="numeric" maxLength={4} aria-label="Năm" sanitize={(raw) => raw.replace(/\D/g, '').slice(0, 4)} onValueChange={setYearDraft} onBlur={() => { const year = Number(yearDraft); if (year >= 1900 && year <= 9999) setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); else setYearDraft(String(visibleMonth.getFullYear())) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
             <button type="button" aria-label="Năm sau" onClick={() => { const year = visibleMonth.getFullYear() + 1; setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); setYearDraft(String(year)) }}>+</button>
           </div>
           <div className="date-picker-month-grid">{months.map((month, index) => <button className={index === visibleMonth.getMonth() ? 'is-current' : ''} type="button" key={month} onClick={() => { setVisibleMonth((current) => new Date(current.getFullYear(), index, 1)); setShowMonthPicker(false) }}>{month}</button>)}</div>
@@ -234,7 +235,7 @@ export function DateTimePicker({
       <div className="date-time-picker-popover-time">
         <span>Thời gian</span>
         <div className="date-time-picker-time-controls">
-          <input
+          <SanitizedInput
             className={draftHour && Number(draftHour) <= 23 ? undefined : 'has-error'}
             type="text"
             inputMode="numeric"
@@ -243,11 +244,12 @@ export function DateTimePicker({
             placeholder="HH"
             aria-label={`${ariaLabel} - giờ`}
             aria-invalid={!draftHour || Number(draftHour) > 23}
-            onChange={(event) => updateTimePart('hour', event.target.value)}
+            sanitize={(raw) => raw.replace(/\D/g, '').slice(0, 2)}
+            onValueChange={(nextValue) => updateTimePart('hour', nextValue)}
             onBlur={() => normalizeTimePart('hour')}
           />
           <b aria-hidden="true">:</b>
-          <input
+          <SanitizedInput
             className={draftMinute.length === 2 && Number(draftMinute) <= 59 ? undefined : 'has-error'}
             type="text"
             inputMode="numeric"
@@ -256,7 +258,8 @@ export function DateTimePicker({
             placeholder="mm"
             aria-label={`${ariaLabel} - phút`}
             aria-invalid={draftMinute.length !== 2 || Number(draftMinute) > 59}
-            onChange={(event) => updateTimePart('minute', event.target.value)}
+            sanitize={(raw) => raw.replace(/\D/g, '').slice(0, 2)}
+            onValueChange={(nextValue) => updateTimePart('minute', nextValue)}
             onBlur={() => normalizeTimePart('minute')}
           />
         </div>
@@ -276,7 +279,7 @@ export function DateTimePicker({
         className={['date-time-picker', disabled ? 'is-disabled' : '', ariaInvalid || error ? 'has-error' : ''].filter(Boolean).join(' ')}
         ref={rootRef}
       >
-        <input
+        <SanitizedInput
           className="date-time-picker-text"
           value={displayValue}
           inputMode="numeric"
@@ -286,8 +289,9 @@ export function DateTimePicker({
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid || Boolean(error)}
           disabled={disabled}
-          onChange={(event) => {
-            setDisplayValue(event.target.value.replace(/[^0-9/: ]/g, '').slice(0, 16))
+          sanitize={(raw) => raw.replace(/[^0-9/: ]/g, '').slice(0, 16)}
+          onValueChange={(nextValue) => {
+            setDisplayValue(nextValue)
             if (error) setError('')
           }}
           onKeyDown={(event) => {
