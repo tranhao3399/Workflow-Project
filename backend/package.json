@@ -33,7 +33,9 @@
     "db:import:nexasport-org": "node --env-file=.env ./scripts/import-nexasport-org.mjs",
     "db:sync:workflows:dry": "node --env-file=.env ./scripts/sync-core-workflows-bpmn.mjs --dry-run",
     "db:sync:workflows": "node --env-file=.env ./scripts/sync-core-workflows-bpmn.mjs",
-    "db:sync:workflows:publish": "node --env-file=.env ./scripts/sync-core-workflows-bpmn.mjs --publish"
+    "db:sync:workflows:publish": "node --env-file=.env ./scripts/sync-core-workflows-bpmn.mjs --publish",
+    "db:clone:deploy:dry": "node --env-file=.env ./scripts/clone-definitions-from-deploy.mjs --dry-run",
+    "db:clone:deploy": "node --env-file=.env ./scripts/clone-definitions-from-deploy.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
