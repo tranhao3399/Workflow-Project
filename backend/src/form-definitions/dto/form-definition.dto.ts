@@ -460,6 +460,10 @@ export class ListFormDefinitionsDto {
   @IsOptional() @IsIn(definitionStatuses)
   status?: DefinitionStatus;
 
+  @ApiPropertyOptional({ enum: ['true'], description: 'Ẩn các phiên bản đã lưu trữ khi không lọc trạng thái.' })
+  @IsOptional() @IsIn(['true'])
+  excludeArchived?: 'true';
+
   @ApiPropertyOptional({ enum: formCategories })
   @IsOptional() @IsIn(formCategories)
   category?: FormCategory;

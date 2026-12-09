@@ -57,7 +57,11 @@ export class WorkflowDefinitionsService {
 
   async findAll(query: ListWorkflowDefinitionsDto) {
     const filter: Record<string, unknown> = {};
-    if (query.status) filter.status = query.status;
+    if (query.status) {
+      filter.status = query.status;
+    } else if (query.excludeArchived === 'true') {
+      filter.status = { $ne: 'ARCHIVED' };
+    }
     if (query.formDefinitionId) filter.formDefinitionId = new Types.ObjectId(query.formDefinitionId);
     if (query.search) {
       const pattern = new RegExp(escapeRegExp(query.search), 'i');

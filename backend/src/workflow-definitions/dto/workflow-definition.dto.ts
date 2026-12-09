@@ -154,6 +154,7 @@ export type WorkflowDefinitionSortField = (typeof workflowDefinitionSortFields)[
 export class ListWorkflowDefinitionsDto {
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(100) search?: string;
   @ApiPropertyOptional({ enum: definitionStatuses }) @IsOptional() @IsIn(definitionStatuses) status?: DefinitionStatus;
+  @ApiPropertyOptional({ enum: ['true'], description: 'Ẩn các phiên bản đã lưu trữ khi không lọc trạng thái.' }) @IsOptional() @IsIn(['true']) excludeArchived?: 'true';
   @ApiPropertyOptional() @IsOptional() @IsMongoId() formDefinitionId?: string;
   @ApiPropertyOptional({ enum: workflowDefinitionSortFields, default: 'updatedAt' }) @IsOptional() @IsIn(workflowDefinitionSortFields) sortBy: WorkflowDefinitionSortField = 'updatedAt';
   @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' }) @IsOptional() @IsIn(['asc', 'desc']) sortOrder: 'asc' | 'desc' = 'desc';

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listWorkflowDefinitions } from '../../services/workflow-definitions.service'
-import { definitionStatuses, type DefinitionStatus, type WorkflowDefinition, type WorkflowDefinitionSortField } from '../../types/workflow'
+import type { WorkflowDefinition, WorkflowDefinitionSortField } from '../../types/workflow'
+import {
+  buildDefinitionStatusFilterOptions,
+  type DefinitionStatusFilterValue,
+} from '../../utils/workflow-status'
 import { DefinitionStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
@@ -18,22 +22,20 @@ interface WorkflowBuilderCatalogPageProps {
   onOpen: (id: string) => void
 }
 
-const statusOptions = [
-  { value: '', label: 'Tất cả trạng thái' },
-  ...definitionStatuses.map((status) => ({ value: status, label: ({ DRAFT: 'Nháp', PUBLISHED: 'Đã xuất bản', INACTIVE: 'Ngưng hoạt động', ARCHIVED: 'Đã lưu trữ' })[status] })),
-]
+const statusOptions = buildDefinitionStatusFilterOptions()
 
 export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: WorkflowBuilderCatalogPageProps) {
-  const initialStatus = (() => {
+  const initialStatus = ((): DefinitionStatusFilterValue => {
     const raw = new URLSearchParams(window.location.search).get('status')
-    return raw && definitionStatuses.includes(raw as DefinitionStatus) ? (raw as DefinitionStatus) : ''
+    if (raw === 'ALL' || raw === 'PUBLISHED' || raw === 'DRAFT' || raw === 'ARCHIVED') return raw
+    return ''
   })()
   const [items, setItems] = useState<WorkflowDefinition[]>([])
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [isFilterOpen, setIsFilterOpen] = useState(Boolean(initialStatus))
   const [isStatusSelectOpen, setIsStatusSelectOpen] = useState(false)
-  const [status, setStatus] = useState<DefinitionStatus | ''>(initialStatus)
+  const [status, setStatus] = useState<DefinitionStatusFilterValue>(initialStatus)
   const [sortBy, setSortBy] = useState<WorkflowDefinitionSortField>('updatedAt')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
   const [hasUserSorted, setHasUserSorted] = useState(false)
@@ -55,7 +57,18 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
   const load = useCallback(async (refreshVersion: number) => {
     if (refreshVersion < 0) return
     try {
-      const result = await listWorkflowDefinitions({ page, limit, ...(search ? { search } : {}), ...(status ? { status } : {}), sortBy, sortOrder })
+      const result = await listWorkflowDefinitions({
+        page,
+        limit,
+        ...(search ? { search } : {}),
+        ...(status === ''
+          ? { excludeArchived: true }
+          : status !== 'ALL'
+            ? { status }
+            : {}),
+        sortBy,
+        sortOrder,
+      })
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
@@ -124,7 +137,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
         <AdvancedFilterPanel id="workflow-builder-filters" label="Bộ lọc danh sách quy trình" isOpen={isFilterOpen}>
           <div className="advanced-filter-content">
             <div className="advanced-filter-fields">
-              <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái quy trình" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatus | ''); setPage(1); setIsLoading(true) }} /></label>
+              <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái quy trình" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatusFilterValue); setPage(1); setIsLoading(true) }} /></label>
             </div>
             {activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}
           </div>

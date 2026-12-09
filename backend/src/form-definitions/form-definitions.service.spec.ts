@@ -119,6 +119,34 @@ describe('FormDefinitionsService system fields and grouping', () => {
     expect(forms.countDocuments).toHaveBeenCalledWith({ groupId: null });
   });
 
+  it('given excludeArchived=true without explicit status, when forms are listed, then excludes ARCHIVED forms and respects explicit status filter', async () => {
+    const forms = {
+      find: vi.fn().mockReturnValue(listQuery([])),
+      countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
+    };
+    const validator = { ensureSystemRequestFields: vi.fn() };
+    const service = createService(forms, validator);
+
+    await service.findAll({
+      excludeArchived: 'true',
+      page: 1,
+      limit: 10,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    } as never);
+    expect(forms.find).toHaveBeenCalledWith({ status: { $ne: 'ARCHIVED' } });
+
+    await service.findAll({
+      status: 'ARCHIVED',
+      excludeArchived: 'true',
+      page: 1,
+      limit: 10,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    } as never);
+    expect(forms.find).toHaveBeenCalledWith({ status: 'ARCHIVED' });
+  });
+
   it('given an editable draft, when its code is changed, then the normalized code is checked and persisted', async () => {
     const id = new Types.ObjectId();
     const fields = [{ key: 'request_code', type: 'TEXT' }];

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listOwnRequests } from '../../services/requests.service'
 import { requestStatuses, type RequestFilter, type RequestStatus, type RequestSummary } from '../../types/workflow'
-import { toFilterDateIso } from '../../utils/formatters'
+import { formatDateTime, toFilterDateIso } from '../../utils/formatters'
 import { buildRequestStatusFilterOptions } from '../../utils/workflow-status'
 import { RequestStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
@@ -41,7 +41,9 @@ export function RequestCatalogPage({
 }: RequestCatalogPageProps) {
   const initialStatus = (() => {
     const raw = new URLSearchParams(window.location.search).get('status')
-    return raw && raw !== 'VOIDED' && requestStatuses.includes(raw as RequestStatus) ? (raw as RequestStatus) : ''
+    return raw && raw !== 'VOIDED' && raw !== 'CANCELLED' && requestStatuses.includes(raw as RequestStatus)
+      ? (raw as RequestStatus)
+      : ''
   })()
   const [items, setItems] = useState<RequestSummary[]>([])
   const [searchInput, setSearchInput] = useState('')
@@ -264,7 +266,8 @@ export function RequestCatalogPage({
         <SortableTableHeader column="title" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Tiêu đề</SortableTableHeader>
         <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
         <th>Bước hiện tại</th>
-      </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={4} message="Không có phiếu phù hợp." /> : items.map((item) => (
+        <SortableTableHeader column="createdAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Ngày tạo</SortableTableHeader>
+      </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có phiếu phù hợp." /> : items.map((item) => (
         <tr
           className="request-row"
           key={item.id}
@@ -281,6 +284,7 @@ export function RequestCatalogPage({
           <td><strong>{item.title}</strong></td>
           <td><RequestStatusBadge status={item.status} /></td>
           <td>{item.currentStepName || '—'}</td>
+          <td>{formatDateTime(item.createdAt)}</td>
         </tr>
       ))}</tbody></DataTable><TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} /></>}
     </SurfaceCard>

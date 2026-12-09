@@ -1259,7 +1259,7 @@ function buildWorkflowProgressSteps(
   }
 
   const completionState: ProgressStepItem = request.status === requestStatus.approved
-    ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã duyệt', state: 'done' }
+    ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã phê duyệt', state: 'done' }
     : request.status === requestStatus.rejected
       ? { key: '__END__', label: 'Kết thúc', state: 'pending' }
       : request.status === requestStatus.cancelled

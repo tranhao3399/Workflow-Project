@@ -11789,21 +11789,26 @@ td strong,
   min-width: 900px;
 }
 .request-table:not(.request-table-managed) th:nth-child(1) {
-  width: 24%;
+  width: 22%;
 }
 .request-table:not(.request-table-managed) th:nth-child(2) {
-  width: 36%;
+  width: 30%;
 }
 .request-table:not(.request-table-managed) th:nth-child(3) {
-  width: 18%;
+  width: 14%;
 }
 .request-table:not(.request-table-managed) th:nth-child(4) {
-  width: 22%;
+  width: 18%;
+}
+.request-table:not(.request-table-managed) th:nth-child(5) {
+  width: 16%;
 }
 .request-table:not(.request-table-managed) th:nth-child(1),
 .request-table:not(.request-table-managed) td:nth-child(1),
 .request-table:not(.request-table-managed) th:nth-child(3),
-.request-table:not(.request-table-managed) td:nth-child(3) {
+.request-table:not(.request-table-managed) td:nth-child(3),
+.request-table:not(.request-table-managed) th:nth-child(5),
+.request-table:not(.request-table-managed) td:nth-child(5) {
   overflow-wrap: normal;
   white-space: nowrap;
 }

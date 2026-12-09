@@ -3,13 +3,15 @@ import {
   listFormDefinitions,
   listFormGroups,
 } from '../../services/form-definitions.service'
-import {
-  definitionStatuses,
-  type DefinitionStatus,
-  type FormDefinition,
-  type FormDefinitionSortField,
-  type FormGroup,
+import type {
+  FormDefinition,
+  FormDefinitionSortField,
+  FormGroup,
 } from '../../types/workflow'
+import {
+  buildDefinitionStatusFilterOptions,
+  type DefinitionStatusFilterValue,
+} from '../../utils/workflow-status'
 import { DefinitionStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
@@ -29,10 +31,7 @@ interface FormBuilderCatalogPageProps {
 }
 
 const pageSizes = [10, 20, 50]
-const statusOptions = [
-  { value: '', label: 'Tất cả trạng thái' },
-  ...definitionStatuses.map((status) => ({ value: status, label: statusLabel(status) })),
-]
+const statusOptions = buildDefinitionStatusFilterOptions()
 
 export function FormBuilderCatalogPage({
   initialGroupId,
@@ -44,16 +43,17 @@ export function FormBuilderCatalogPage({
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
     initialGroupId && initialGroupId !== 'UNGROUPED' ? initialGroupId : null,
   )
-  const initialStatus = (() => {
+  const initialStatus = ((): DefinitionStatusFilterValue => {
     const raw = new URLSearchParams(window.location.search).get('status')
-    return raw && definitionStatuses.includes(raw as DefinitionStatus) ? (raw as DefinitionStatus) : ''
+    if (raw === 'ALL' || raw === 'PUBLISHED' || raw === 'DRAFT' || raw === 'ARCHIVED') return raw
+    return ''
   })()
   const [items, setItems] = useState<FormDefinition[]>([])
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [isFilterOpen, setIsFilterOpen] = useState(Boolean(initialStatus))
   const [openSelect, setOpenSelect] = useState<'group' | 'status' | null>(null)
-  const [status, setStatus] = useState<DefinitionStatus | ''>(initialStatus)
+  const [status, setStatus] = useState<DefinitionStatusFilterValue>(initialStatus)
   const [sortBy, setSortBy] = useState<FormDefinitionSortField>('updatedAt')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
   const [hasUserSorted, setHasUserSorted] = useState(false)
@@ -94,7 +94,11 @@ export function FormBuilderCatalogPage({
           page,
           limit,
           ...(search ? { search } : {}),
-          ...(status ? { status } : {}),
+          ...(status === ''
+            ? { excludeArchived: true }
+            : status !== 'ALL'
+              ? { status }
+              : {}),
           ...(selectedGroupId ? { groupId: selectedGroupId } : {}),
           sortBy,
           sortOrder,
@@ -202,7 +206,7 @@ export function FormBuilderCatalogPage({
             <div className="advanced-filter-content">
               <div className="advanced-filter-fields">
                 <label><span>Nhóm biểu mẫu</span><FilterSelect ariaLabel="Lọc nhóm biểu mẫu" value={selectedGroupId ?? ''} options={groupOptions} isOpen={openSelect === 'group'} onOpenChange={(open) => setOpenSelect(open ? 'group' : null)} onChange={(value) => selectGroup(value || null)} /></label>
-                <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái biểu mẫu" value={status} options={statusOptions} isOpen={openSelect === 'status'} onOpenChange={(open) => setOpenSelect(open ? 'status' : null)} onChange={(value) => { setStatus(value as DefinitionStatus | ''); setPage(1); setIsLoading(true) }} /></label>
+                <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái biểu mẫu" value={status} options={statusOptions} isOpen={openSelect === 'status'} onOpenChange={(open) => setOpenSelect(open ? 'status' : null)} onChange={(value) => { setStatus(value as DefinitionStatusFilterValue); setPage(1); setIsLoading(true) }} /></label>
               </div>
               {activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}
             </div>
@@ -231,8 +235,4 @@ export function FormBuilderCatalogPage({
       </>}
     </SurfaceCard>
   </>
-}
-
-function statusLabel(status: DefinitionStatus): string {
-  return { DRAFT: 'Nháp', PUBLISHED: 'Đã phát hành', INACTIVE: 'Ngưng hoạt động', ARCHIVED: 'Đã lưu trữ' }[status]
 }

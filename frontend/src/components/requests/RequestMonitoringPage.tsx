@@ -47,7 +47,10 @@ function readInitialMonitoringState() {
   const departmentId = (params.get('departmentId') ?? '').trim()
   const rawStatus = params.get('status') ?? ''
   const status =
-    rawStatus !== 'DRAFT' && rawStatus !== 'VOIDED' && requestStatuses.includes(rawStatus as RequestStatus)
+    rawStatus !== 'DRAFT'
+    && rawStatus !== 'VOIDED'
+    && rawStatus !== 'CANCELLED'
+    && requestStatuses.includes(rawStatus as RequestStatus)
       ? rawStatus
       : ''
   const dateFrom = params.get('dateFrom') ?? ''
