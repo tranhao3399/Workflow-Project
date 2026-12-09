@@ -41,7 +41,7 @@ export function RequestCatalogPage({
 }: RequestCatalogPageProps) {
   const initialStatus = (() => {
     const raw = new URLSearchParams(window.location.search).get('status')
-    return raw && requestStatuses.includes(raw as RequestStatus) ? (raw as RequestStatus) : ''
+    return raw && raw !== 'VOIDED' && requestStatuses.includes(raw as RequestStatus) ? (raw as RequestStatus) : ''
   })()
   const [items, setItems] = useState<RequestSummary[]>([])
   const [searchInput, setSearchInput] = useState('')
