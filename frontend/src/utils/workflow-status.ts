@@ -8,6 +8,7 @@ import {
 } from '../types/workflow'
 
 export type WorkflowEntityStatus = DefinitionStatus | RequestStatus | ApprovalTaskStatus | FileStatus | FileScanStatus
+export type DefinitionStatusFilterValue = DefinitionStatus | 'ALL' | ''
 
 const labels: Record<WorkflowEntityStatus, string> = {
   DRAFT: 'Nháp',
@@ -44,7 +45,17 @@ export function buildRequestStatusFilterOptions(): Array<{ value: string; label:
   return [
     { value: '', label: 'Tất cả trạng thái' },
     ...requestStatuses
-      .filter((status) => status !== 'VOIDED')
+      .filter((status) => status !== 'VOIDED' && status !== 'CANCELLED')
       .map((status) => ({ value: status, label: workflowStatusLabel(status) })),
+  ]
+}
+
+export function buildDefinitionStatusFilterOptions(): Array<{ value: DefinitionStatusFilterValue; label: string }> {
+  return [
+    { value: '', label: 'Hiện hành' },
+    { value: 'PUBLISHED', label: workflowStatusLabel('PUBLISHED') },
+    { value: 'DRAFT', label: workflowStatusLabel('DRAFT') },
+    { value: 'ARCHIVED', label: workflowStatusLabel('ARCHIVED') },
+    { value: 'ALL', label: 'Tất cả trạng thái' },
   ]
 }

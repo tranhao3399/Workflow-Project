@@ -331,4 +331,44 @@ describe('WorkflowDefinitionsService', () => {
       formDefinitionId: new Types.ObjectId().toString(),
     })).rejects.toBeInstanceOf(ConflictException);
   });
+
+  it('given excludeArchived=true without explicit status, when workflows are listed, then excludes ARCHIVED workflows unless status is specified', async () => {
+    const { service, workflows } = createService();
+    const listChain = {
+      select: vi.fn(),
+      sort: vi.fn(),
+      skip: vi.fn(),
+      limit: vi.fn(),
+      lean: vi.fn(),
+      exec: vi.fn().mockResolvedValue([]),
+    };
+    listChain.select.mockReturnValue(listChain);
+    listChain.sort.mockReturnValue(listChain);
+    listChain.skip.mockReturnValue(listChain);
+    listChain.limit.mockReturnValue(listChain);
+    listChain.lean.mockReturnValue(listChain);
+    workflows.find.mockReturnValue(listChain);
+    (workflows as Record<string, unknown>).countDocuments = vi.fn().mockReturnValue({
+      exec: vi.fn().mockResolvedValue(0),
+    });
+
+    await service.findAll({
+      excludeArchived: 'true',
+      page: 1,
+      limit: 10,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    } as never);
+    expect(workflows.find).toHaveBeenCalledWith({ status: { $ne: 'ARCHIVED' } });
+
+    await service.findAll({
+      status: 'ARCHIVED',
+      excludeArchived: 'true',
+      page: 1,
+      limit: 10,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    } as never);
+    expect(workflows.find).toHaveBeenCalledWith({ status: 'ARCHIVED' });
+  });
 });

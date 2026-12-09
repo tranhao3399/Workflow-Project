@@ -706,6 +706,7 @@ export type FormDefinitionSortField = (typeof formDefinitionSortFields)[number]
 export interface FormDefinitionFilter extends PaginationFilter {
   search?: string
   status?: DefinitionStatus
+  excludeArchived?: true
   category?: FormCategory
   groupId?: string
   ungrouped?: true
@@ -718,6 +719,7 @@ export type WorkflowDefinitionSortField = (typeof workflowDefinitionSortFields)[
 export interface WorkflowDefinitionFilter extends PaginationFilter {
   search?: string
   status?: DefinitionStatus
+  excludeArchived?: true
   formDefinitionId?: string
   sortBy?: WorkflowDefinitionSortField
   sortOrder?: SortDirection

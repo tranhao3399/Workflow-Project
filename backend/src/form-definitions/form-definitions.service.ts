@@ -101,7 +101,11 @@ export class FormDefinitionsService {
 
   async findAll(query: ListFormDefinitionsDto) {
     const filter: Record<string, unknown> = {};
-    if (query.status) filter.status = query.status;
+    if (query.status) {
+      filter.status = query.status;
+    } else if (query.excludeArchived === 'true') {
+      filter.status = { $ne: 'ARCHIVED' };
+    }
     if (query.category) filter.category = query.category;
     if (query.groupId) filter.groupId = new Types.ObjectId(query.groupId);
     // MongoDB equality with null matches both explicit null and a missing field.

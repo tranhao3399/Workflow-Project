@@ -36,7 +36,7 @@ const REQUEST_EMAIL_RESOURCE_TYPES = new Set(['REQUEST', 'APPROVAL_TASK']);
 const requestStatusLabels: Record<RequestStatus, string> = {
   DRAFT: 'Nháp',
   IN_PROGRESS: 'Đang xử lý',
-  REVISION_REQUESTED: 'Cần bổ sung',
+  REVISION_REQUESTED: 'Yêu cầu bổ sung',
   APPROVED: 'Đã phê duyệt',
   REJECTED: 'Đã từ chối',
   CANCELLED: 'Đã hủy',
