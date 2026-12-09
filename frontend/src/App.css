@@ -1924,11 +1924,16 @@ td strong {
   color: #6d8193;
   font-size: 12px;
 }
-.pagination-controls,
-.pagination-summary {
+.pagination-controls {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.pagination-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
 }
 .pagination-controls .secondary-button {
   height: 32px;
@@ -1967,8 +1972,8 @@ td strong {
 .page-size-control {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  margin-left: 8px;
+  gap: 8px;
+  margin-left: 4px;
   color: #718497;
   font-size: 11px;
   font-weight: 680;
