@@ -238,6 +238,37 @@ function isTechnicalValue(value: string): boolean {
     || (/^[A-Za-z0-9_-]+$/.test(value.trim()) && value.trim().length > 32)
 }
 
+function resolveAttemptedEmail(
+  metadata: Record<string, unknown> | undefined,
+  actor: AuditActorDisplay | undefined,
+  resourceCode: string | undefined,
+): string | undefined {
+  return metadataString(metadata, 'attemptedEmail')
+    || actor?.email?.trim()
+    || (resourceCode?.includes('@') ? resourceCode.trim() : undefined)
+}
+
+function formatAuthFailureSentence(
+  actorFailurePrefix: string,
+  anonymousLabel: string,
+  capitalizedAnonymousLabel: string,
+  performer: string,
+  actor: AuditActorDisplay | undefined,
+  attemptedEmail: string | undefined,
+): string {
+  const hasNamedActor = Boolean(actor?.userId)
+    || (performer !== 'Hệ thống'
+      && performer !== 'Không rõ tài khoản'
+      && (!attemptedEmail || performer !== attemptedEmail)
+      && !performer.includes('@'))
+  if (hasNamedActor) {
+    return `${performer} ${actorFailurePrefix}`
+  }
+  return attemptedEmail
+    ? `${capitalizedAnonymousLabel} với email ${attemptedEmail}.`
+    : `${anonymousLabel}.`
+}
+
 export function formatAuditSentence({
   action,
   resourceType,
@@ -262,14 +293,62 @@ export function formatAuditSentence({
     return `${performer} đã đăng xuất hệ thống.`
   }
   if (normalizedAction === 'USER.LOGIN_FAILED' || normalizedAction === 'AUTH.LOGIN_FAILED') {
-    const attemptedEmail = metadataString(metadata, 'attemptedEmail')
-      || actor?.email?.trim()
-      || (resourceCode?.includes('@') ? resourceCode.trim() : undefined)
+    const attemptedEmail = resolveAttemptedEmail(metadata, actor, resourceCode)
     return attemptedEmail
       ? `Đăng nhập thất bại với email ${attemptedEmail}.`
       : 'Đăng nhập thất bại.'
   }
   if (normalizedAction === 'USER.LOGIN_LOCKED') return `Tài khoản của ${performer} đã bị khóa tạm thời do đăng nhập thất bại nhiều lần.`
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_OTP_REQUESTED') {
+    return `${performer} đã yêu cầu gửi mã OTP đặt lại mật khẩu.`
+  }
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED') {
+    return formatAuthFailureSentence(
+      'yêu cầu gửi mã OTP đặt lại mật khẩu thất bại.',
+      'Yêu cầu gửi mã OTP đặt lại mật khẩu thất bại',
+      'Yêu cầu gửi mã OTP đặt lại mật khẩu thất bại',
+      performer,
+      actor,
+      resolveAttemptedEmail(metadata, actor, resourceCode),
+    )
+  }
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_OTP_VERIFIED') {
+    return `${performer} đã xác minh mã OTP đặt lại mật khẩu.`
+  }
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_OTP_FAILED') {
+    return formatAuthFailureSentence(
+      'xác minh mã OTP đặt lại mật khẩu thất bại.',
+      'Xác minh mã OTP đặt lại mật khẩu thất bại',
+      'Xác minh mã OTP đặt lại mật khẩu thất bại',
+      performer,
+      actor,
+      resolveAttemptedEmail(metadata, actor, resourceCode),
+    )
+  }
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_OTP_INVALIDATED') {
+    const ownerLabel = performer === 'Bạn' ? 'bạn' : performer
+    return `Mã OTP đặt lại mật khẩu của ${ownerLabel} đã bị vô hiệu hóa do nhập sai quá số lần cho phép.`
+  }
+  if (normalizedAction === 'AUTH.PASSWORD_RESET_FAILED') {
+    return formatAuthFailureSentence(
+      'đặt lại mật khẩu thất bại.',
+      'Đặt lại mật khẩu thất bại',
+      'Đặt lại mật khẩu thất bại',
+      performer,
+      actor,
+      resolveAttemptedEmail(metadata, actor, resourceCode),
+    )
+  }
+  if (normalizedAction === 'USER.PASSWORD_CHANGE_FAILED') {
+    return formatAuthFailureSentence(
+      'đổi mật khẩu thất bại.',
+      'Đổi mật khẩu thất bại',
+      'Đổi mật khẩu thất bại',
+      performer,
+      actor,
+      undefined,
+    )
+  }
   if (normalizedAction === 'USER.SESSION_REVOKED') return `Hệ thống đã thu hồi phiên đăng nhập của ${performer}.`
   if (normalizedAction === 'USER.SESSION_EXPIRED') return `Phiên đăng nhập của ${performer} đã hết hạn.`
   if (normalizedAction === 'USER.PREFERENCES_UPDATED') return `${performer} đã cập nhật tùy chọn cài đặt cá nhân.`

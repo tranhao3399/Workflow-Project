@@ -27,7 +27,11 @@ function createService(overrides: {
   userFindByEmail?: ReturnType<typeof vi.fn>;
   userFindByIdForAuth?: ReturnType<typeof vi.fn>;
   resetPasswordFromForgotPassword?: ReturnType<typeof vi.fn>;
+  passwordResetFindOne?: ReturnType<typeof vi.fn>;
   passwordResetFindOneAndUpdate?: ReturnType<typeof vi.fn>;
+  passwordResetUpdateOne?: ReturnType<typeof vi.fn>;
+  rateLimitFindOne?: ReturnType<typeof vi.fn>;
+  rateLimitFindOneAndUpdate?: ReturnType<typeof vi.fn>;
   settingsService?: { getCached: ReturnType<typeof vi.fn> };
   configValues?: Record<string, string>;
 } = {}) {
@@ -48,8 +52,8 @@ function createService(overrides: {
     create: overrides.sessionCreate ?? vi.fn(),
   };
   const rateLimit = {
-    findOne: vi.fn().mockReturnValue(queryResult(null)),
-    findOneAndUpdate: vi.fn().mockReturnValue(queryResult(null)),
+    findOne: overrides.rateLimitFindOne ?? vi.fn().mockReturnValue(queryResult(null)),
+    findOneAndUpdate: overrides.rateLimitFindOneAndUpdate ?? vi.fn().mockReturnValue(queryResult(null)),
     updateOne: vi.fn().mockReturnValue(queryResult({ modifiedCount: 1 })),
     create: vi.fn().mockResolvedValue(undefined),
   };
@@ -62,10 +66,12 @@ function createService(overrides: {
     )),
   };
   const passwordResetRequest = {
+    findOne: overrides.passwordResetFindOne ?? vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue(queryResult(null)), lean: vi.fn().mockReturnValue(queryResult(null)) }),
     findOneAndUpdate: overrides.passwordResetFindOneAndUpdate
       ?? vi.fn().mockReturnValue(queryResult({ id: 'password-reset-request' })),
+    updateOne: overrides.passwordResetUpdateOne ?? vi.fn().mockReturnValue(queryResult({ modifiedCount: 1 })),
   };
-  return { service: new AuthService(users as never, jwt as never, audit as never, mail as never, config as never, session as never, rateLimit as never, passwordResetRequest as never, overrides.settingsService as never), users, session, rateLimit, mail, jwt };
+  return { service: new AuthService(users as never, jwt as never, audit as never, mail as never, config as never, session as never, rateLimit as never, passwordResetRequest as never, overrides.settingsService as never), users, session, rateLimit, mail, jwt, audit };
 }
 
 describe('AuthService password reset eligibility', () => {
@@ -226,5 +232,152 @@ describe('AuthService refresh cookie configuration', () => {
 
     expect(service.getRefreshCookieSameSite()).toBe('lax');
     expect(service.getRefreshCookieSecure()).toBe(false);
+  });
+});
+
+describe('AuthService OTP & password audit logging', () => {
+  it('records AUTH.PASSWORD_RESET_OTP_REQUESTED when an active user requests an OTP without logging secrets', async () => {
+    const { service, audit } = createService();
+
+    await service.requestPasswordReset(request as never, { email: user.email });
+
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      request,
+      safeUser,
+      expect.objectContaining({
+        action: 'AUTH.PASSWORD_RESET_OTP_REQUESTED',
+        outcome: 'SUCCESS',
+        resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
+        metadata: expect.objectContaining({ recipientEmail: safeUser.email }),
+      }),
+    );
+  });
+
+  it('records AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED when an unregistered email requests an OTP', async () => {
+    const { service, audit } = createService({ userFindByEmail: vi.fn().mockResolvedValue(null) });
+
+    await service.requestPasswordReset(request as never, { email: 'missing@example.com' });
+
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      request,
+      undefined,
+      expect.objectContaining({
+        action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
+        outcome: 'FAILED',
+        resource: { type: 'USER', code: 'missing@example.com' },
+        metadata: expect.objectContaining({ attemptedEmail: 'missing@example.com' }),
+      }),
+    );
+  });
+
+  it('records AUTH.PASSWORD_RESET_OTP_VERIFIED when OTP verification succeeds', async () => {
+    const otpHash = await bcrypt.hash('123456', 4);
+    const { service, audit } = createService({
+      passwordResetFindOne: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue(queryResult({
+          _id: 'reset-req-1',
+          userId: user._id,
+          attemptCount: 0,
+          otpHash,
+        })),
+      }),
+      passwordResetFindOneAndUpdate: vi.fn().mockReturnValue(queryResult({ _id: 'reset-req-1', status: 'VERIFIED' })),
+    });
+
+    const result = await service.verifyPasswordResetOtp(request as never, { email: user.email, code: '123456' });
+
+    expect(result.resetToken).toBeTruthy();
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      request,
+      safeUser,
+      expect.objectContaining({
+        action: 'AUTH.PASSWORD_RESET_OTP_VERIFIED',
+        outcome: 'SUCCESS',
+        resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
+      }),
+    );
+  });
+
+  it('records AUTH.PASSWORD_RESET_OTP_INVALIDATED when OTP fails at max attempts', async () => {
+    const otpHash = await bcrypt.hash('123456', 4);
+    const { service, audit } = createService({
+      passwordResetFindOne: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue(queryResult({
+          _id: 'reset-req-1',
+          userId: user._id,
+          attemptCount: 4,
+          otpHash,
+        })),
+      }),
+    });
+
+    await expect(
+      service.verifyPasswordResetOtp(request as never, { email: user.email, code: '999999' }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      request,
+      safeUser,
+      expect.objectContaining({
+        action: 'AUTH.PASSWORD_RESET_OTP_INVALIDATED',
+        outcome: 'FAILED',
+        resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
+        metadata: expect.objectContaining({
+          attemptedEmail: safeUser.email,
+          attemptCount: 5,
+          maxAttempts: 5,
+        }),
+      }),
+    );
+  });
+
+  it('records AUTH.PASSWORD_RESET_FAILED when resetToken is invalid or expired', async () => {
+    const { service, audit } = createService({
+      passwordResetFindOneAndUpdate: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue(queryResult(null)),
+      }),
+    });
+
+    await expect(
+      service.resetPassword(request as never, {
+        resetToken: 'invalid-token',
+        newPassword: 'NewPassword123',
+        confirmPassword: 'NewPassword123',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      request,
+      undefined,
+      expect.objectContaining({
+        action: 'AUTH.PASSWORD_RESET_FAILED',
+        outcome: 'FAILED',
+        resource: { type: 'USER' },
+      }),
+    );
+  });
+
+  it('records USER.PASSWORD_CHANGE_FAILED when currentPassword is incorrect', async () => {
+    user.passwordHash = await bcrypt.hash('CurrentPass123', 4);
+    const { service, audit } = createService();
+
+    await expect(
+      service.changePassword({ ...request, user: { id: user.id } } as never, {
+        currentPassword: 'WrongPassword123',
+        newPassword: 'NewPassword123',
+        confirmPassword: 'NewPassword123',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
+      expect.anything(),
+      safeUser,
+      expect.objectContaining({
+        action: 'USER.PASSWORD_CHANGE_FAILED',
+        outcome: 'FAILED',
+        resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
+        metadata: { failureReason: 'Mật khẩu hiện tại không chính xác.' },
+      }),
+    );
   });
 });

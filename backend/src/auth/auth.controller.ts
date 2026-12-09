@@ -48,8 +48,8 @@ export class AuthController {
   @ApiBody({ type: ForgotPasswordVerifyDto })
   @ApiOkResponse({ description: 'OTP hợp lệ; response chứa resetToken.', type: ApiDataResponseDto })
   @ApiValidationError()
-  async verifyPasswordResetOtp(@Body() input: ForgotPasswordVerifyDto) {
-    return dataResponse(await this.authService.verifyPasswordResetOtp(input));
+  async verifyPasswordResetOtp(@Req() request: RequestWithContext, @Body() input: ForgotPasswordVerifyDto) {
+    return dataResponse(await this.authService.verifyPasswordResetOtp(request, input));
   }
 
   @Post('forgot-password/reset')

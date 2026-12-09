@@ -67,16 +67,45 @@ export class AuthService {
     @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
-  async requestPasswordReset(_request: RequestWithContext, input: ForgotPasswordRequestDto): Promise<PasswordResetRequestResult> {
+  async requestPasswordReset(request: RequestWithContext, input: ForgotPasswordRequestDto): Promise<PasswordResetRequestResult> {
     const now = new Date();
     const email = input.email.trim().toLowerCase();
     const user = await this.usersService.findByEmailForAuth(email);
+    const safeUser = user ? await this.usersService.toSafeUser(user) : undefined;
     const sendClaim = await this.claimPasswordResetSend(email, now);
-    if (!sendClaim.shouldSend) return this.passwordResetRequestResponse(sendClaim, Boolean(user?.isActive));
+    if (!sendClaim.shouldSend) {
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Yêu cầu gửi mã OTP đặt lại mật khẩu bị từ chối do đang trong thời gian chờ.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          retryAfterSeconds: sendClaim.retryAfterSeconds,
+          failureReason: 'Yêu cầu gửi mã OTP quá nhanh (đang trong thời gian chờ).',
+        },
+      });
+      return this.passwordResetRequestResponse(sendClaim, Boolean(user?.isActive));
+    }
 
     const otp = this.createPasswordResetOtp();
     const otpHash = await bcrypt.hash(otp, 12);
-    if (!user?.isActive) return this.passwordResetRequestResponse(sendClaim, false);
+    if (!user?.isActive) {
+      const failureReason = user
+        ? 'Tài khoản đã ngưng hoạt động.'
+        : 'Email chưa được đăng ký tài khoản.';
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: `Gửi mã OTP đặt lại mật khẩu thất bại: ${failureReason}`,
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          failureReason,
+        },
+      });
+      return this.passwordResetRequestResponse(sendClaim, false);
+    }
 
     await this.passwordResetRequestModel.findOneAndUpdate(
       { userId: user._id },
@@ -101,30 +130,84 @@ export class AuthService {
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     ).exec();
     this.dispatchPasswordResetOtp(email, otp);
+    await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      action: 'AUTH.PASSWORD_RESET_OTP_REQUESTED',
+      outcome: AuditOutcome.SUCCESS,
+      description: 'Đã yêu cầu và gửi mã OTP đặt lại mật khẩu qua email.',
+      resource: this.passwordResetUserResource(safeUser, email),
+      metadata: {
+        recipientEmail: email,
+        retryAfterSeconds: sendClaim.retryAfterSeconds,
+      },
+    });
     return this.passwordResetRequestResponse(sendClaim, true);
   }
 
-  async verifyPasswordResetOtp(input: ForgotPasswordVerifyDto): Promise<{ resetToken: string }> {
+  async verifyPasswordResetOtp(request: RequestWithContext, input: ForgotPasswordVerifyDto): Promise<{ resetToken: string }> {
     const now = new Date();
     const email = input.email.trim().toLowerCase();
     const user = await this.usersService.findByEmailForAuth(email);
-    if (!user || !user.isActive) throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    const safeUser = user ? await this.usersService.toSafeUser(user) : undefined;
+    if (!user || !user.isActive) {
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Xác minh mã OTP đặt lại mật khẩu thất bại.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          failureReason: !user
+            ? 'Email chưa được đăng ký tài khoản.'
+            : 'Tài khoản đã ngưng hoạt động.',
+        },
+      });
+      throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    }
     const resetRequest = await this.passwordResetRequestModel.findOne({
       emailSnapshot: email,
       status: 'PENDING',
       expiresAt: { $gt: now },
     }).select('+otpHash').exec();
-    if (!resetRequest || !resetRequest.otpHash) throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    if (!resetRequest || !resetRequest.otpHash) {
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Xác minh mã OTP đặt lại mật khẩu thất bại do mã không tồn tại hoặc đã hết hạn.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          failureReason: 'Mã xác minh không hợp lệ hoặc đã hết hạn.',
+        },
+      });
+      throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    }
 
     if (!await bcrypt.compare(input.code, resetRequest.otpHash)) {
       const nextAttemptCount = resetRequest.attemptCount + 1;
+      const isInvalidated = nextAttemptCount >= PASSWORD_RESET_MAX_ATTEMPTS;
       await this.passwordResetRequestModel.updateOne(
         { _id: resetRequest._id, status: 'PENDING' },
-        nextAttemptCount >= PASSWORD_RESET_MAX_ATTEMPTS
+        isInvalidated
           ? { $set: { status: 'INVALIDATED', invalidatedAt: now, attemptCount: nextAttemptCount } }
           : { $inc: { attemptCount: 1 } },
       ).exec();
-      if (nextAttemptCount >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: isInvalidated ? 'AUTH.PASSWORD_RESET_OTP_INVALIDATED' : 'AUTH.PASSWORD_RESET_OTP_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: isInvalidated
+          ? 'Mã OTP đặt lại mật khẩu đã bị vô hiệu hóa do nhập sai quá số lần cho phép.'
+          : 'Nhập sai mã OTP đặt lại mật khẩu.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          attemptCount: nextAttemptCount,
+          maxAttempts: PASSWORD_RESET_MAX_ATTEMPTS,
+          failureReason: isInvalidated
+            ? 'Mã xác minh đã vượt quá số lần cho phép.'
+            : 'Mã xác minh không hợp lệ.',
+        },
+      });
+      if (isInvalidated) {
         throw new BadRequestException('Mã xác minh đã vượt quá số lần cho phép. Vui lòng gửi mã mới.');
       }
       throw new BadRequestException('Mã xác minh không hợp lệ.');
@@ -143,14 +226,77 @@ export class AuthService {
       },
       { returnDocument: 'after' },
     ).exec();
-    if (!verified) throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    if (!verified) {
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Xác minh mã OTP đặt lại mật khẩu thất bại do mã không hợp lệ hoặc đã hết hạn.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: {
+          ...(email ? { attemptedEmail: email } : {}),
+          failureReason: 'Mã xác minh không hợp lệ hoặc đã hết hạn.',
+        },
+      });
+      throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
+    }
+    await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      action: 'AUTH.PASSWORD_RESET_OTP_VERIFIED',
+      outcome: AuditOutcome.SUCCESS,
+      description: 'Đã xác minh mã OTP đặt lại mật khẩu thành công.',
+      resource: this.passwordResetUserResource(safeUser, email),
+    });
     return { resetToken };
   }
 
   async resetPassword(request: RequestWithContext, input: ForgotPasswordResetDto): Promise<{ message: string }> {
-    if (input.newPassword !== input.confirmPassword) throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
-    this.assertPasswordMeetsSystemPolicy(input.newPassword);
     const now = new Date();
+    const resolveActorForResetToken = async () => {
+      if (typeof this.passwordResetRequestModel.findOne !== 'function') {
+        return { actor: undefined, userId: undefined, email: undefined };
+      }
+      const pending = await this.passwordResetRequestModel.findOne({
+        resetTokenHash: this.hashResetToken(input.resetToken),
+        status: 'VERIFIED',
+        resetTokenExpiresAt: { $gt: now },
+      }).lean().exec();
+      if (!pending) return { actor: undefined, userId: undefined, email: undefined };
+      const targetUser = await this.usersService.findByIdForAuth(pending.userId.toString());
+      const actor = targetUser ? await this.usersService.toSafeUser(targetUser) : undefined;
+      return {
+        actor,
+        userId: pending.userId.toString(),
+        email: actor?.email ?? pending.emailSnapshot,
+      };
+    };
+
+    try {
+      if (input.newPassword !== input.confirmPassword) {
+        throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
+      }
+      this.assertPasswordMeetsSystemPolicy(input.newPassword);
+    } catch (error) {
+      const target = await resolveActorForResetToken().catch(() => ({
+        actor: undefined,
+        userId: undefined,
+        email: undefined,
+      }));
+      await this.auditLogService.recordForResolvedActor(request, target.actor, {
+        action: 'AUTH.PASSWORD_RESET_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Đặt lại mật khẩu thất bại do mật khẩu mới không hợp lệ.',
+        resource: {
+          type: 'USER',
+          ...(target.userId ? { id: target.userId } : {}),
+          ...(target.email ? { code: target.email } : {}),
+        },
+        metadata: {
+          ...(target.email ? { attemptedEmail: target.email } : {}),
+          failureReason: error instanceof Error ? error.message : 'Mật khẩu mới không hợp lệ.',
+        },
+      });
+      throw error;
+    }
+
     const resetRequest = await this.passwordResetRequestModel.findOneAndUpdate(
       {
         resetTokenHash: this.hashResetToken(input.resetToken),
@@ -160,43 +306,117 @@ export class AuthService {
       { $set: { usedAt: now, status: 'USED' } },
       { returnDocument: 'before' },
     ).select('+resetTokenHash').exec();
-    if (!resetRequest) throw new BadRequestException('Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng xác minh mã lại.');
+    if (!resetRequest) {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
+        action: 'AUTH.PASSWORD_RESET_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Đặt lại mật khẩu thất bại do phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.',
+        resource: { type: 'USER' },
+        metadata: {
+          failureReason: 'Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.',
+        },
+      });
+      throw new BadRequestException('Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng xác minh mã lại.');
+    }
 
     const user = await this.usersService.resetPasswordFromForgotPassword(resetRequest.userId.toString(), input.newPassword);
-    if (!user) throw new BadRequestException('Không thể đặt lại mật khẩu cho tài khoản này.');
+    if (!user) {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
+        action: 'AUTH.PASSWORD_RESET_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Đặt lại mật khẩu thất bại do tài khoản không hợp lệ.',
+        resource: {
+          type: 'USER',
+          id: resetRequest.userId.toString(),
+          ...(resetRequest.emailSnapshot ? { code: resetRequest.emailSnapshot } : {}),
+        },
+        metadata: {
+          ...(resetRequest.emailSnapshot ? { attemptedEmail: resetRequest.emailSnapshot } : {}),
+          failureReason: 'Không thể đặt lại mật khẩu cho tài khoản này.',
+        },
+      });
+      throw new BadRequestException('Không thể đặt lại mật khẩu cho tài khoản này.');
+    }
     const safeUser = await this.usersService.toSafeUser(user);
     await this.auditLogService.recordForResolvedActor(request, safeUser, {
       action: 'AUTH.PASSWORD_RESET_SUCCEEDED',
       outcome: AuditOutcome.SUCCESS,
+      description: 'Đã đặt lại mật khẩu thành công qua OTP.',
       resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
     });
     return { message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.' };
   }
 
   async changePassword(request: RequestWithContext, input: ChangePasswordDto): Promise<{ message: string }> {
-    if (input.newPassword !== input.confirmPassword) throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
-    this.assertPasswordMeetsSystemPolicy(input.newPassword);
     const userId = request.user?.id;
+    const resolveActor = async () => {
+      if (!userId) return undefined;
+      const found = await this.usersService.findByIdForAuth(userId);
+      return found ? await this.usersService.toSafeUser(found) : undefined;
+    };
+    const recordChangeFailure = async (failureReason: string, resolvedSafeUser?: SafeUser) => {
+      const safeUser = resolvedSafeUser ?? await resolveActor().catch(() => undefined);
+      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+        action: 'USER.PASSWORD_CHANGE_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: `Đổi mật khẩu thất bại: ${failureReason}`,
+        resource: {
+          type: 'USER',
+          ...(safeUser?.id ? { id: safeUser.id } : userId ? { id: userId } : {}),
+          ...(safeUser?.email ? { code: safeUser.email } : {}),
+        },
+        metadata: { failureReason },
+      });
+    };
+
+    try {
+      if (input.newPassword !== input.confirmPassword) {
+        throw new BadRequestException('Xác nhận mật khẩu mới không khớp.');
+      }
+      this.assertPasswordMeetsSystemPolicy(input.newPassword);
+    } catch (error) {
+      await recordChangeFailure(error instanceof Error ? error.message : 'Mật khẩu mới không hợp lệ.');
+      throw error;
+    }
+
     if (!userId) throw new UnauthorizedException('Phiên đăng nhập không hợp lệ.');
 
     const user = await this.usersService.findByIdForAuth(userId);
-    if (!user || !user.isActive) throw new UnauthorizedException('Tài khoản không còn hoạt động.');
+    if (!user || !user.isActive) {
+      await recordChangeFailure('Tài khoản không còn hoạt động.');
+      throw new UnauthorizedException('Tài khoản không còn hoạt động.');
+    }
+    const safeUser = await this.usersService.toSafeUser(user);
     if (!await bcrypt.compare(input.currentPassword, user.passwordHash)) {
+      await recordChangeFailure('Mật khẩu hiện tại không chính xác.', safeUser);
       throw new BadRequestException('Mật khẩu hiện tại không chính xác.');
     }
     if (await bcrypt.compare(input.newPassword, user.passwordHash)) {
+      await recordChangeFailure('Mật khẩu mới phải khác mật khẩu hiện tại.', safeUser);
       throw new BadRequestException('Mật khẩu mới phải khác mật khẩu hiện tại.');
     }
 
     const updated = await this.usersService.resetPasswordFromForgotPassword(userId, input.newPassword);
-    if (!updated) throw new BadRequestException('Không thể đổi mật khẩu cho tài khoản này.');
-    const safeUser = await this.usersService.toSafeUser(updated);
-    await this.auditLogService.recordForResolvedActor(request, safeUser, {
+    if (!updated) {
+      await recordChangeFailure('Không thể đổi mật khẩu cho tài khoản này.', safeUser);
+      throw new BadRequestException('Không thể đổi mật khẩu cho tài khoản này.');
+    }
+    const updatedSafeUser = await this.usersService.toSafeUser(updated);
+    await this.auditLogService.recordForResolvedActor(request, updatedSafeUser, {
       action: 'USER.PASSWORD_CHANGED',
       outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'USER', id: safeUser.id, code: safeUser.email },
+      description: 'Đã đổi mật khẩu tài khoản thành công.',
+      resource: { type: 'USER', id: updatedSafeUser.id, code: updatedSafeUser.email },
     });
     return { message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.' };
+  }
+
+  private passwordResetUserResource(safeUser: SafeUser | undefined, email?: string) {
+    return {
+      type: 'USER',
+      ...(safeUser?.id ? { id: safeUser.id } : {}),
+      ...(safeUser?.email || email ? { code: safeUser?.email ?? email } : {}),
+    };
   }
 
   async login(request: RequestWithContext, loginDto: LoginDto): Promise<AuthTokenResult> {
