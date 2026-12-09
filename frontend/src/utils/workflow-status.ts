@@ -43,6 +43,8 @@ export function workflowStatusClass(status: WorkflowEntityStatus): string {
 export function buildRequestStatusFilterOptions(): Array<{ value: string; label: string }> {
   return [
     { value: '', label: 'Tất cả trạng thái' },
-    ...requestStatuses.map((status) => ({ value: status, label: workflowStatusLabel(status) })),
+    ...requestStatuses
+      .filter((status) => status !== 'VOIDED')
+      .map((status) => ({ value: status, label: workflowStatusLabel(status) })),
   ]
 }
