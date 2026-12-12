@@ -106,7 +106,7 @@ export class NotificationsService {
     if (!this.organizationScope || !actorUserId) {
       return { fullAccess: true, userQuery };
     }
-    const scope = await this.organizationScope.resolve(actorUserId);
+    const scope = await this.organizationScope.resolve(actorUserId, 'employee');
     if (scope.fullAccess) {
       return { fullAccess: true, userQuery };
     }

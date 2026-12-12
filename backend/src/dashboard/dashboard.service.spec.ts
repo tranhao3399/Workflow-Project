@@ -95,7 +95,7 @@ describe('DashboardService', () => {
         find: auditFind,
       } as unknown as Model<AuditLog>,
       emptyModel<WorkspaceModule>(),
-      { employeeFilter: vi.fn().mockResolvedValue({}) } as unknown as OrganizationScopeService,
+      { employeeFilter: vi.fn().mockResolvedValue({}), resolve: vi.fn().mockResolvedValue({ fullAccess: true }) } as unknown as OrganizationScopeService,
     );
 
     const result = await service.getDashboard(
@@ -305,7 +305,7 @@ describe('DashboardService', () => {
       'Chờ tôi duyệt',
       'Quá hạn xử lý',
       'Phiếu đang xử lý',
-      'Cần lưu ý',
+      'Cần bổ sung',
     ]);
     expect(accountantDashboard.workflowGovernance).toBeUndefined();
     expect(accountantDashboard.hrSummary).toBeUndefined();
@@ -348,6 +348,7 @@ describe('DashboardService', () => {
       emptyModel<WorkspaceModule>(),
       {
         employeeFilter: vi.fn().mockResolvedValue({}),
+        resolve: vi.fn().mockResolvedValue({ fullAccess: true }),
         managedRequestFilter: vi.fn().mockResolvedValue({}),
       } as unknown as OrganizationScopeService,
     );

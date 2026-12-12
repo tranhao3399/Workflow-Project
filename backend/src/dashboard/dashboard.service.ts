@@ -241,7 +241,6 @@ export class DashboardService {
       inProgressRequests,
       approvedRequests,
       revisionRequests,
-      rejectedRequests,
       draftRequests,
       recentRequests,
       approvalRows,
@@ -263,9 +262,6 @@ export class DashboardService {
         : 0,
       canViewOwnRequests
         ? this.requests.countDocuments({ ...ownRequestFilter, status: 'REVISION_REQUESTED' }).exec()
-        : 0,
-      canViewOwnRequests
-        ? this.requests.countDocuments({ ...ownRequestFilter, status: 'REJECTED' }).exec()
         : 0,
       canViewOwnRequests
         ? this.requests.countDocuments({ ...ownRequestFilter, status: 'DRAFT' }).exec()
@@ -307,9 +303,6 @@ export class DashboardService {
       approvalRequests.map((request) => [request._id.toString(), request]),
     );
 
-    const attentionStatus =
-      revisionRequests > 0 || rejectedRequests === 0 ? 'REVISION_REQUESTED' : 'REJECTED';
-
     const metrics: DashboardMetric[] = canViewApprovals
       ? [
           {
@@ -341,12 +334,12 @@ export class DashboardService {
           },
           {
             key: 'attention-requests',
-            label: 'Cần lưu ý',
-            value: revisionRequests + rejectedRequests,
-            description: 'Phiếu cần bổ sung hoặc đã bị từ chối.',
-            tone: revisionRequests + rejectedRequests ? 'danger' : 'neutral',
+            label: 'Cần bổ sung',
+            value: revisionRequests,
+            description: 'Phiếu đang chờ bạn bổ sung.',
+            tone: revisionRequests ? 'danger' : 'neutral',
             target: 'my-requests',
-            filter: { status: attentionStatus },
+            filter: { status: 'REVISION_REQUESTED' },
           },
         ]
       : [
@@ -370,12 +363,12 @@ export class DashboardService {
           },
           {
             key: 'attention-requests',
-            label: 'Cần lưu ý',
-            value: revisionRequests + rejectedRequests,
-            description: 'Phiếu cần bổ sung hoặc đã bị từ chối.',
-            tone: revisionRequests + rejectedRequests ? 'danger' : 'neutral',
+            label: 'Cần bổ sung',
+            value: revisionRequests,
+            description: 'Phiếu đang chờ bạn bổ sung.',
+            tone: revisionRequests ? 'danger' : 'neutral',
             target: 'my-requests',
-            filter: { status: attentionStatus },
+            filter: { status: 'REVISION_REQUESTED' },
           },
           {
             key: 'draft-requests',
@@ -469,7 +462,7 @@ export class DashboardService {
         ? this.workflowGovernanceSection(
             user.id,
             canViewManagedRequests,
-            permissions.has('REQUESTS.VIEW_ALL') || isAdmin || isDirector,
+            permissions.has('REQUESTS.VIEW_ALL'),
             canViewForms,
             canViewWorkflows,
           )
@@ -550,6 +543,7 @@ export class DashboardService {
 
   private async hrSummarySection(userId: string): Promise<DashboardHrSummary> {
     const employeeScope = await this.organizationScope.employeeFilter(userId);
+    const scope = await this.organizationScope.resolve(userId, 'employee');
     const activeEmployeeFilter: QueryFilter<Employee> = {
       $and: [employeeScope, { isActive: true }],
     };
@@ -558,11 +552,13 @@ export class DashboardService {
       await Promise.all([
         this.employees.countDocuments(activeEmployeeFilter).exec(),
         typeof this.departments?.countDocuments === 'function'
-          ? this.departments.countDocuments({ isActive: { $ne: false } }).exec()
+          ? this.departments.countDocuments({ isActive: { $ne: false }, ...(scope.fullAccess ? {} : { _id: { $in: scope.departmentIds } }) }).exec()
           : 0,
-        typeof this.positions?.countDocuments === 'function'
+        scope.fullAccess && typeof this.positions?.countDocuments === 'function'
           ? this.positions.countDocuments({ isActive: { $ne: false } }).exec()
-          : 0,
+          : !scope.fullAccess
+            ? this.employees.distinct('positionId', activeEmployeeFilter).exec().then((ids) => ids.filter(Boolean).length)
+            : 0,
       ]);
 
     return {
@@ -579,7 +575,7 @@ export class DashboardService {
   ) {
     const since24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const [activeUsers, activeRoles, failedLogins24h, rawAuditEvents] =
+    const [activeUsers, activeRoles, failedLogins24h, rawAuditEvents, rawSecurityEvents] =
       await Promise.all([
         canViewUsers ? this.users.countDocuments({ isActive: true }).exec() : 0,
         canViewRoles && typeof this.roles?.countDocuments === 'function'
@@ -601,9 +597,17 @@ export class DashboardService {
               .lean()
               .exec()
           : [],
+        canViewAudit
+          ? this.auditLogs
+              .find({ action: { $regex: /^(AUTH|USER|ROLE)\./ } })
+              .sort({ occurredAt: -1 })
+              .limit(5)
+              .lean()
+              .exec()
+          : [],
       ]);
 
-    const mappedEvents: DashboardAuditEvent[] = rawAuditEvents.map((event) => {
+    const mapEvent = (event: (typeof rawAuditEvents)[number]): DashboardAuditEvent => {
       const actorName = readNonEmptyString(event.actor?.fullName);
       const target =
         readNonEmptyString(event.metadata?.attemptedEmail) ??
@@ -624,7 +628,7 @@ export class DashboardService {
         outcome: event.outcome,
         occurredAt: event.occurredAt,
       };
-    });
+    };
 
     return {
       systemSummary: {
@@ -635,30 +639,42 @@ export class DashboardService {
         canViewAudit,
         failedLogins24h,
       },
-      recentAuditEvents: mappedEvents,
-      securityEvents: mappedEvents,
+      recentAuditEvents: rawAuditEvents.map(mapEvent),
+      securityEvents: rawSecurityEvents.map(mapEvent),
     };
   }
 
   private async quickForms(actorProfile?: FormAccessActorProfile) {
     const formIds = await this.workflows.distinct('formDefinitionId', { status: 'PUBLISHED' }).exec();
     if (!formIds.length) return [];
+    const departments = actorProfile
+      ? await this.departments.find({ isActive: true }).select({ _id: 1, parentId: 1 }).lean().exec()
+      : [];
+    const ancestors = buildDepartmentAncestorMap(departments);
+    const actorUnitIds = [actorProfile?.departmentId, actorProfile?.workUnitId]
+      .filter((id): id is NonNullable<typeof id> => Boolean(id))
+      .flatMap((id) => [...(ancestors.get(id.toString()) ?? new Set([id.toString()]))]);
+    const positionCode = actorProfile?.positionCode?.trim().toUpperCase();
     const forms = await this.forms
-      .find({ _id: { $in: formIds }, status: 'PUBLISHED' })
+      .find({
+        _id: { $in: formIds },
+        status: 'PUBLISHED',
+        $or: [
+          { 'settings.accessScope': { $ne: 'RESTRICTED' } },
+          ...(actorUnitIds.length && positionCode ? [{
+            'settings.accessScope': 'RESTRICTED' as const,
+            'settings.allowedDepartmentIds': { $in: actorUnitIds },
+            'settings.allowedPositionCodes': positionCode,
+          }] : []),
+        ],
+      })
       .select({ code: 1, name: 1, description: 1, category: 1, settings: 1, updatedAt: 1 })
       .sort({ updatedAt: -1 })
-      .limit(20)
+      .limit(6)
       .lean()
       .exec();
-    const hasRestricted = forms.some((form) => form.settings?.accessScope === 'RESTRICTED');
-    const ancestors = hasRestricted
-      ? buildDepartmentAncestorMap(
-          await this.departments.find({ isActive: true }).select({ _id: 1, parentId: 1 }).lean().exec(),
-        )
-      : undefined;
     return forms
       .filter((form) => canActorAccessForm(form.settings, actorProfile, ancestors))
-      .slice(0, 6)
       .map((form) => ({
         id: form._id.toString(),
         code: form.code,

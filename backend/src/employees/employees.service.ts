@@ -188,7 +188,7 @@ export class EmployeesService {
   }
 
   async findFilterOptions(actorUserId: string) {
-    const scope = await this.organizationScopeService.resolve(actorUserId);
+    const scope = await this.organizationScopeService.resolve(actorUserId, 'employee');
     const allowedWorkUnitIds = scope.fullAccess
       ? undefined
       : scope.departmentIds.length
@@ -635,6 +635,7 @@ export class EmployeesService {
       !(await this.organizationScopeService.canAccessDepartment(
         actorUserId,
         workUnitId,
+        'employee',
       ))
     ) {
       throw new NotFoundException('Không tìm thấy đơn vị tổ chức.');

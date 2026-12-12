@@ -21,7 +21,7 @@ const ROLE_SEEDS: Array<Pick<Role, 'key' | 'name' | 'permissionKeys' | 'isSystem
   { key: UserRole.EMPLOYEE, name: 'Nhân viên', permissionKeys: [], isSystem: true, isActive: true },
   { key: UserRole.MANAGER, name: 'Quản lý', permissionKeys: ['EMPLOYEE.VIEW', APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
   { key: UserRole.ACCOUNTANT, name: 'Kế toán', permissionKeys: [APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
-  { key: UserRole.DIRECTOR, name: 'Giám đốc', permissionKeys: ['EMPLOYEE.VIEW', 'DEPARTMENT.VIEW', 'JOB_TITLE.VIEW', APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
+  { key: UserRole.DIRECTOR, name: 'Giám đốc', permissionKeys: ['EMPLOYEE.VIEW', 'EMPLOYEE.VIEW_ALL', 'DEPARTMENT.VIEW', 'DEPARTMENT.VIEW_ALL', 'JOB_TITLE.VIEW', 'REQUESTS.VIEW_ALL', APPROVAL_HANDLE_PERMISSION], isSystem: true, isActive: true },
   { key: UserRole.ADMIN, name: 'Quản trị viên', permissionKeys: ALL_PERMISSION_KEYS, isSystem: true, isActive: true },
 ];
 
@@ -103,7 +103,11 @@ export class RolesService implements OnModuleInit {
       ).exec(),
       this.model.updateOne(
         { key: UserRole.DIRECTOR, isSystem: true },
-        { $addToSet: { permissionKeys: { $each: ['EMPLOYEE.VIEW', 'DEPARTMENT.VIEW', 'JOB_TITLE.VIEW'] } } },
+        { $addToSet: { permissionKeys: { $each: ['EMPLOYEE.VIEW', 'EMPLOYEE.VIEW_ALL', 'DEPARTMENT.VIEW', 'DEPARTMENT.VIEW_ALL', 'JOB_TITLE.VIEW', 'REQUESTS.VIEW_ALL'] } } },
+      ).exec(),
+      this.model.updateOne(
+        { key: 'CEO' },
+        { $addToSet: { permissionKeys: { $each: ['EMPLOYEE.VIEW', 'EMPLOYEE.VIEW_ALL', 'DEPARTMENT.VIEW', 'DEPARTMENT.VIEW_ALL', 'REQUESTS.VIEW_ALL'] } } },
       ).exec(),
       this.model.updateOne(
         { key: UserRole.ACCOUNTANT, isSystem: true },

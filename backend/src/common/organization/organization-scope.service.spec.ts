@@ -24,6 +24,7 @@ const ids = {
 
 function createService(options: {
   roleKey: string;
+  permissionKeys?: string[];
   employeeId?: string;
   homeDepartmentId?: string;
   homeWorkUnitId?: string;
@@ -38,7 +39,7 @@ function createService(options: {
     ),
   };
   const roles = {
-    find: vi.fn().mockReturnValue(query([{ key: options.roleKey }])),
+    find: vi.fn().mockReturnValue(query([{ key: options.roleKey, permissionKeys: options.permissionKeys ?? [] }])),
   };
   const employees = {
     findById: vi.fn().mockImplementation((employeeId: string) =>
@@ -150,8 +151,8 @@ describe('OrganizationScopeService', () => {
     ).resolves.toEqual({ _id: ids.employee });
   });
 
-  it('given a CEO role, when scope is resolved, then every organization unit is available without granting operation permissions', async () => {
-    const service = createService({ roleKey: 'CEO', employeeId: ids.manager });
+  it('given a custom role with department-wide permission, when scope is resolved, then every organization unit is available', async () => {
+    const service = createService({ roleKey: 'CUSTOM', employeeId: ids.manager, permissionKeys: ['DEPARTMENT.VIEW_ALL'] });
 
     const scope = await service.resolve('64b64b64b64b64b64b64b633');
 
@@ -159,6 +160,19 @@ describe('OrganizationScopeService', () => {
     expect(scope.departmentIds).toEqual(
       expect.arrayContaining([ids.hcmRegion, ids.hanoiRegion]),
     );
+  });
+
+  it('given a CEO role without scope permission, when scope is resolved, then role name alone does not grant full access', async () => {
+    const service = createService({ roleKey: 'CEO', employeeId: ids.manager });
+    expect((await service.resolve('64b64b64b64b64b64b64b633')).fullAccess).toBe(false);
+  });
+
+  it('given employee-wide permission, when checking other domains, then only employee scope is unrestricted', async () => {
+    const service = createService({ roleKey: 'CUSTOM', employeeId: ids.employee, permissionKeys: ['EMPLOYEE.VIEW_ALL'] });
+    const userId = '64b64b64b64b64b64b64b633';
+    expect((await service.resolve(userId, 'employee')).fullAccess).toBe(true);
+    expect((await service.resolve(userId, 'department')).fullAccess).toBe(false);
+    expect((await service.resolve(userId, 'request')).fullAccess).toBe(false);
   });
 
   it('given a functional department manager, when employee scope is built, then employees in that department are visible regardless of HQ workUnitId', async () => {
