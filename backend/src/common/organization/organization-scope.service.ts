@@ -6,7 +6,12 @@ import { Employee } from '../../employees/schemas/employee.schema.js';
 import { Role } from '../../roles/schemas/role.schema.js';
 import { User } from '../../users/schemas/user.schema.js';
 
-const FULL_SCOPE_ROLE_KEYS = new Set(['ADMIN', 'DIRECTOR', 'CEO']);
+type ScopeDomain = 'employee' | 'department' | 'request';
+const FULL_SCOPE_PERMISSION: Record<ScopeDomain, string> = {
+  employee: 'EMPLOYEE.VIEW_ALL',
+  department: 'DEPARTMENT.VIEW_ALL',
+  request: 'REQUESTS.VIEW_ALL',
+};
 
 export interface OrganizationDataScope {
   fullAccess: boolean;
@@ -30,7 +35,7 @@ export class OrganizationScopeService {
     private readonly departments: Model<Department>,
   ) {}
 
-  async resolve(userId: string): Promise<OrganizationDataScope> {
+  async resolve(userId: string, domain: ScopeDomain = 'department'): Promise<OrganizationDataScope> {
     const user = await this.users
       .findById(userId)
       .select({ employeeId: 1, roleIds: 1 })
@@ -47,7 +52,7 @@ export class OrganizationScopeService {
           .exec()
       : [];
     const fullAccess = roles.some((role) =>
-      FULL_SCOPE_ROLE_KEYS.has(role.key),
+      role.permissionKeys?.includes(FULL_SCOPE_PERMISSION[domain]),
     );
     const employee = user.employeeId
       ? await this.employees
@@ -123,7 +128,7 @@ export class OrganizationScopeService {
   }
 
   async employeeFilter(userId: string): Promise<QueryFilter<Employee>> {
-    const scope = await this.resolve(userId);
+    const scope = await this.resolve(userId, 'employee');
     if (scope.fullAccess) return {};
     const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
     const workUnitIds =
@@ -168,7 +173,7 @@ export class OrganizationScopeService {
     userId: string,
     employeeId: string,
   ): Promise<boolean> {
-    const scope = await this.resolve(userId);
+    const scope = await this.resolve(userId, 'employee');
     if (
       scope.fullAccess ||
       scope.employeeId === employeeId ||
@@ -195,7 +200,7 @@ export class OrganizationScopeService {
   }
 
   async managedRequestFilter(userId: string): Promise<Record<string, unknown>> {
-    const scope = await this.resolve(userId);
+    const scope = await this.resolve(userId, 'request');
     if (scope.fullAccess) return {};
     const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
     const workUnitIds =
@@ -230,8 +235,9 @@ export class OrganizationScopeService {
   async canAccessDepartment(
     userId: string,
     departmentId: string | Types.ObjectId,
+    domain: ScopeDomain = 'department',
   ): Promise<boolean> {
-    const scope = await this.resolve(userId);
+    const scope = await this.resolve(userId, domain);
     return (
       scope.fullAccess || scope.departmentIds.includes(departmentId.toString())
     );
@@ -247,7 +253,7 @@ export class OrganizationScopeService {
       };
     },
   ): Promise<boolean> {
-    const scope = await this.resolve(userId);
+    const scope = await this.resolve(userId, 'request');
     if (scope.fullAccess) return true;
     const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
     const workUnitIds =

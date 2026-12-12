@@ -27,7 +27,7 @@ describe('RolesService system-role permission migration', () => {
     );
     expect(model.updateOne).toHaveBeenCalledWith(
       { key: UserRole.DIRECTOR, isSystem: true },
-      { $addToSet: { permissionKeys: { $each: ['EMPLOYEE.VIEW', 'DEPARTMENT.VIEW', 'JOB_TITLE.VIEW'] } } },
+      { $addToSet: { permissionKeys: { $each: ['EMPLOYEE.VIEW', 'EMPLOYEE.VIEW_ALL', 'DEPARTMENT.VIEW', 'DEPARTMENT.VIEW_ALL', 'JOB_TITLE.VIEW', 'REQUESTS.VIEW_ALL'] } } },
     );
     expect(model.updateOne).toHaveBeenCalledWith(
       { key: UserRole.ACCOUNTANT, isSystem: true },

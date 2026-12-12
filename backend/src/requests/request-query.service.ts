@@ -253,7 +253,7 @@ export class RequestQueryService {
   }
 
   async findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
-    const scope = await this.organizationScope.resolve(userId);
+    const scope = await this.organizationScope.resolve(userId, 'request');
     const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
     const hasUnitScope =
       scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
@@ -296,7 +296,7 @@ export class RequestQueryService {
   }
 
   async getManagedDepartments(userId: string, permissionKeys: readonly string[] = []) {
-    const scope = await this.organizationScope.resolve(userId);
+    const scope = await this.organizationScope.resolve(userId, 'request');
     const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
     const hasUnitScope =
       scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
