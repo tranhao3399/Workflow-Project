@@ -35,7 +35,7 @@ export class AuditLogController {
   @ApiQuery({ name: 'actorId', required: false })
   @ApiQuery({ name: 'actorType', required: false, enum: ['SYSTEM'] })
   @ApiQuery({ name: 'module', required: false, enum: ['AUTH_ACCOUNT', 'EMPLOYEE', 'ORGANIZATION', 'JOB_TITLE', 'WORKSPACE', 'WORKFLOW_FORM'] })
-  @ApiQuery({ name: 'actionGroup', required: false, enum: ['LOGIN_LOGOUT', 'CREATE', 'UPDATE', 'DELETE', 'APPROVAL'] })
+  @ApiQuery({ name: 'actionGroup', required: false, enum: ['LOGIN_LOGOUT', 'CREATE', 'UPDATE', 'DELETE', 'APPROVAL', 'USER_CHANGES'] })
   @ApiQuery({ name: 'action', required: false })
   @ApiQuery({ name: 'resourceType', required: false })
   @ApiQuery({ name: 'resourceId', required: false })

@@ -21,7 +21,7 @@ export class ListAuditLogsDto {
   module?: string;
 
   @IsOptional()
-  @IsIn(['LOGIN_LOGOUT', 'CREATE', 'UPDATE', 'DELETE', 'APPROVAL'])
+  @IsIn(['LOGIN_LOGOUT', 'CREATE', 'UPDATE', 'DELETE', 'APPROVAL', 'USER_CHANGES'])
   actionGroup?: string;
 
   @IsOptional()

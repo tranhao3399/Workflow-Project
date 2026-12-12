@@ -115,7 +115,7 @@ export async function getActiveUserRoles(): Promise<UserRoleOption[]> {
 }
 
 export async function getUserActivity(userId: string): Promise<UserActivityLog[]> {
-  const response = await apiClient<{ data: AuditLogApiRecord[] }>(`/audit-logs?resourceType=USER&resourceId=${encodeURIComponent(userId)}&page=1&limit=100`)
+  const response = await apiClient<{ data: AuditLogApiRecord[] }>(`/audit-logs?resourceType=USER&resourceId=${encodeURIComponent(userId)}&actionGroup=USER_CHANGES&page=1&limit=100`)
   return response.data.map((item) => ({
     id: item._id,
     actorId: item.actor.userId ?? '',
