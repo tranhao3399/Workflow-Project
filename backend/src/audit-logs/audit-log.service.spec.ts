@@ -53,6 +53,27 @@ describe('AuditLogService employee change snapshots', () => {
 });
 
 describe('AuditLogService catalog filters', () => {
+  it('filters account changes before pagination without changing the system audit query', async () => {
+    const exec = vi.fn().mockResolvedValue([]);
+    const chain = { sort: vi.fn(), skip: vi.fn(), limit: vi.fn(), lean: vi.fn(), exec };
+    chain.sort.mockReturnValue(chain);
+    chain.skip.mockReturnValue(chain);
+    chain.limit.mockReturnValue(chain);
+    chain.lean.mockReturnValue(chain);
+    const find = vi.fn().mockReturnValue(chain);
+    const countDocuments = vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) });
+    const service = new AuditLogService({ find, countDocuments } as never);
+    await service.findAll({ resourceType: 'USER', resourceId: '123', actionGroup: 'USER_CHANGES', page: 1, limit: 10 });
+    const filter = find.mock.calls[0][0];
+    const condition = filter.$and[0];
+    expect(condition.action.$in).toContain('USER.CREATED');
+    expect(condition.action.$in).toContain('AUTH.PASSWORD_RESET_SUCCEEDED');
+    expect(condition.action.$in).not.toContain('USER.LOGIN_SUCCEEDED');
+    expect(condition.action.$in).not.toContain('USER.LOGIN_FAILED');
+    expect(condition.outcome).toBe(AuditOutcome.SUCCESS);
+    await service.findAll({ page: 1, limit: 10 });
+    expect(find.mock.calls[1][0].$and).toBeUndefined();
+  });
   it('áp dụng tìm kiếm, kết quả và phân trang ở truy vấn backend', async () => {
     const dataExec = vi.fn().mockResolvedValue([]);
     const lean = vi.fn().mockReturnValue({ exec: dataExec });

@@ -284,6 +284,17 @@ export class AuditLogService {
   }
 
   private actionGroupFilter(actionGroup?: string): QueryFilter<AuditLog> | undefined {
+    if (actionGroup === 'USER_CHANGES') {
+      return {
+        action: { $in: [
+          'USER.CREATED', 'USER.UPDATED', 'USER.STATUS_CHANGED',
+          'USER.EMPLOYEE_LINKED', 'USER.EMPLOYEE_UNLINKED',
+          'USER.ROLES_ADDED', 'USER.ROLES_REMOVED',
+          'USER.PASSWORD_CHANGED', 'AUTH.PASSWORD_RESET_SUCCEEDED',
+        ] },
+        outcome: AuditOutcome.SUCCESS,
+      };
+    }
     const patterns: Record<string, RegExp> = {
       LOGIN_LOGOUT: /^(?:USER|AUTH)\.(?:LOGIN|LOGOUT)/,
       CREATE: /\.(?:CREATED|CLONED|DUPLICATED)$/,

@@ -454,7 +454,7 @@ export function UserDetailPage({
     </SurfaceCard>
 
     <SurfaceCard className="user-detail-section user-audit-card employee-activity-card">
-      <div className="user-section-heading user-audit-heading"><h2>Lịch sử</h2></div>
+      <div className="user-section-heading user-audit-heading"><h2>Lịch sử thay đổi</h2></div>
       {activity.length ? (
         <>
           <div className="employee-activity-list">
@@ -474,7 +474,7 @@ export function UserDetailPage({
           {visibleLogs < activity.length && <div className="employee-activity-more"><button className="secondary-button compact-button" type="button" onClick={() => setVisibleLogs((count) => count + 5)}>Xem thêm</button></div>}
         </>
       ) : (
-        <p className="employee-activity-empty">Chưa có lịch sử liên quan đến tài khoản này.</p>
+        <p className="employee-activity-empty">Chưa có lịch sử thay đổi tài khoản.</p>
       )}
     </SurfaceCard>
 
