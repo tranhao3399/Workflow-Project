@@ -8,9 +8,11 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { normalizeSenderEmail } from '../../mail/sender-address.js';
 
 export class UpdateGeneralSettingsDto {
   @IsOptional()
@@ -92,6 +94,9 @@ export class UpdateEmailSettingsDto {
 
   @IsOptional()
   @IsString()
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? normalizeSenderEmail(value) : value)
+  @ValidateIf((_object, value) => value !== '')
+  @IsEmail()
   @MaxLength(160)
   fromEmail?: string;
 

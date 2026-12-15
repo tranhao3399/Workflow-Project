@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EmployeesService } from './employees.service.js';
+import { ListEmployeesDto } from './dto/list-employees.dto.js';
 
 function query<T>(value: T) {
   const chain = {
@@ -21,6 +22,29 @@ type ManagerValidator = {
 };
 
 describe('EmployeesService organization-unit filtering', () => {
+  it('given departments sharing a name, when filtering employees by department name, then include every matching identifier while retaining actor scope', async () => {
+    const list = {
+      select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    };
+    const employees = { find: vi.fn().mockReturnValue(list), countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }) };
+    const departments = { find: vi.fn().mockReturnValue(query([])) };
+    departments.find.mockReturnValueOnce(query([{ _id: 'department-a' }, { _id: 'department-b' }]));
+    const service = new EmployeesService(
+      employees as never, departments as never, { find: vi.fn().mockReturnValue(query([])) } as never, {} as never,
+      { findLinksByEmployeeIds: vi.fn().mockResolvedValue(new Map()) } as never, {} as never,
+      { employeeFilter: vi.fn().mockResolvedValue({ departmentId: 'department-a' }) } as never,
+      {} as never, {} as never,
+    );
+    await service.findAll('scoped-user', Object.assign(new ListEmployeesDto(), { department: 'Phòng kinh doanh' }));
+    expect(departments.find).toHaveBeenCalledWith({ nameNormalized: 'phong kinh doanh' });
+    expect(employees.find).toHaveBeenCalledWith({ $and: [
+      { departmentId: { $in: ['department-a', 'department-b'] } }, { departmentId: 'department-a' },
+    ] });
+  });
+
   it('given a region with stores, when descendant unit identifiers are resolved, then the region and every nested store are included once', async () => {
     const descendants = new Map<string, string[]>([
       ['region', ['store-1', 'store-2']],

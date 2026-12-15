@@ -250,14 +250,14 @@ if (!process.env.MONGODB_URI) {
       if (await exists(database, 'departments')) {
         const collection = database.collection('departments');
         await dropLegacyIndexes(collection, new Set(['name_1']));
-        await recreateIndex(collection, 'nameNormalized_1', { nameNormalized: 1 }, { unique: true });
+        await recreateIndex(collection, 'nameNormalized_1', { nameNormalized: 1 });
         await recreateIndex(collection, 'parentId_1_isActive_1', { parentId: 1, isActive: 1 });
         await recreateIndex(collection, 'managerEmployeeId_1', { managerEmployeeId: 1 });
       }
       if (await exists(database, 'positions')) {
         const collection = database.collection('positions');
         await dropLegacyIndexes(collection, new Set(['name_1', 'isActive_1_departmentId_1_sortOrder_1_name_1']));
-        await recreateIndex(collection, 'nameNormalized_1', { nameNormalized: 1 }, { unique: true });
+        await recreateIndex(collection, 'nameNormalized_1', { nameNormalized: 1 });
         await recreateIndex(collection, 'isActive_1_sortOrder_1_name_1', { isActive: 1, sortOrder: 1, name: 1 });
       }
       if (await exists(database, 'department_positions')) {
@@ -266,7 +266,7 @@ if (!process.env.MONGODB_URI) {
         await recreateIndex(collection, 'positionId_1_departmentId_1', { positionId: 1, departmentId: 1 });
       }
       if (await exists(database, 'roles')) {
-        await recreateIndex(database.collection('roles'), 'nameNormalized_1', { nameNormalized: 1 }, { unique: true });
+        await recreateIndex(database.collection('roles'), 'nameNormalized_1', { nameNormalized: 1 });
       }
       if (await exists(database, 'workspace_modules')) {
         const collection = database.collection('workspace_modules');

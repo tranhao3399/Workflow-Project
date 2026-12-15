@@ -109,6 +109,8 @@ export class Request {
   formSnapshot?: Record<string, unknown>;
   @Prop({ type: MongooseSchema.Types.Mixed, required: false })
   workflowSnapshot?: Record<string, unknown>;
+  @Prop({ type: MongooseSchema.Types.Mixed, required: false })
+  revisionRoutingData?: Record<string, unknown>;
   @Prop({
     required: true,
     type: String,

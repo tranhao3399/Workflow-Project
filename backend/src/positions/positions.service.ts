@@ -90,7 +90,7 @@ export class PositionsService {
       await this.record(request, 'POSITION.CREATED', item, undefined, this.snapshot(item));
       return item;
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã hoặc tên chức danh đã tồn tại.', field: 'code' });
+      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
       throw error;
     }
   }
@@ -109,7 +109,7 @@ export class PositionsService {
       await this.record(request, current.isActive && !item.isActive ? 'POSITION.DEACTIVATED' : 'POSITION.UPDATED', item, this.snapshot(current), this.snapshot(item));
       return item;
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã hoặc tên chức danh đã tồn tại.', field: 'code' });
+      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
       throw error;
     }
   }

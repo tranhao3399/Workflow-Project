@@ -13,6 +13,7 @@ import {
   roundLeaveDays,
 } from '../requests/leave-deduction.helper.js';
 import { Request, type RequestDocument } from '../requests/schemas/request.schema.js';
+import { captureRevisionRoutingData } from '../requests/revision-routing.helper.js';
 import {
   approvalModes,
   assigneeRuleTypes,
@@ -205,6 +206,8 @@ export class WorkflowRuntimeService {
       const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       request.status = 'REVISION_REQUESTED';
       request.currentStepKey = targetStepKey;
+      request.revisionRoutingData = captureRevisionRoutingData(request.workflowSnapshot, request.formData);
+      request.markModified('revisionRoutingData');
       await request.save({ session });
       await this.notifications.createPersonal({
         recipientUserId: request.requesterUserId,
@@ -281,7 +284,7 @@ export class WorkflowRuntimeService {
     const workflowSteps = (request.workflowSnapshot as { steps?: unknown } | undefined)?.steps;
     if (
       resolvedEndResult === 'APPROVED' &&
-      !request.leaveDeductionApplied &&
+      (!request.leaveDeductionApplied || request.leaveDeductionApplied.refundedAt) &&
       !hasBalanceDeductWorkflowStep(workflowSteps)
     ) {
       const leaveConfig = extractLeaveDeductionConfig(

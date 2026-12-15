@@ -21,6 +21,23 @@ function createPolicy(canAccessDepartment: boolean, hasAssignedTask = false) {
 }
 
 describe('RequestAccessPolicy organization scope', () => {
+  it.each([[], ['REQUESTS.VIEW_ALL']])('given a non-owner with managed scope or global permissions %j, when reading a draft, then return 403 before any scope/task lookup', async (permissions) => {
+    const { policy, tasks, scope } = createPolicy(true, true);
+    const userId = new Types.ObjectId();
+    await expect(policy.requireReadAccess(
+      { ...request, status: 'DRAFT', notifiedUserIds: [userId] } as never,
+      userId.toString(), permissions,
+    )).rejects.toMatchObject({ status: 403 });
+    expect(scope.canAccessDepartment).not.toHaveBeenCalled();
+    expect(tasks.exists).not.toHaveBeenCalled();
+  });
+
+  it('given the creator without extra permissions, when reading their own draft, then allow access', async () => {
+    const { policy } = createPolicy(false);
+    await expect(policy.requireReadAccess(
+      { ...request, status: 'DRAFT' } as never, request.requesterUserId.toString(), [],
+    )).resolves.toBeUndefined();
+  });
   it('given an HCM manager with scope access, when opening an HCM request, then read access is allowed without extra permission key', async () => {
     const { policy, tasks } = createPolicy(true);
 

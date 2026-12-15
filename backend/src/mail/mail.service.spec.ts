@@ -10,6 +10,18 @@ function createConfig(values: Record<string, string>): ConfigService {
 }
 
 describe('MailService', () => {
+  it('given a service-task notification to accounting, when sending its email, then use the notification prefix instead of requesting approval', async () => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({ MAIL_HOST: 'smtp.example.com', MAIL_USER: 'sender@example.com', MAIL_PASSWORD: 'private', MAIL_FROM: 'sender@example.com' }));
+    await service.sendRequestNotification({
+      toEmail: 'accountant@example.com', type: 'WORKFLOW', title: 'Thông báo kế toán chi tiền', message: 'Phiếu đã được phê duyệt.',
+      requestNo: 'REQ-TEST-001', stepName: 'Thông báo kế toán chi tiền',
+    });
+    expect(sendMail.mock.calls[0][0].subject).toMatch(/^\[Thông báo\]/);
+    expect(sendMail.mock.calls[0][0].subject).not.toContain('Cần phê duyệt');
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,6 +58,7 @@ export const PENDING_FILE_PREFIX = '__pending__:'
 export interface DynamicFormRendererHandle {
   getValues: () => Record<string, unknown>
   getPendingFiles: () => Readonly<Record<string, File>>
+  hasPendingFileOperations: () => boolean
   validate: (options?: { mode?: DynamicFormValidationMode; focus?: boolean }) => DynamicFormValidationResult
   focusFirstError: () => void
 }
@@ -74,6 +76,7 @@ export interface DynamicFormRendererProps {
   onRetry?: () => void
   onChange?: (values: Record<string, unknown>) => void
   onValidationChange?: (validation: DynamicFormValidationResult) => void
+  onFileOperationChange?: (busy: boolean) => void
 }
 
 interface TouchedState {
@@ -103,6 +106,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   onRetry,
   onChange,
   onValidationChange,
+  onFileOperationChange,
 }, ref) {
   const source = formDefinition ?? formSnapshot
   const rawSupportedFields = useMemo(() => supportedFormFields(source?.fields ?? []), [source])
@@ -121,7 +125,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     )
   }, [initialValues, legacySystemFieldKeys])
   const initialFingerprint = JSON.stringify(sanitizedInitialValues)
-  const sourceKey = `${source?.id ?? 'empty'}:${source?.version ?? 0}:${initialFingerprint}`
+  const sourceKey = `${requestId ?? 'compose'}:${source?.id ?? 'empty'}:${source?.version ?? 0}:${initialFingerprint}`
   const seededValues = useMemo(
     () => initialDynamicFormValues(fields, sanitizedInitialValues),
     [fields, sanitizedInitialValues],
@@ -130,6 +134,14 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   const [touchedState, setTouchedState] = useState<TouchedState>(() => ({ sourceKey, fields: {} }))
   const [pendingFiles, setPendingFiles] = useState<Record<string, File>>({})
   const values = valueState.sourceKey === sourceKey ? valueState.values : seededValues
+  const fileOperations = useRef(new Map<symbol, { sourceKey: string; fieldKey: string }>())
+  const [operationState, setOperationState] = useState<Array<{ sourceKey: string; fieldKey: string }>>([])
+  const pendingOperations = operationState.filter((operation) => operation.sourceKey === sourceKey)
+  const filesBusy = pendingOperations.length > 0
+  const latestValueState = useRef<ValueState>({ sourceKey, values })
+  useLayoutEffect(() => {
+    latestValueState.current = { sourceKey, values }
+  }, [sourceKey, values])
   const displayValues = useMemo(() => {
     const next = { ...values }
     for (const field of fields) {
@@ -169,13 +181,32 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     onValidationChange?.(validation)
   }, [onValidationChange, validation])
 
+  useEffect(() => { onFileOperationChange?.(filesBusy) }, [filesBusy, onFileOperationChange])
+  useEffect(() => () => { onFileOperationChange?.(false) }, [onFileOperationChange])
+
+  function beginFileOperation(fieldKey: string) {
+    const token = Symbol(fieldKey)
+    fileOperations.current.set(token, { sourceKey, fieldKey })
+    setOperationState([...fileOperations.current.values()])
+    return () => {
+      if (fileOperations.current.delete(token)) setOperationState([...fileOperations.current.values()])
+    }
+  }
+
   function updateValue(fieldKey: string, value: unknown) {
-    const nextValues = { ...values }
-    if (value === undefined || value === '') delete nextValues[fieldKey]
-    else nextValues[fieldKey] = value
+    // Uploads may finish after other edits or after switching to another request.
+    if (latestValueState.current.sourceKey !== sourceKey) return
+    const nextValues = { ...latestValueState.current.values }
+    const nextValue = typeof value === 'function'
+      ? (value as (current: unknown) => unknown)(nextValues[fieldKey])
+      : value
+    if (nextValue === undefined || nextValue === '') delete nextValues[fieldKey]
+    else nextValues[fieldKey] = nextValue
 
     const recalculated = evaluateFormCalculations(fields, nextValues)
-    setValueState({ sourceKey, values: recalculated })
+    const nextState = { sourceKey, values: recalculated }
+    latestValueState.current = nextState
+    setValueState(nextState)
     onChange?.(recalculated)
   }
 
@@ -216,7 +247,14 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   useImperativeHandle(ref, () => ({
     getValues: () => evaluateFormCalculations(fields, values),
     getPendingFiles: () => pendingFiles,
+    hasPendingFileOperations: () => [...fileOperations.current.values()].some((operation) => operation.sourceKey === sourceKey),
     validate: (options) => {
+      const pending = [...fileOperations.current.values()].find((operation) => operation.sourceKey === sourceKey)
+      if (pending) {
+        const result = { valid: false, errors: [{ fieldKey: pending.fieldKey, code: 'FILE_OPERATION_PENDING', message: 'Vui lòng chờ tải lên hoặc xóa tệp hoàn tất trước khi lưu/gửi phiếu.' }] }
+        if (options?.focus !== false) focusError(result)
+        return result
+      }
       const result = options?.mode === 'draft' ? draftValidation : validation
       const nextTouchedEntries: Array<[string, boolean]> = []
       for (const error of result.errors) {
@@ -343,6 +381,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
                     onRemoveTableRow={() => clearTouchedPrefix(field.key)}
                     onStagePendingFile={stagePendingFile}
                     onUnstagePendingFile={unstagePendingFile}
+                    onBeginFileOperation={() => beginFileOperation(field.key)}
                   />}
               {error && <small className="dynamic-form-error" id={`${field.key}-error`} role="alert">{error.message}</small>}
             </div>
@@ -371,6 +410,7 @@ interface EditableFieldProps {
   onRemoveTableRow: () => void
   onStagePendingFile: (tempId: string, file: File) => void
   onUnstagePendingFile: (tempId: string) => void
+  onBeginFileOperation: () => () => void
 }
 
 function EditableField({
@@ -391,6 +431,7 @@ function EditableField({
   onRemoveTableRow,
   onStagePendingFile,
   onUnstagePendingFile,
+  onBeginFileOperation,
 }: EditableFieldProps) {
   const effectivePlaceholder = field.autoFill
     ? (field.autoFill.source === 'REQUEST_CODE'
@@ -479,6 +520,7 @@ function EditableField({
       requestId={requestId}
       pendingFiles={pendingFiles}
       allowDelete={allowFileDelete}
+      onBeginFileOperation={onBeginFileOperation}
       errorId={errorId}
       onChange={onChange}
       onBlur={onBlur}
@@ -950,6 +992,7 @@ interface DynamicFileFieldProps {
   requestId?: string
   pendingFiles: Readonly<Record<string, File>>
   allowDelete: boolean
+  onBeginFileOperation?: () => () => void
   errorId?: string
   onChange: (value: unknown) => void
   onBlur: () => void
@@ -964,6 +1007,7 @@ function DynamicFileField({
   requestId,
   pendingFiles,
   allowDelete,
+  onBeginFileOperation,
   errorId,
   onChange,
   onBlur,
@@ -1104,30 +1148,29 @@ function DynamicFileField({
     }
 
     setUploadError('')
-    const nextIds = [...fileIds]
     if (!requestId) {
       for (const file of selected) {
         const tempId = `${PENDING_FILE_PREFIX}${crypto.randomUUID()}`
         onStagePendingFile(tempId, file)
-        nextIds.push(tempId)
-        onChange(config.multiple ? [...nextIds] : tempId)
+        onChange((current: unknown) => config.multiple ? [...dynamicFileIds(current), tempId] : tempId)
       }
       return
     }
+    const finish = onBeginFileOperation?.()
     try {
       for (const [index, file] of selected.entries()) {
         setUploadState({ fileName: file.name, progress: Math.round((index / selected.length) * 100) })
         const metadata = await uploadRequestFile(requestId, file, field.key, (fileProgress) => {
           setUploadState({ fileName: file.name, progress: Math.round(((index + fileProgress / 100) / selected.length) * 100) })
         })
-        nextIds.push(metadata.id)
         setUploadedFiles((current) => ({ ...current, [metadata.id]: metadata }))
-        onChange(config.multiple ? [...nextIds] : metadata.id)
+        onChange((current: unknown) => config.multiple ? [...dynamicFileIds(current), metadata.id] : metadata.id)
       }
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'Không thể tải tệp lên. Vui lòng thử lại.')
     } finally {
       setUploadState(null)
+      finish?.()
     }
   }
 
@@ -1136,8 +1179,7 @@ function DynamicFileField({
     if (fileId.startsWith(PENDING_FILE_PREFIX)) {
       onUnstagePendingFile(fileId)
     }
-    const nextIds = fileIds.filter((id) => id !== fileId)
-    onChange(config.multiple ? nextIds : undefined)
+    onChange((current: unknown) => config.multiple ? dynamicFileIds(current).filter((id) => id !== fileId) : undefined)
   }
 
   const activePreviewIndex = previewState ? previewableIds.indexOf(previewState.fileId) : -1
@@ -1156,6 +1198,7 @@ function DynamicFileField({
           onMetadataLoaded={(metadata) => registerMetadata(fileId, metadata)}
           onPreview={(metadata) => void openPreviewForId(fileId, metadata)}
           onDeleted={() => removeValue(fileId)}
+          onBeginFileOperation={onBeginFileOperation}
         />
       ))}</div>}
       {mode !== 'readonly' && (
@@ -1199,6 +1242,7 @@ function DynamicFileItem({
   onMetadataLoaded,
   onPreview,
   onDeleted,
+  onBeginFileOperation,
 }: {
   fileId: string
   initialMetadata?: FileMetadata
@@ -1207,6 +1251,7 @@ function DynamicFileItem({
   onMetadataLoaded: (metadata: FileMetadata) => void
   onPreview: (metadata?: FileMetadata) => void
   onDeleted: () => void
+  onBeginFileOperation?: () => () => void
 }) {
   const [state, setState] = useState<{ metadata?: FileMetadata; error?: string }>(() => initialMetadata ? { metadata: initialMetadata } : {})
   const [activeAction, setActiveAction] = useState<'download' | 'delete' | null>(null)
@@ -1267,6 +1312,7 @@ function DynamicFileItem({
   const metadata = initialMetadata ?? state.metadata
   async function run(action: 'download' | 'delete') {
     if (!metadata) return
+    const finish = action === 'delete' ? onBeginFileOperation?.() : undefined
     setActiveAction(action)
     setState((current) => ({ ...current, error: undefined }))
     try {
@@ -1280,6 +1326,7 @@ function DynamicFileItem({
       setState((current) => ({ ...current, error: error instanceof Error ? error.message : 'Không thể xử lý tệp.' }))
     } finally {
       setActiveAction(null)
+      finish?.()
     }
   }
 

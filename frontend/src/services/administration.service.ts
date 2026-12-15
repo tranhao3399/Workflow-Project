@@ -95,7 +95,7 @@ export async function updateUser(userId: string, values: UpdateUserValues): Prom
 }
 
 export async function resetUserPassword(userId: string, newPassword: string): Promise<User> {
-  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}`, {
+  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}/password`, {
     method: 'PATCH',
     body: JSON.stringify({ newPassword }),
   }).then((response) => response.data)

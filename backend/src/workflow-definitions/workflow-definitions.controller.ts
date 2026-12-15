@@ -19,6 +19,7 @@ import {
   workflowDefinitionSortFields,
 } from './dto/workflow-definition.dto.js';
 import { WorkflowDefinitionsService } from './workflow-definitions.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 
 @Controller('workflow-definitions')
 @UseGuards(JwtAuthGuard, PermissionGuard)
@@ -47,6 +48,17 @@ export class WorkflowDefinitionsController {
   @ApiOperation({ summary: 'Dữ liệu tham chiếu cho Workflow Builder' })
   @ApiOkResponse({ type: Object })
   referenceData() { return this.service.referenceData(); }
+
+  @Get(':id/activity')
+  @RequirePermissions('WORKFLOW_BUILDER.VIEW')
+  @ApiOperation({ summary: 'Lịch sử thay đổi quy trình', description: 'Yêu cầu WORKFLOW_BUILDER.VIEW. Chỉ trả lịch sử của quy trình và các thao tác gói liên quan.' })
+  @ApiParam({ name: 'id' })
+  @ApiOkResponse({ description: 'Lịch sử mới nhất trước, có phân trang.', type: Object })
+  @ApiResourceNotFound()
+  @ApiValidationError()
+  activity(@Param() params: WorkflowDefinitionIdParamDto, @Query() query: DefinitionActivityQueryDto) {
+    return this.service.activity(params.id, query);
+  }
 
   @Get(':id')
   @RequirePermissions('WORKFLOW_BUILDER.VIEW')

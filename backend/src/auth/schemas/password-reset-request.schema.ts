@@ -11,6 +11,9 @@ export class PasswordResetRequest {
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true, unique: true })
   userId: Types.ObjectId;
 
+  @Prop({ required: true, min: 0 })
+  passwordVersion: number;
+
   @Prop({ required: true, trim: true, lowercase: true, index: true })
   emailSnapshot: string;
 

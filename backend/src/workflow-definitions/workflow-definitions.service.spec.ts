@@ -1,4 +1,5 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import { WorkflowDefinitionsService } from './workflow-definitions.service.js';
@@ -52,6 +53,12 @@ function createService() {
 }
 
 describe('WorkflowDefinitionsService', () => {
+  it('given a missing workflow, when reading its change history, then return not found', async () => {
+    const { service, workflows } = createService();
+    workflows.exists.mockResolvedValue(null);
+    await expect(service.activity(new Types.ObjectId().toString(), new DefinitionActivityQueryDto())).rejects.toBeInstanceOf(NotFoundException);
+  });
+
   it('given an archived workflow code for the same form code, when creating a workflow for form v2, then it reuses the code with version 2', async () => {
     const { service, workflows, forms } = createService();
     const actorId = new Types.ObjectId().toString();

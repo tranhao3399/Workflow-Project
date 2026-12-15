@@ -52,8 +52,10 @@ export function UserCatalogPage({ onOpenUser, onCreateUser, canCreateUser }: Use
   const [hasUserSorted, setHasUserSorted] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const loadSequence = useRef(0)
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current
     void reloadVersion
     try {
       const result = await getUserPage({
@@ -66,6 +68,7 @@ export function UserCatalogPage({ onOpenUser, onCreateUser, canCreateUser }: Use
         page,
         limit: pageSize,
       })
+      if (sequence !== loadSequence.current) return
       if (result.pagination.totalPages > 0 && page > result.pagination.totalPages) {
         setPage(result.pagination.totalPages)
         return
@@ -75,10 +78,12 @@ export function UserCatalogPage({ onOpenUser, onCreateUser, canCreateUser }: Use
       setTotalPages(result.pagination.totalPages)
       setHasError(false)
     } catch {
-      setHasError(true)
+      if (sequence === loadSequence.current) setHasError(true)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (sequence === loadSequence.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [activity, employeeLink, page, pageSize, reloadVersion, role, searchQuery, sortBy, sortOrder])
 
@@ -89,8 +94,11 @@ export function UserCatalogPage({ onOpenUser, onCreateUser, canCreateUser }: Use
   }, [])
 
   // Đồng bộ dữ liệu khi đổi tiêu chí phân trang, lọc hoặc sắp xếp.
-  // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect
+    void load()
+    return () => { loadSequence.current += 1 }
+  }, [load])
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(searchInput), 300)
     return () => window.clearTimeout(timer)

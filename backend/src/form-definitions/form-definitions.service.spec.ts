@@ -1,4 +1,6 @@
 import { Types } from 'mongoose';
+import { NotFoundException } from '@nestjs/common';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { describe, expect, it, vi } from 'vitest';
 import { FormDefinitionsService } from './form-definitions.service.js';
 
@@ -25,6 +27,7 @@ function createService(
     workflows?: Record<string, unknown>;
     bpmnCompiler?: Record<string, unknown>;
     workflowValidator?: Record<string, unknown>;
+    auditLogs?: Record<string, unknown>;
   },
 ) {
   return new FormDefinitionsService(
@@ -44,7 +47,7 @@ function createService(
     {
       requireAssignable: vi.fn((groupId: string) => Promise.resolve(new Types.ObjectId(groupId))),
     } as never,
-    { record: vi.fn().mockResolvedValue(undefined) } as never,
+    (options?.auditLogs ?? { record: vi.fn().mockResolvedValue(undefined) }) as never,
     undefined,
     options?.bpmnCompiler as never,
     options?.workflowValidator as never,
@@ -52,6 +55,13 @@ function createService(
 }
 
 describe('FormDefinitionsService system fields and grouping', () => {
+  it('given a missing form, when reading its change history, then return not found without reading audit logs', async () => {
+    const auditLogs = { findDefinitionActivity: vi.fn() };
+    const service = createService({ exists: vi.fn().mockResolvedValue(null) }, {}, { auditLogs });
+    await expect(service.activity(new Types.ObjectId().toString(), new DefinitionActivityQueryDto())).rejects.toBeInstanceOf(NotFoundException);
+    expect(auditLogs.findDefinitionActivity).not.toHaveBeenCalled();
+  });
+
   it('given ordinary client fields, when a form is created, then required system fields are normalized before validation and persistence', async () => {
     const normalizedFields = [
       { key: 'request_code', autoFill: { source: 'REQUEST_CODE', readOnly: true } },

@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
@@ -8,6 +8,8 @@ import { Model } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { assertPasswordMeetsPolicy } from '../common/validation/password-policy.js';
+import { hasCurrentPasswordVersion } from './password-version.policy.js';
 import { MailService } from '../mail/mail.service.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { extractClientIp } from '../common/http/request-ip.js';
@@ -112,6 +114,7 @@ export class AuthService {
       {
         $set: {
           emailSnapshot: email,
+          passwordVersion: user.passwordVersion ?? 0,
           otpHash,
           attemptCount: 0,
           maxAttempts: PASSWORD_RESET_MAX_ATTEMPTS,
@@ -164,8 +167,11 @@ export class AuthService {
       throw new BadRequestException('Mã xác minh không hợp lệ hoặc đã hết hạn.');
     }
     const resetRequest = await this.passwordResetRequestModel.findOne({
+      userId: user._id,
+      passwordVersion: user.passwordVersion ?? 0,
       emailSnapshot: email,
       status: 'PENDING',
+      attemptCount: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
       expiresAt: { $gt: now },
     }).select('+otpHash').exec();
     if (!resetRequest || !resetRequest.otpHash) {
@@ -183,14 +189,25 @@ export class AuthService {
     }
 
     if (!await bcrypt.compare(input.code, resetRequest.otpHash)) {
-      const nextAttemptCount = resetRequest.attemptCount + 1;
-      const isInvalidated = nextAttemptCount >= PASSWORD_RESET_MAX_ATTEMPTS;
-      await this.passwordResetRequestModel.updateOne(
-        { _id: resetRequest._id, status: 'PENDING' },
-        isInvalidated
-          ? { $set: { status: 'INVALIDATED', invalidatedAt: now, attemptCount: nextAttemptCount } }
-          : { $inc: { attemptCount: 1 } },
+      // Bind to the exact OTP generation so a delayed check cannot affect a resent code.
+      const attempt = await this.passwordResetRequestModel.findOneAndUpdate(
+        {
+          _id: resetRequest._id,
+          otpHash: resetRequest.otpHash,
+          status: 'PENDING',
+          attemptCount: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
+          expiresAt: { $gt: new Date() },
+        },
+        { $inc: { attemptCount: 1 } },
+        { returnDocument: 'after' },
       ).exec();
+      const isInvalidated = Boolean(attempt && attempt.attemptCount >= PASSWORD_RESET_MAX_ATTEMPTS);
+      if (isInvalidated) {
+        await this.passwordResetRequestModel.updateOne(
+          { _id: resetRequest._id, otpHash: resetRequest.otpHash, status: 'PENDING', attemptCount: { $gte: PASSWORD_RESET_MAX_ATTEMPTS } },
+          { $set: { status: 'INVALIDATED', invalidatedAt: new Date() } },
+        ).exec();
+      }
       await this.auditLogService.recordForResolvedActor(request, safeUser, {
         action: isInvalidated ? 'AUTH.PASSWORD_RESET_OTP_INVALIDATED' : 'AUTH.PASSWORD_RESET_OTP_FAILED',
         outcome: AuditOutcome.FAILED,
@@ -200,9 +217,11 @@ export class AuthService {
         resource: this.passwordResetUserResource(safeUser, email),
         metadata: {
           ...(email ? { attemptedEmail: email } : {}),
-          attemptCount: nextAttemptCount,
+          ...(attempt ? { attemptCount: attempt.attemptCount } : {}),
           maxAttempts: PASSWORD_RESET_MAX_ATTEMPTS,
-          failureReason: isInvalidated
+          failureReason: !attempt
+            ? 'Mã xác minh không hợp lệ hoặc đã hết hạn.'
+            : isInvalidated
             ? 'Mã xác minh đã vượt quá số lần cho phép.'
             : 'Mã xác minh không hợp lệ.',
         },
@@ -210,18 +229,25 @@ export class AuthService {
       if (isInvalidated) {
         throw new BadRequestException('Mã xác minh đã vượt quá số lần cho phép. Vui lòng gửi mã mới.');
       }
-      throw new BadRequestException('Mã xác minh không hợp lệ.');
+      throw new BadRequestException(attempt ? 'Mã xác minh không hợp lệ.' : 'Mã xác minh không hợp lệ hoặc đã hết hạn.');
     }
 
     const resetToken = this.createResetToken();
+    const verifiedAt = new Date();
     const verified = await this.passwordResetRequestModel.findOneAndUpdate(
-      { _id: resetRequest._id, status: 'PENDING', expiresAt: { $gt: now } },
+      {
+        _id: resetRequest._id,
+        otpHash: resetRequest.otpHash,
+        status: 'PENDING',
+        attemptCount: { $lt: PASSWORD_RESET_MAX_ATTEMPTS },
+        expiresAt: { $gt: verifiedAt },
+      },
       {
         $set: {
-          verifiedAt: now,
+          verifiedAt,
           status: 'VERIFIED',
           resetTokenHash: this.hashResetToken(resetToken),
-          resetTokenExpiresAt: new Date(now.getTime() + PASSWORD_RESET_TTL_MS),
+          resetTokenExpiresAt: new Date(verifiedAt.getTime() + PASSWORD_RESET_TTL_MS),
         },
       },
       { returnDocument: 'after' },
@@ -297,16 +323,28 @@ export class AuthService {
       throw error;
     }
 
-    const resetRequest = await this.passwordResetRequestModel.findOneAndUpdate(
-      {
-        resetTokenHash: this.hashResetToken(input.resetToken),
-        status: 'VERIFIED',
-        resetTokenExpiresAt: { $gt: now },
-      },
-      { $set: { usedAt: now, status: 'USED' } },
-      { returnDocument: 'before' },
-    ).select('+resetTokenHash').exec();
-    if (!resetRequest) {
+    const user = await this.passwordResetRequestModel.db.transaction(async (session) => {
+      const resetRequest = await this.passwordResetRequestModel.findOneAndUpdate(
+        {
+          resetTokenHash: this.hashResetToken(input.resetToken),
+          status: 'VERIFIED',
+          resetTokenExpiresAt: { $gt: new Date() },
+          passwordVersion: { $exists: true },
+        },
+        { $set: { usedAt: new Date(), status: 'USED' } },
+        { returnDocument: 'before', session },
+      ).select('+resetTokenHash').exec();
+      if (!resetRequest) {
+        throw new BadRequestException('Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng xác minh mã lại.');
+      }
+      const updated = await this.usersService.resetPasswordFromForgotPassword(
+        resetRequest.userId.toString(), input.newPassword, resetRequest.passwordVersion, session,
+      );
+      if (!updated) {
+        throw new BadRequestException('Phiên đặt lại mật khẩu không còn hiệu lực. Vui lòng yêu cầu mã mới.');
+      }
+      return updated;
+    }).catch(async (error: unknown) => {
       await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_FAILED',
         outcome: AuditOutcome.FAILED,
@@ -316,27 +354,8 @@ export class AuthService {
           failureReason: 'Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.',
         },
       });
-      throw new BadRequestException('Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng xác minh mã lại.');
-    }
-
-    const user = await this.usersService.resetPasswordFromForgotPassword(resetRequest.userId.toString(), input.newPassword);
-    if (!user) {
-      await this.auditLogService.recordForResolvedActor(request, undefined, {
-        action: 'AUTH.PASSWORD_RESET_FAILED',
-        outcome: AuditOutcome.FAILED,
-        description: 'Đặt lại mật khẩu thất bại do tài khoản không hợp lệ.',
-        resource: {
-          type: 'USER',
-          id: resetRequest.userId.toString(),
-          ...(resetRequest.emailSnapshot ? { code: resetRequest.emailSnapshot } : {}),
-        },
-        metadata: {
-          ...(resetRequest.emailSnapshot ? { attemptedEmail: resetRequest.emailSnapshot } : {}),
-          failureReason: 'Không thể đặt lại mật khẩu cho tài khoản này.',
-        },
-      });
-      throw new BadRequestException('Không thể đặt lại mật khẩu cho tài khoản này.');
-    }
+      throw error;
+    });
     const safeUser = await this.usersService.toSafeUser(user);
     await this.auditLogService.recordForResolvedActor(request, safeUser, {
       action: 'AUTH.PASSWORD_RESET_SUCCEEDED',
@@ -396,10 +415,10 @@ export class AuthService {
       throw new BadRequestException('Mật khẩu mới phải khác mật khẩu hiện tại.');
     }
 
-    const updated = await this.usersService.resetPasswordFromForgotPassword(userId, input.newPassword);
+    const updated = await this.usersService.resetPasswordFromForgotPassword(userId, input.newPassword, user.passwordVersion ?? 0);
     if (!updated) {
-      await recordChangeFailure('Không thể đổi mật khẩu cho tài khoản này.', safeUser);
-      throw new BadRequestException('Không thể đổi mật khẩu cho tài khoản này.');
+      await recordChangeFailure('Mật khẩu đã thay đổi trong lúc xử lý.', safeUser);
+      throw new ConflictException({ code: 'PASSWORD_CHANGED', message: 'Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại.' });
     }
     const updatedSafeUser = await this.usersService.toSafeUser(updated);
     await this.auditLogService.recordForResolvedActor(request, updatedSafeUser, {
@@ -427,6 +446,7 @@ export class AuthService {
       throw this.tooManyLoginAttempts();
     }
     const user = await this.usersService.findByEmailForAuth(email);
+    const authenticatedPasswordVersion = user?.passwordVersion ?? 0;
     if (!user || !user.isActive) {
       await this.recordFailedLogin(request, undefined, email, ipAddress, now);
       throw this.invalidCredentials();
@@ -442,7 +462,8 @@ export class AuthService {
 
     await Promise.all([this.usersService.resetLoginFailures(user.id), this.usersService.recordLogin(user.id)]);
     const safeUser = await this.usersService.toSafeUser(user);
-    const { session, refreshToken } = await this.createSession(safeUser.id, request, now);
+    const { session, refreshToken } = await this.createSession(safeUser.id, request, now, authenticatedPasswordVersion);
+    await this.assertSessionUsable(session, request, new Date());
     const userWithPermissions = await this.usersService.findSafeByIdWithPermissions(safeUser.id);
     const result = await this.issueTokens(userWithPermissions, session, refreshToken);
     await this.auditLogService.recordForResolvedActor(request, safeUser, {
@@ -472,6 +493,7 @@ export class AuthService {
       { returnDocument: 'after' },
     ).exec();
     if (!rotated) throw this.sessionError('SESSION_REVOKED');
+    await this.assertSessionUsable(rotated, request, new Date());
     const user = await this.usersService.findSafeByIdWithPermissions(session.userId.toString());
     return this.issueTokens(user, rotated, nextRefreshToken);
   }
@@ -498,17 +520,17 @@ export class AuthService {
     return this.configService.get<string>('REFRESH_COOKIE_SECURE', 'false').toLowerCase() === 'true';
   }
 
-  private async createSession(userId: string, request: RequestWithContext, now: Date): Promise<{ session: UserSessionDocument; refreshToken: string }> {
+  private async createSession(userId: string, request: RequestWithContext, now: Date, passwordVersion: number): Promise<{ session: UserSessionDocument; refreshToken: string }> {
     const expiresAt = new Date(now.getTime() + this.sessionAbsoluteTtlHours() * 60 * 60 * 1000);
     const refreshToken = this.createRefreshToken();
     const session = await this.sessionModel.create({
-      userId, refreshTokenHash: this.hashRefreshToken(refreshToken), userAgent: request.headers['user-agent']?.slice(0, 1000), ipAddress: this.getIpAddress(request), createdAt: now, lastSeenAt: now, expiresAt, revokedAt: null,
+      userId, passwordVersion, refreshTokenHash: this.hashRefreshToken(refreshToken), userAgent: request.headers['user-agent']?.slice(0, 1000), ipAddress: this.getIpAddress(request), createdAt: now, lastSeenAt: now, expiresAt, revokedAt: null,
     });
     return { session, refreshToken };
   }
 
   private async issueTokens(user: SafeUserWithPermissions, session: UserSessionDocument, rotatedRefreshToken?: string): Promise<AuthTokenResult> {
-    const payload: JwtPayload = { sub: user.id, sid: session._id.toString(), email: user.email };
+    const payload: JwtPayload = { sub: user.id, sid: session._id.toString(), email: user.email, passwordVersion: session.passwordVersion ?? 0 };
     const accessToken = await this.jwtService.signAsync(payload);
     const refreshToken = rotatedRefreshToken ?? '';
     if (!refreshToken) throw new UnauthorizedException('Không thể tạo phiên đăng nhập.');
@@ -530,6 +552,10 @@ export class AuthService {
     const user = await this.usersService.findById(session.userId.toString());
     if (!user || !user.isActive) {
       await this.revokeSession(session, 'ACCOUNT_INACTIVE', request, 'USER.SESSION_REVOKED');
+      throw this.sessionError('SESSION_REVOKED');
+    }
+    if (!hasCurrentPasswordVersion(user, session)) {
+      await this.revokeSession(session, 'PASSWORD_CHANGED', request, 'USER.SESSION_REVOKED');
       throw this.sessionError('SESSION_REVOKED');
     }
   }
@@ -725,17 +751,7 @@ export class AuthService {
   }
 
   private assertPasswordMeetsSystemPolicy(password: string): void {
-    const security = this.settingsService?.getCached().security;
-    if (!security) return;
-    if (password.length < security.minPasswordLength) {
-      throw new BadRequestException(`Mật khẩu phải có ít nhất ${security.minPasswordLength} ký tự.`);
-    }
-    if (security.requireUppercase && !/[A-Z]/.test(password)) {
-      throw new BadRequestException('Mật khẩu phải chứa ít nhất 1 chữ cái in hoa.');
-    }
-    if (security.requireNumber && !/\d/.test(password)) {
-      throw new BadRequestException('Mật khẩu phải chứa ít nhất 1 chữ số.');
-    }
+    assertPasswordMeetsPolicy(password, this.settingsService?.getCached().security);
   }
   private getIpAddress(request: RequestWithContext): string {
     return extractClientIp(request) ?? 'unknown';

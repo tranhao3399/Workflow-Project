@@ -12,7 +12,7 @@ export class Department {
   @Prop({ required: true, trim: true, maxlength: 120 })
   name: string;
 
-  @Prop({ required: true, unique: true, trim: true, lowercase: true, maxlength: 120, select: false })
+  @Prop({ required: true, index: true, trim: true, lowercase: true, maxlength: 120, select: false })
   nameNormalized: string;
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Department', required: false })

@@ -6,6 +6,7 @@ import { CreateManagedUserDto } from './dto/create-managed-user.dto.js';
 import { UpdateManagedUserDto, UpdateManagedUserStatusDto } from './dto/update-managed-user.dto.js';
 import { UserIdParamDto } from './dto/user-id-param.dto.js';
 import { ListUsersDto } from './dto/list-users.dto.js';
+import { ResetManagedUserPasswordDto } from './dto/reset-managed-user-password.dto.js';
 import { ListUserEmployeeOptionsDto } from './dto/list-user-employee-options.dto.js';
 import { UsersService } from './users.service.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -61,6 +62,18 @@ export class UsersController {
   @ApiResourceNotFound()
   @ApiValidationError()
   async findOne(@Param() params: UserIdParamDto) { return dataResponse(await this.usersService.findSafeById(params.id)); }
+
+  @Patch(':id/password')
+  @RequirePermissions('USER.RESET_PASSWORD')
+  @ApiOperation({ summary: 'Đặt lại mật khẩu tài khoản', description: 'Chỉ yêu cầu quyền USER.RESET_PASSWORD; áp dụng chính sách mật khẩu hệ thống và thu hồi phiên của tài khoản.' })
+  @ApiParam({ name: 'id', description: 'MongoDB ObjectId của tài khoản.' })
+  @ApiBody({ type: ResetManagedUserPasswordDto })
+  @ApiOkResponse({ description: 'Tài khoản sau khi đặt lại mật khẩu.', type: ApiDataResponseDto })
+  @ApiResourceNotFound()
+  @ApiValidationError()
+  async resetPassword(@Req() request: RequestWithContext, @Param() params: UserIdParamDto, @Body() input: ResetManagedUserPasswordDto) {
+    return dataResponse(await this.usersService.updateManagedAccount(request, params.id, { newPassword: input.newPassword }));
+  }
 
   @Patch(':id')
   @RequirePermissions('USER.UPDATE')

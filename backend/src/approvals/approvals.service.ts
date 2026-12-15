@@ -822,6 +822,14 @@ export class ApprovalsService {
         message: 'Hồ sơ nhân viên của người nhận mới đã ngưng hoạt động.',
       });
     }
+    const locked = await this.users.updateOne(
+      { _id: user._id, isActive: true },
+      { $inc: { approvalAssignmentVersion: 1 } },
+      { session },
+    ).exec();
+    if (locked.matchedCount !== 1) {
+      throw new ConflictException({ code: 'APPROVER_UNAVAILABLE', message: 'Người nhận đã thay đổi trạng thái. Vui lòng thử lại.' });
+    }
     const [department, position] = await Promise.all([
       this.departments.findById(employee.departmentId).select({ name: 1 }).session(session).lean().exec(),
       this.positions.findById(employee.positionId).select({ name: 1 }).session(session).lean().exec(),

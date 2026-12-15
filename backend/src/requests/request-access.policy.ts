@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Model } from 'mongoose';
 import { Types } from 'mongoose';
@@ -40,11 +40,14 @@ export class RequestAccessPolicy {
   async requireReadAccess(
     request: Pick<
       StoredRequest,
-      '_id' | 'requesterUserId' | 'requesterEmployeeId' | 'requesterSnapshot' | 'notifiedUserIds'
+      '_id' | 'requesterUserId' | 'requesterEmployeeId' | 'requesterSnapshot' | 'notifiedUserIds' | 'status'
     >,
     userId: string,
     permissionKeys: readonly string[],
   ): Promise<void> {
+    if (request.status === 'DRAFT' && request.requesterUserId.toString() !== userId) {
+      throw new ForbiddenException('Chỉ người tạo được phép xem phiếu nháp.');
+    }
     if (
       request.requesterUserId.toString() === userId ||
       permissionKeys.includes('REQUESTS.VIEW_ALL') ||

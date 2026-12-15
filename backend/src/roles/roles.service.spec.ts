@@ -6,9 +6,20 @@ function operation() {
   return { exec: vi.fn().mockResolvedValue(undefined) };
 }
 
+function migrationDatabase() {
+  let completed = false;
+  const migrations = {
+    findOne: vi.fn().mockImplementation(async () => completed ? { _id: 'roles.permissions.v1' } : null),
+    updateOne: vi.fn().mockImplementation(async () => { completed = true; }),
+  };
+  return { db: { collection: vi.fn().mockReturnValue(migrations) }, migrations };
+}
+
 describe('RolesService system-role permission migration', () => {
-  it('given existing system roles, when the module initializes, then approver and admin roles receive synced permissions without DASHBOARD.VIEW', async () => {
+  it('given existing system roles, when initialization runs twice, then migration runs once and restart only seeds missing roles', async () => {
+    const { db, migrations } = migrationDatabase();
     const model = {
+      db,
       exists: vi.fn().mockResolvedValue(true),
       updateMany: vi.fn().mockImplementation(operation),
       updateOne: vi.fn().mockImplementation(operation),
@@ -22,6 +33,11 @@ describe('RolesService system-role permission migration', () => {
     await service.onModuleInit();
 
     expect(model.updateOne).toHaveBeenCalledWith(
+      { key: UserRole.ADMIN },
+      { $setOnInsert: expect.objectContaining({ permissionKeys: expect.arrayContaining(['WORKSPACE_MODULE.UPDATE']) }) },
+      { upsert: true, timestamps: false },
+    );
+    expect(model.updateOne).toHaveBeenCalledWith(
       { key: UserRole.MANAGER, isSystem: true },
       { $addToSet: { permissionKeys: 'EMPLOYEE.VIEW' } },
     );
@@ -33,14 +49,28 @@ describe('RolesService system-role permission migration', () => {
       { key: UserRole.ACCOUNTANT, isSystem: true },
       { $pull: { permissionKeys: 'REQUESTS.VIEW_ALL' } },
     );
+    expect(migrations.updateOne).toHaveBeenCalledOnce();
+    model.updateOne.mockClear();
+    model.updateMany.mockClear();
+
+    // A fresh service instance represents a backend restart after GUI permission edits.
+    await new RolesService(model as never, {} as never, {} as never).onModuleInit();
+
+    expect(model.updateMany).not.toHaveBeenCalled();
+    expect(model.updateOne).toHaveBeenCalledTimes(5);
+    for (const [, update, options] of model.updateOne.mock.calls) {
+      expect(Object.keys(update)).toEqual(['$setOnInsert']);
+      expect(options).toEqual({ upsert: true, timestamps: false });
+    }
+    expect(migrations.updateOne).toHaveBeenCalledOnce();
   });
 
   it('gộp các quyền tách lẻ cũ sang quyền chỉnh sửa hợp nhất và gỡ các quyền đã bỏ khi khởi tạo module', async () => {
     const customRoleId = '64b64b64b64b64b64b64b901';
     const updateOne = vi.fn().mockImplementation(operation);
     const model = {
+      db: migrationDatabase().db,
       exists: vi.fn()
-        .mockResolvedValueOnce(true)
         .mockResolvedValueOnce(false),
       updateMany: vi.fn().mockImplementation(operation),
       updateOne,

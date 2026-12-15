@@ -63,6 +63,12 @@ export class User {
   @Prop({ required: true, default: Date.now })
   passwordChangedAt: Date;
 
+  @Prop({ required: true, default: 0, min: 0 })
+  passwordVersion: number;
+
+  @Prop({ required: true, default: 0, min: 0 })
+  approvalAssignmentVersion: number;
+
   @Prop({ type: MongooseSchema.Types.Mixed, required: false })
   preferences?: UserPreferences;
 

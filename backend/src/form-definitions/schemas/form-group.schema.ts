@@ -35,5 +35,5 @@ export class FormGroup {
 
 export const FormGroupSchema = SchemaFactory.createForClass(FormGroup);
 FormGroupSchema.index({ code: 1 }, { unique: true });
-FormGroupSchema.index({ nameNormalized: 1 }, { unique: true });
+FormGroupSchema.index({ nameNormalized: 1 });
 FormGroupSchema.index({ isActive: 1, sortOrder: 1, name: 1 });

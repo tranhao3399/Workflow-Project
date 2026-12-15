@@ -54,6 +54,9 @@ export class FileAccessService {
     if (!request) throw new NotFoundException('Không tìm thấy phiếu yêu cầu của tệp.');
 
     const userObjectId = this.toObjectId(userId, 'userId');
+    if (request.status === 'DRAFT' && !request.requesterUserId.equals(userObjectId)) {
+      throw new ForbiddenException('Chỉ người tạo được phép truy cập tệp đính kèm của phiếu nháp.');
+    }
     if (
       permissionKeys.includes('REQUESTS.VIEW_ALL') ||
       request.requesterUserId.equals(userObjectId) ||

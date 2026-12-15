@@ -15,6 +15,60 @@ function leanQuery<T>(value: T) {
 }
 
 describe('SettingsService', () => {
+  it('given an ADMIN role without WORKSPACE_MODULE.UPDATE, when checking update access, then deny access based on permissions', () => {
+    const service = new SettingsService({} as never, {} as never, {} as never, {} as never);
+    expect(service.canUpdateSystem({ role: 'ADMIN', roles: ['ADMIN'] } as never, [])).toBe(false);
+    expect(service.canUpdateSystem({ role: 'ADMIN', roles: ['ADMIN'] } as never, ['WORKSPACE_MODULE.VIEW'])).toBe(false);
+    expect(service.canUpdateSystem({ role: 'CUSTOM', roles: ['CUSTOM'] } as never, ['WORKSPACE_MODULE.UPDATE'])).toBe(true);
+    expect(service.canUpdateSystem({ role: 'ADMIN', roles: ['ADMIN'] } as never, ['WORKSPACE_MODULE.UPDATE'])).toBe(true);
+  });
+
+  it('given ADMIN without update permission, when calling updateSystemSettings directly, then return 403 before writing settings', async () => {
+    const update = vi.fn();
+    const service = new SettingsService({ findOneAndUpdate: update } as never, {} as never, {} as never, {} as never);
+    await expect(service.updateSystemSettings({} as never, { role: 'ADMIN', roles: ['ADMIN'] } as never, [], { security: { minPasswordLength: 12 } })).rejects.toMatchObject({ status: 403 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('given Webhook delivery, when attempting to change the fixed sender email, then reject it without writing settings', async () => {
+    const update = vi.fn();
+    const service = new SettingsService(
+      { findOne: () => leanQuery({ email: { fromEmail: 'fixed@example.com' } }), findOneAndUpdate: update } as never,
+      {} as never, {} as never, {} as never,
+      { get: (key: string) => key === 'MAIL_WEBHOOK_URL' ? 'https://script.google.com/macros/s/test/exec' : undefined } as never,
+    );
+    await service.reloadCache();
+    await expect(service.updateSystemSettings({} as never, { id: new Types.ObjectId().toString() } as never, ['WORKSPACE_MODULE.UPDATE'], { email: { fromEmail: 'changed@example.com' } })).rejects.toMatchObject({ status: 400 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('given Webhook delivery, when changing only the sender display name, then save it while preserving the fixed address', async () => {
+    const stored = { key: 'GLOBAL', email: { fromEmail: 'fixed@example.com', fromName: 'Original' } };
+    const update = vi.fn((_filter, change) => leanQuery({ key: 'GLOBAL', ...change.$set }));
+    const service = new SettingsService(
+      { findOne: () => leanQuery(stored), findOneAndUpdate: update } as never,
+      {} as never, {} as never, { record: vi.fn().mockResolvedValue(undefined) } as never,
+      { get: (key: string) => key === 'MAIL_WEBHOOK_URL' ? 'https://script.google.com/macros/s/test/exec' : undefined } as never,
+    );
+    await service.reloadCache();
+    const result = await service.updateSystemSettings({} as never, { id: new Types.ObjectId().toString() } as never, ['WORKSPACE_MODULE.UPDATE'], { email: { fromName: 'Updated name' } });
+    expect(result.email).toMatchObject({ fromEmail: 'fixed@example.com', fromName: 'Updated name', deliveryChannel: 'WEBHOOK' });
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it('given webhook and SMTP configuration together, when loading settings, then expose the actual webhook channel and normalize the sender without leaking secrets', async () => {
+    const stored = { email: { fromEmail: 'NexaSport <sender@example.com>', fromName: 'NexaSport', smtpPassword: 'private-password' } };
+    const config = { get: vi.fn((key: string) => ({ MAIL_WEBHOOK_URL: 'https://script.google.com/macros/s/private/exec', MAIL_WEBHOOK_SECRET: 'private-secret', MAIL_HOST: 'smtp.example.com' })[key]) };
+    const service = new SettingsService(
+      { findOne: vi.fn().mockReturnValue(leanQuery(stored)) } as never,
+      {} as never, {} as never, {} as never, config as never,
+    );
+    await service.reloadCache();
+    const response = service.toSafeSystemResponse(service.getCached());
+    expect(response.email).toMatchObject({ deliveryChannel: 'WEBHOOK', deliveryConfigured: true, fromEmail: 'sender@example.com' });
+    expect(JSON.stringify(response)).not.toMatch(/private-password|private-secret|macros\/s\/private/);
+  });
+
   const adminUser = {
     id: new Types.ObjectId().toString(),
     fullName: 'Trần Chí Hào',

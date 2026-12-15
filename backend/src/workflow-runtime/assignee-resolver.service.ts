@@ -103,6 +103,16 @@ export class AssigneeResolverService {
         message: this.noApproverMessage(rule.type),
       });
     }
+    // Coordinate task assignment with account deactivation using a real write.
+    // A concurrent deactivation must retry and observe the newly assigned task.
+    const locked = await this.users.updateMany(
+      { _id: { $in: snapshots.map((assignee) => assignee.userId) }, isActive: true },
+      { $inc: { approvalAssignmentVersion: 1 } },
+      { session },
+    ).exec();
+    if (locked.matchedCount !== snapshots.length) {
+      throw new ConflictException({ code: 'APPROVER_UNAVAILABLE', message: 'Người phê duyệt đã thay đổi trạng thái. Vui lòng thử lại.' });
+    }
     return snapshots.sort((first, second) =>
       first.userId.toString().localeCompare(second.userId.toString()),
     );

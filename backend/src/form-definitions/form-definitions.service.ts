@@ -9,6 +9,7 @@ import {
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
 import { Department } from '../departments/schemas/department.schema.js';
@@ -130,6 +131,11 @@ export class FormDefinitionsService {
       data: items.map((item) => this.toResponse(item as StoredFormDefinition, actorNames, groups, requestFormIds)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
+  }
+
+  async activity(id: string, query: DefinitionActivityQueryDto) {
+    if (!await this.forms.exists({ _id: id })) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+    return this.auditLogs.findDefinitionActivity('FORM_DEFINITION', id, query);
   }
 
   async findOne(id: string) {
