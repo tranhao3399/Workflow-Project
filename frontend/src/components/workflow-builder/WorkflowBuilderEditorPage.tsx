@@ -25,8 +25,10 @@ import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 import { defaultWorkflowBpmnXml, selectionKindTitle, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
 import { WorkflowGraphCanvas, type WorkflowGraphCanvasHandle } from './WorkflowGraphCanvas'
 import { WorkflowPropertiesPanel } from './WorkflowPropertiesPanel'
+import { DefinitionChangeHistory } from '../DefinitionChangeHistory'
 
 interface WorkflowBuilderEditorPageProps {
+  currentUserId?: string
   workflowDefinitionId?: string
   initialFormDefinitionId?: string
   canViewForms: boolean
@@ -50,7 +52,7 @@ interface WorkflowDraft {
 
 const emptyReferenceData: WorkflowBuilderReferenceData = { roles: [], positions: [], departments: [], employees: [], users: [] }
 
-export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, canClonePackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
+export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, canClonePackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
   const canvasRef = useRef<WorkflowGraphCanvasHandle>(null)
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null)
   const [draft, setDraft] = useState<WorkflowDraft>(() => initialDraft(initialFormDefinitionId))
@@ -607,6 +609,7 @@ export function WorkflowBuilderEditorPage({ workflowDefinitionId, initialFormDef
         </aside>
       </div>
     </SurfaceCard>
+    {definition && <DefinitionChangeHistory key={definition.id} resourceType="WORKFLOW_DEFINITION" resourceId={definition.id} resourceName={definition.name} currentUserId={currentUserId} refreshKey={definition.updatedAt} />}
     {confirmAction === 'DELETE_NODE' && selection && (
       <ConfirmDialog
         title={selection.kind === 'SEQUENCE_FLOW' ? 'Xóa đường nối?' : 'Xóa bước khỏi sơ đồ?'}

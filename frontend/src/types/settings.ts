@@ -17,6 +17,8 @@ export interface EmailEventSettings {
 }
 
 export interface EmailSystemSettings {
+  deliveryChannel: 'WEBHOOK' | 'BREVO' | 'SMTP'
+  deliveryConfigured: boolean
   enabled: boolean
   smtpHost: string
   smtpPort: number

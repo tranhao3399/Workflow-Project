@@ -1,43 +1,27 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
-  CheckCircle2,
-  ClipboardList,
-  Clock3,
   FilePlus2,
-  FileText,
-  Inbox,
   ShieldAlert,
   ShieldCheck,
   UsersRound,
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
-import { EmptyState } from './DataStates'
+import { EmptyState, ErrorState, LoadingState } from './DataStates'
 import { RequestStatusBadge } from './StatusBadge'
 import { SurfaceCard } from './ui/SurfaceCard'
 import type {
   DashboardData,
-  DashboardEmployee,
-  DashboardMetric,
+  DashboardRequest,
+  DashboardRequestStatus,
   NavigationItem,
   NavigationKey,
 } from '../types/erp'
 import { auditModuleLabel, formatAuditSentence } from '../utils/audit-display'
-import { formatFormCategory } from '../utils/form-builder'
 import { formatDateTime } from '../utils/formatters'
-
-const metricIcons: Record<string, LucideIcon> = {
-  'pending-approvals': Inbox,
-  'overdue-approvals': Clock3,
-  'in-progress-requests': ClipboardList,
-  'revision-requests': AlertTriangle,
-  'approved-requests': CheckCircle2,
-  'attention-requests': AlertTriangle,
-  'draft-requests': FileText,
-}
+import { getDashboard } from '../services/dashboard.service'
 
 interface OverviewDashboardProps {
   data: DashboardData
@@ -46,7 +30,6 @@ interface OverviewDashboardProps {
   onCreateRequest: (formId?: string, formCode?: string) => void
   onOpenRequest: (requestId: string) => void
   onOpenApproval: (requestId: string, taskId: string) => void
-  onOpenEmployee: (employeeId: string) => void
 }
 
 interface GovernanceStatItem {
@@ -59,54 +42,46 @@ interface GovernanceStatItem {
   filter?: Record<string, string>
 }
 
-function formatGovernanceSubtitle(cardKeys: readonly string[]): string {
-  const labels = cardKeys.flatMap((key) => {
-    if (key === 'workflow') return ['vận hành quy trình']
-    if (key === 'hr') return ['tổ chức & nhân sự']
-    if (key === 'system') return ['bảo mật hệ thống']
-    return []
-  })
-  if (labels.length === 0) return 'Số liệu quản trị theo phạm vi quyền của bạn.'
-  if (labels.length === 1) return `Số liệu ${labels[0]} theo phạm vi quyền của bạn.`
-  const joined = `${labels.slice(0, -1).join(', ')} và ${labels[labels.length - 1]}`
-  return `Số liệu ${joined} theo phạm vi quyền của bạn.`
-}
-
-function MetricCard({ metric, onClick }: { metric: DashboardMetric; onClick?: () => void }) {
-  const Icon = metricIcons[metric.key] ?? ClipboardList
-  const content = <>
-    <span className={`dashboard-metric-icon dashboard-metric-icon-${metric.tone}`}><Icon size={18} aria-hidden="true" /></span>
-    <span className="dashboard-metric-copy"><span>{metric.label}</span><strong>{metric.value.toLocaleString('vi-VN')}</strong><small>{metric.description}</small></span>
-    {onClick && <ArrowRight className="dashboard-metric-arrow" size={17} aria-hidden="true" />}
-  </>
-  return onClick
-    ? <button className={`dashboard-metric-card dashboard-metric-${metric.tone}`} type="button" onClick={onClick}>{content}</button>
-    : <article className={`dashboard-metric-card dashboard-metric-${metric.tone}`}>{content}</article>
-}
-
 function SectionHeader({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
   return <div className="dashboard-section-heading"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>{action}</div>
 }
 
-function EmployeeList({ items, onOpen }: { items: DashboardEmployee[]; onOpen: (id: string) => void }) {
-  if (!items.length) return <EmptyState title="Chưa có dữ liệu nhân sự" description="Dữ liệu phù hợp sẽ xuất hiện tại đây." />
-  return <div className="dashboard-compact-list">{items.map((employee) => <button className="dashboard-person-row" type="button" key={employee.id} onClick={() => onOpen(employee.id)}>
-    <span className="dashboard-avatar" aria-hidden="true">{employee.fullName.trim().charAt(0).toLocaleUpperCase('vi-VN')}</span>
-    <span className="dashboard-row-copy"><strong>{employee.fullName}</strong><small>{employee.employeeCode} · {employee.position}</small><small>{employee.department}</small></span>
-    <ArrowRight size={16} aria-hidden="true" />
+function MyRequestsList({ data, status, onOpen }: { data: DashboardData; status: DashboardRequestStatus; onOpen: (id: string) => void }) {
+  const [retry, setRetry] = useState(0)
+  const [result, setResult] = useState<{ source: DashboardData; status: DashboardRequestStatus; retry: number; rows: DashboardRequest[]; failed: boolean } | null>(null)
+  useEffect(() => {
+    if (status === 'ALL') return
+    let current = true
+    void getDashboard(data.activeView, status).then((response) => {
+      if (current) setResult({ source: data, status, retry, rows: response.recentRequests, failed: false })
+    }).catch(() => {
+      if (current) setResult({ source: data, status, retry, rows: [], failed: true })
+    })
+    return () => { current = false }
+  }, [data, status, retry])
+  const currentResult = result?.source === data && result.status === status && result.retry === retry ? result : null
+  if (status !== 'ALL' && !currentResult) return <LoadingState />
+  if (status !== 'ALL' && currentResult?.failed) return <ErrorState onRetry={() => setRetry((value) => value + 1)} />
+  const rows = status === 'ALL' ? data.recentRequests : currentResult?.rows ?? []
+  if (!rows.length) return <EmptyState title={status === 'ALL' ? 'Chưa có phiếu gần đây' : 'Không có phiếu trong bộ lọc này'} description={status === 'ALL' ? 'Tạo phiếu để bắt đầu một quy trình nội bộ.' : 'Chọn bộ lọc khác để xem phiếu của bạn.'} />
+  return <div className="dashboard-action-list">{rows.map((request) => <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpen(request.id)}>
+    <span className="dashboard-row-copy">
+      <strong className="dashboard-request-title" title={request.title}>{request.title}</strong>
+      {request.currentStepName && <span className="dashboard-current-step" title={request.currentStepName}>{request.currentStepName}</span>}
+      <small>{request.requestNo}{!request.currentStepName && ` · Cập nhật ${formatDateTime(request.updatedAt, 'date-first')}`}</small>
+    </span>
+    <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} label={request.displayStatusLabel} /><ArrowRight size={16} aria-hidden="true" /></span>
   </button>)}</div>
 }
 
 function GovernanceCard({
   title,
-  subtitle,
   icon: Icon,
   items,
   canNavigateTo,
   onNavigate,
 }: {
   title: string
-  subtitle: string
   icon: LucideIcon
   items: GovernanceStatItem[]
   canNavigateTo: (key?: NavigationKey) => boolean
@@ -117,7 +92,6 @@ function GovernanceCard({
       <span className="dashboard-governance-icon"><Icon size={17} aria-hidden="true" /></span>
       <div>
         <h3>{title}</h3>
-        <p>{subtitle}</p>
       </div>
     </div>
     <div className="dashboard-governance-stats">
@@ -129,7 +103,7 @@ function GovernanceCard({
             {item.hint && <small>{item.hint}</small>}
           </span>
           <span className="dashboard-governance-stat-value">
-            <strong className={item.tone ? `tone-${item.tone}` : undefined}>{item.value.toLocaleString('vi-VN')}</strong>
+            <strong className={`tone-${item.value > 0 && item.tone === 'danger' ? 'danger' : 'neutral'}`}>{item.value.toLocaleString('vi-VN')}</strong>
             {clickable && <ArrowRight size={14} aria-hidden="true" />}
           </span>
         </>
@@ -148,28 +122,44 @@ export function OverviewDashboard({
   onCreateRequest,
   onOpenRequest,
   onOpenApproval,
-  onOpenEmployee,
 }: OverviewDashboardProps) {
   const [myWorkTab, setMyWorkTab] = useState<'APPROVALS' | 'REQUESTS'>('APPROVALS')
+  const [requestStatus, setRequestStatus] = useState<DashboardRequestStatus>('ALL')
+  const [overdueOnly, setOverdueOnly] = useState(false)
   const navigateToKey = (key?: NavigationKey, filter?: Record<string, string>) => {
     if (!key) return
     const item = navigationItems.find((candidate) => candidate.key === key)
     if (item) onNavigate(item, filter)
   }
   const canNavigateTo = (key?: NavigationKey) => Boolean(key && navigationItems.some((item) => item.key === key))
-  const hasPersonalSection = data.hasPersonalSection ?? (data.metrics.length > 0 || Boolean(data.profile.employeeCode))
+  const hasPersonalSection = data.activeView !== 'SYSTEM' && (data.hasPersonalSection ?? (data.metrics.length > 0 || Boolean(data.profile.employeeCode)))
   const hasApprovalScope = Boolean(data.canApprove || canNavigateTo('approval-inbox') || data.approvalQueue.length > 0)
   const activeWorkTab = hasApprovalScope ? myWorkTab : 'REQUESTS'
+  const pendingMetric = data.metrics.find((metric) => metric.key === 'pending-approvals')
+  const overdueMetric = data.metrics.find((metric) => metric.key === 'overdue-approvals')
+  const requestFilters: Array<{ status: DashboardRequestStatus; label: string; key: string }> = [
+    { status: 'REVISION_REQUESTED', label: 'Cần bổ sung', key: 'attention-requests' },
+    { status: 'IN_PROGRESS', label: 'Đang xử lý', key: 'in-progress-requests' },
+    { status: 'DRAFT', label: 'Bản nháp', key: 'draft-requests' },
+    { status: 'APPROVED', label: 'Đã phê duyệt', key: 'approved-requests' },
+  ]
+  const approvalQueue = data.approvalQueue.filter((task) => !overdueOnly || task.isOverdue).toSorted((first, second) => (
+    (first.dueAt ? Date.parse(first.dueAt) : Infinity) - (second.dueAt ? Date.parse(second.dueAt) : Infinity)
+    || Date.parse(first.assignedAt) - Date.parse(second.assignedAt)
+    || first.id.localeCompare(second.id)
+  ))
   const profileDetails = [
+    data.profile.fullName,
     data.profile.position,
-    data.profile.department,
-    data.profile.employeeCode,
   ].filter(Boolean).join(' · ')
+  const inlineRequestGovernance = hasPersonalSection && data.workflowGovernance?.canViewRequests && data.workflowGovernance.scopeLabel
+    ? data.workflowGovernance
+    : undefined
+  const compactHrSummary = inlineRequestGovernance ? data.hrSummary : undefined
 
   const governanceCards: Array<{
     key: string
     title: string
-    subtitle: string
     icon: LucideIcon
     items: GovernanceStatItem[]
   }> = []
@@ -177,7 +167,7 @@ export function OverviewDashboard({
   if (data.workflowGovernance) {
     const wf = data.workflowGovernance
     const items: GovernanceStatItem[] = []
-    if (wf.canViewRequests) {
+    if (wf.canViewRequests && !inlineRequestGovernance) {
       items.push(
         {
           key: 'wf-running',
@@ -220,28 +210,20 @@ export function OverviewDashboard({
       })
     }
     if (items.length > 0) {
-      const hasBuilders = wf.canViewForms || wf.canViewWorkflows
-      const workflowSubtitle = wf.canViewRequests && hasBuilders
-        ? 'Theo dõi phiếu toàn phạm vi và gói biểu mẫu – quy trình.'
-        : wf.canViewRequests
-          ? 'Theo dõi số lượng phiếu đang xử lý và quá hạn SLA.'
-          : 'Theo dõi số lượng biểu mẫu và quy trình đang phát hành.'
       governanceCards.push({
         key: 'workflow',
         title: 'Vận hành quy trình',
-        subtitle: workflowSubtitle,
         icon: Workflow,
         items,
       })
     }
   }
 
-  if (data.hrSummary) {
+  if (data.hrSummary && !compactHrSummary) {
     const hr = data.hrSummary
     governanceCards.push({
       key: 'hr',
       title: 'Tổ chức & Nhân sự',
-      subtitle: 'Quy mô nhân sự và cơ cấu đơn vị đang hoạt động.',
       icon: UsersRound,
       items: [
         {
@@ -306,141 +288,133 @@ export function OverviewDashboard({
       governanceCards.push({
         key: 'system',
         title: 'Hệ thống & bảo mật',
-        subtitle: 'Tài khoản truy cập, phân quyền và đăng nhập hệ thống.',
         icon: ShieldCheck,
         items,
       })
     }
   }
 
-  const recentAuditEvents = data.recentAuditEvents ?? data.securityEvents
+  const recentAuditEvents = data.recentAuditEvents ?? []
   const showRecentAuditEvents = Boolean(data.systemSummary?.canViewAudit)
-  const governanceSubtitle = formatGovernanceSubtitle(governanceCards.map((card) => card.key))
 
   return <div className="dashboard-page">
     <header className="dashboard-hero">
       <div>
-        <p className="dashboard-eyebrow">Bàn làm việc hôm nay</p>
-        <h1>Xin chào, {data.profile.fullName}</h1>
-        <p>{profileDetails || 'Theo dõi công việc, quy trình và thông tin cần ưu tiên trong ngày.'}</p>
+        <h1>Tổng quan</h1>
+        {hasPersonalSection && <p>{profileDetails}</p>}
       </div>
-      {data.canCreateRequest && (
+      {hasPersonalSection && data.canCreateRequest && (
         <div className="dashboard-hero-actions">
           <button className="primary-button dashboard-create-button" type="button" onClick={() => onCreateRequest()}>
             <FilePlus2 size={16} aria-hidden="true" />
-            <span>Tạo phiếu mới</span>
+            <span>Tạo phiếu</span>
           </button>
         </div>
       )}
     </header>
 
-    {hasPersonalSection && data.metrics.length > 0 && (
-      <section className={`dashboard-metric-grid dashboard-metric-grid-${Math.min(data.metrics.length, 4)}`} aria-label="Chỉ số cần theo dõi">
-        {data.metrics.map((metric) => (
-          <MetricCard
-            key={metric.key}
-            metric={metric}
-            onClick={canNavigateTo(metric.target) ? () => navigateToKey(metric.target, metric.filter) : undefined}
-          />
-        ))}
-      </section>
-    )}
-
     {hasPersonalSection && (
       <div className="dashboard-work-grid">
-        <SurfaceCard className="dashboard-main-card">
-          <SectionHeader
-            title="Theo dõi phiếu"
-            description={activeWorkTab === 'APPROVALS' ? 'Các phiếu đang chờ bạn phê duyệt, ưu tiên phiếu quá hạn.' : 'Các phiếu của bạn hoặc được gửi thông báo gần đây.'}
-            action={<div className="dashboard-main-actions">
-              {hasApprovalScope && (
-                <div className="dashboard-card-tabs" role="tablist" aria-label="Danh sách theo dõi phiếu">
-                  <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => setMyWorkTab('APPROVALS')}>Chờ tôi duyệt</button>
-                  <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu gần đây của tôi</button>
-                </div>
-              )}
-              {canNavigateTo(activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests') && (
-                <button
-                  className="dashboard-text-action"
-                  type="button"
-                  onClick={() => navigateToKey(
-                    activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests',
-                    activeWorkTab === 'APPROVALS' ? { scope: 'pending' } : undefined,
-                  )}
-                >
-                  Xem tất cả <ArrowRight size={14} aria-hidden="true" />
-                </button>
-              )}
+        <div className="dashboard-main-stack">
+          <SurfaceCard className="dashboard-main-card">
+            <SectionHeader
+              title={hasApprovalScope ? 'Công việc của tôi' : 'Phiếu của tôi'}
+              action={<div className="dashboard-main-actions">
+                {hasApprovalScope && (
+                  <div className="dashboard-work-tabs">
+                    <div className="dashboard-card-tabs" role="tablist" aria-label="Công việc của tôi">
+                      <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ tôi duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
+                      <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>
+                    </div>
+                    <button type="button" className={`dashboard-overdue-filter${(overdueMetric?.value ?? 0) > 0 ? ' has-overdue' : ''}`} aria-pressed={activeWorkTab === 'APPROVALS' && overdueOnly} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly((current) => activeWorkTab === 'APPROVALS' ? !current : true) }}>{overdueMetric?.value ?? 0} quá hạn</button>
+                  </div>
+                )}
+                {canNavigateTo(activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests') && (
+                  <button
+                    className="dashboard-text-action"
+                    type="button"
+                    onClick={() => navigateToKey(
+                      activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests',
+                      activeWorkTab === 'APPROVALS' ? { scope: 'pending', ...(overdueOnly ? { overdue: 'true' } : {}) } : requestStatus === 'ALL' ? undefined : { status: requestStatus },
+                    )}
+                  >
+                    Xem tất cả <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>}
+            />
+            {activeWorkTab === 'REQUESTS' && <div className="dashboard-request-filters" role="group" aria-label="Lọc phiếu của tôi">
+              <button type="button" aria-pressed={requestStatus === 'ALL'} onClick={() => setRequestStatus('ALL')}>Tất cả</button>
+              {requestFilters.filter((filter) => data.metrics.some((metric) => metric.key === filter.key)).map((filter) => <button type="button" key={filter.status} aria-pressed={requestStatus === filter.status} onClick={() => setRequestStatus(filter.status)}>{filter.label} <span>{data.metrics.find((metric) => metric.key === filter.key)?.value ?? 0}</span></button>)}
             </div>}
-          />
-          {activeWorkTab === 'APPROVALS' ? (
-            data.approvalQueue.length ? <div className="dashboard-action-list">{data.approvalQueue.map((task) => <button className="dashboard-action-row" type="button" key={task.id} onClick={() => onOpenApproval(task.requestId, task.id)}>
-              <span className="dashboard-row-copy"><span className="dashboard-code-line"><strong>{task.requestNo}</strong>{task.isOverdue && <span className="dashboard-overdue-badge">Quá hạn</span>}</span><b>{task.title}</b><small>{task.requester} · {task.department}</small><small>Bước hiện tại: {task.stepName}</small></span>
-              <span className="dashboard-row-meta">{task.dueAt ? <>Hạn {formatDateTime(task.dueAt, 'date-first')}</> : 'Không đặt hạn'}<ArrowRight size={16} aria-hidden="true" /></span>
-            </button>)}</div> : <EmptyState title="Không có phiếu nào đang chờ bạn duyệt" description="Các phiếu mới gửi tới lượt bạn xử lý sẽ xuất hiện tại đây." />
-          ) : (
-            data.recentRequests.length ? <div className="dashboard-action-list">{data.recentRequests.map((request) => {
-              const requesterPrefix = request.requester && request.requester !== data.profile.fullName
-                ? `${request.requester} · `
-                : ''
-              return <button className="dashboard-action-row" type="button" key={request.id} onClick={() => onOpenRequest(request.id)}>
-                <span className="dashboard-row-copy"><strong>{request.requestNo}</strong><b>{request.title}</b><small>{requesterPrefix}{request.currentStepName ? `Bước hiện tại: ${request.currentStepName} · ` : ''}Cập nhật {formatDateTime(request.updatedAt, 'date-first')}</small></span>
-                <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} /><ArrowRight size={16} aria-hidden="true" /></span>
-              </button>
-            })}</div> : <EmptyState title="Chưa có phiếu gần đây" description="Tạo phiếu mới để bắt đầu một quy trình nội bộ." />
+            {activeWorkTab === 'APPROVALS' ? (
+              approvalQueue.length ? <div className="dashboard-action-list">{approvalQueue.map((task) => <button className={`dashboard-action-row${task.isOverdue ? ' is-overdue' : ''}`} type="button" key={task.id} onClick={() => onOpenApproval(task.requestId, task.id)}>
+                <span className="dashboard-row-copy">
+                  <strong className="dashboard-request-title" title={task.title}>{task.title}</strong>
+                  <small>{task.requestNo} · {task.requester}</small>
+                </span>
+                <span className="dashboard-row-meta dashboard-approval-meta">
+                  <span className="dashboard-deadline-copy">
+                    {task.isOverdue
+                      ? <span className="dashboard-overdue-badge">Quá hạn</span>
+                      : <span className="dashboard-approval-state">Chờ duyệt</span>}
+                    {task.dueAt
+                      ? <time dateTime={task.dueAt} aria-label={`Hạn duyệt ${formatDateTime(task.dueAt)}`}>{formatDateTime(task.dueAt, 'date-first', ' · ')}</time>
+                      : <span>Không đặt hạn</span>}
+                  </span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </span>
+              </button>)}</div> : <EmptyState title={overdueOnly ? 'Không có phiếu quá hạn chờ bạn duyệt' : 'Không có phiếu nào đang chờ bạn duyệt'} description="Các phiếu mới gửi tới lượt bạn xử lý sẽ xuất hiện tại đây." />
+            ) : (
+              <MyRequestsList data={data} status={requestStatus} onOpen={onOpenRequest} />
+            )}
+          </SurfaceCard>
+          {inlineRequestGovernance && (
+            <SurfaceCard className="dashboard-scope-card">
+              <div className="dashboard-scope-copy">
+                <h2 title={inlineRequestGovernance.scopeDescription}>Vận hành <span className="dashboard-scope-name">{inlineRequestGovernance.scopeLabel}</span></h2>
+                <p>
+                  <span><strong>{inlineRequestGovernance.runningRequests.toLocaleString('vi-VN')}</strong> đang xử lý</span>
+                  <span aria-hidden="true"> · </span>
+                  <span className={inlineRequestGovernance.overdueSlaRequests > 0 ? 'is-overdue' : undefined}><strong>{inlineRequestGovernance.overdueSlaRequests.toLocaleString('vi-VN')}</strong> quá hạn</span>
+                </p>
+                {compactHrSummary && canNavigateTo('employees') && <button className="dashboard-text-action dashboard-scope-employees" type="button" onClick={() => navigateToKey('employees', { isActive: 'true' })}>{compactHrSummary.activeEmployees.toLocaleString('vi-VN')} nhân viên đang hoạt động <ArrowRight size={14} aria-hidden="true" /></button>}
+              </div>
+              {canNavigateTo('request-monitoring') && <button type="button" className="dashboard-text-action" onClick={() => navigateToKey('request-monitoring', { status: 'IN_PROGRESS' })}>Theo dõi phiếu <ArrowRight size={14} aria-hidden="true" /></button>}
+            </SurfaceCard>
           )}
-        </SurfaceCard>
+        </div>
 
         <div className="dashboard-side-stack">
           <SurfaceCard className="dashboard-side-card">
-            <SectionHeader title="Biểu mẫu tạo nhanh" description="Khởi tạo nhanh các biểu mẫu đang phát hành." />
+            <SectionHeader title="Biểu mẫu tạo nhanh" />
             {data.quickForms.length ? <div className="dashboard-quick-forms">{data.quickForms.map((form) => {
-              const categoryLabel = formatFormCategory(form.category)
+              const description = form.description?.trim()
+              const showDescription = description && description.toLocaleLowerCase('vi-VN') !== form.name.trim().toLocaleLowerCase('vi-VN')
               return <button type="button" key={form.id} onClick={() => onCreateRequest(form.id)}>
                 <span>
                   <span className="dashboard-quick-form-title">
                     <strong>{form.name}</strong>
-                    {categoryLabel && <span className="dashboard-quick-form-tag">{categoryLabel}</span>}
+                    {form.groupName && <span className="dashboard-quick-form-tag">{form.groupName}</span>}
                   </span>
-                  <small className="dashboard-quick-form-desc">{form.description || 'Khởi tạo phiếu mới'}</small>
+                  {showDescription && <small className="dashboard-quick-form-desc">{description}</small>}
                 </span>
                 <ArrowRight size={15} aria-hidden="true" />
               </button>
             })}</div> : <EmptyState title="Chưa có biểu mẫu khả dụng" description="Chưa có gói biểu mẫu và quy trình nào đang phát hành." />}
           </SurfaceCard>
-
-          {data.directReports.length > 0 && (
-            <SurfaceCard className="dashboard-side-card">
-              <SectionHeader
-                title="Nhân viên trực tiếp"
-                description="Nhân sự đang báo cáo trực tiếp cho bạn."
-                action={canNavigateTo('employees') ? (
-                  <button className="dashboard-text-action" type="button" onClick={() => navigateToKey('employees')}>
-                    Xem tất cả ({data.directReportsTotal ?? data.directReports.length}) <ArrowRight size={14} aria-hidden="true" />
-                  </button>
-                ) : undefined}
-              />
-              <EmployeeList items={data.directReports.slice(0, 3)} onOpen={onOpenEmployee} />
-            </SurfaceCard>
-          )}
         </div>
       </div>
     )}
 
     {(governanceCards.length > 0 || showRecentAuditEvents) && (
-      <section className="dashboard-governance-section" aria-label="Tổng quan quản trị">
-        <div className="dashboard-governance-section-title">
-          <h2>Tổng quan quản trị</h2>
-          <p>{governanceSubtitle}</p>
-        </div>
-
+      <section className="dashboard-governance-section" aria-label="Tổng quan phạm vi quản lý">
         {governanceCards.length > 0 && (
           <div className={`dashboard-governance-grid dashboard-governance-grid-${Math.min(governanceCards.length, 3)}`}>
             {governanceCards.map((card) => (
               <GovernanceCard
                 key={card.key}
                 title={card.title}
-                subtitle={card.subtitle}
                 icon={card.icon}
                 items={card.items}
                 canNavigateTo={canNavigateTo}
@@ -453,8 +427,7 @@ export function OverviewDashboard({
         {showRecentAuditEvents && (
           <SurfaceCard className="dashboard-main-card">
             <SectionHeader
-              title="Hoạt động hệ thống gần đây"
-              description="5 sự kiện mới nhất được ghi nhận trên Nhật ký hệ thống."
+              title="Hoạt động cần chú ý"
               action={canNavigateTo('audit-logs') ? (
                 <button
                   className="dashboard-text-action"
@@ -468,7 +441,7 @@ export function OverviewDashboard({
             {recentAuditEvents.length > 0 ? (
               <div className="dashboard-action-list">
                 {recentAuditEvents.slice(0, 5).map((event) => {
-                  const isFailed = event.outcome === 'FAILED'
+                  const isFailed = event.outcome !== 'SUCCESS'
                   const moduleName = event.resourceType ? auditModuleLabel(event.action, event.resourceType) : ''
                   const sentence = formatAuditSentence({
                     action: event.action,
@@ -501,7 +474,7 @@ export function OverviewDashboard({
                 })}
               </div>
             ) : (
-              <EmptyState title="Chưa có hoạt động hệ thống gần đây" description="Các thao tác tạo/phát hành quy trình, phân quyền và đăng nhập sẽ hiển thị tại đây." />
+              <EmptyState title="Chưa có hoạt động cần chú ý" description="Thay đổi phân quyền, trạng thái tài khoản, phát hành và các sự kiện lỗi sẽ xuất hiện tại đây." />
             )}
           </SurfaceCard>
         )}

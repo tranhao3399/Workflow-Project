@@ -35,6 +35,7 @@ import {
   formDefinitionSortFields,
 } from './dto/form-definition.dto.js';
 import { FormDefinitionsService } from './form-definitions.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { definitionStatuses } from './schemas/form-definition.schema.js';
 
 @Controller('form-definitions')
@@ -68,6 +69,17 @@ export class FormDefinitionsController {
   @ApiOkResponse({ type: Object })
   referenceData() {
     return this.service.referenceData();
+  }
+
+  @Get(':id/activity')
+  @RequirePermissions('FORM_BUILDER.VIEW')
+  @ApiOperation({ summary: 'Lịch sử thay đổi biểu mẫu', description: 'Yêu cầu FORM_BUILDER.VIEW. Chỉ trả lịch sử của biểu mẫu và các thao tác gói liên quan.' })
+  @ApiParam({ name: 'id', description: 'MongoDB ObjectId của biểu mẫu.' })
+  @ApiOkResponse({ description: 'Lịch sử mới nhất trước, có phân trang.', type: Object })
+  @ApiResourceNotFound()
+  @ApiValidationError()
+  activity(@Param() params: FormDefinitionIdParamDto, @Query() query: DefinitionActivityQueryDto) {
+    return this.service.activity(params.id, query);
   }
 
   @Get(':id')

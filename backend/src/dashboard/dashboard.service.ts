@@ -3,10 +3,12 @@ import { Injectable, ForbiddenException, Optional } from '@nestjs/common';
 import { Model, Types, type QueryFilter } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLog } from '../audit-logs/schemas/audit-log.schema.js';
+import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { FormDefinition } from '../form-definitions/schemas/form-definition.schema.js';
+import { FormGroup } from '../form-definitions/schemas/form-group.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { Request } from '../requests/schemas/request.schema.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
@@ -26,7 +28,7 @@ import {
 } from '../requests/form-access-scope.helper.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
-import type { DashboardView } from './dto/dashboard-query.dto.js';
+import type { DashboardRequestStatus, DashboardView } from './dto/dashboard-query.dto.js';
 
 type DashboardTone = 'neutral' | 'warning' | 'success' | 'danger';
 
@@ -41,6 +43,8 @@ export interface DashboardMetric {
 }
 
 export interface DashboardWorkflowGovernance {
+  scopeLabel: string;
+  scopeDescription?: string;
   canViewRequests: boolean;
   runningRequests: number;
   overdueSlaRequests: number;
@@ -88,6 +92,15 @@ const hasAnyPermission = (
   expected: readonly string[],
 ) => expected.some((permission) => permissions.has(permission));
 
+const attentionAuditActions = [
+  'ROLE.CREATED', 'ROLE.UPDATED', 'ROLE.PERMISSIONS_UPDATED', 'ROLE.STATUS_CHANGED', 'ROLE.DELETED',
+  'USER.ROLES_ADDED', 'USER.ROLES_REMOVED', 'USER.PASSWORD_CHANGED', 'USER.PASSWORD_RESET',
+  'USER.LOGIN_LOCKED', 'AUTH.PASSWORD_RESET_SUCCEEDED',
+  'DEFINITION_PACKAGE.PUBLISHED', 'DEFINITION_PACKAGE.DEACTIVATED',
+  'DEFINITION_PACKAGE.REACTIVATED', 'DEFINITION_PACKAGE.ARCHIVED',
+  'FORM.PUBLISHED', 'FORM.REVERTED_TO_DRAFT', 'WORKFLOW.PUBLISHED', 'WORKFLOW.REVERTED_TO_DRAFT',
+];
+
 @Injectable()
 export class DashboardService {
   constructor(
@@ -109,6 +122,7 @@ export class DashboardService {
     user: SafeUser,
     permissionKeys: readonly string[],
     requestedView?: DashboardView,
+    requestStatus: DashboardRequestStatus = 'ALL',
   ) {
     const permissions = new Set(permissionKeys);
     const availableViews = this.availableViews(user, permissions);
@@ -143,7 +157,7 @@ export class DashboardService {
 
     const [personal, governance] = await Promise.all([
       hasPersonalSection
-        ? this.myWorkDashboard(user, permissions, actorScopeProfile)
+        ? this.myWorkDashboard(user, permissions, actorScopeProfile, requestStatus)
         : Promise.resolve({
             scopeLabel: 'Toàn hệ thống',
             metrics: [] as DashboardMetric[],
@@ -153,7 +167,6 @@ export class DashboardService {
             directReports: [],
             directReportsTotal: 0,
             recentEmployees: [],
-            securityEvents: [],
             recentAuditEvents: [],
             workspaceModules: [],
             analytics: [],
@@ -222,18 +235,13 @@ export class DashboardService {
     user: SafeUser,
     permissions: ReadonlySet<string>,
     actorProfile?: FormAccessActorProfile,
+    requestStatus: DashboardRequestStatus = 'ALL',
   ) {
     const userObjectId = new Types.ObjectId(user.id);
     const canViewOwnRequests = Boolean(user.employeeId);
     const canViewApprovals = Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION));
     const now = new Date();
     const ownRequestFilter: QueryFilter<Request> = { requesterUserId: userObjectId };
-    const visibleRequestFilter: QueryFilter<Request> = {
-      $or: [
-        { requesterUserId: userObjectId },
-        { notifiedUserIds: userObjectId, status: { $ne: 'DRAFT' } },
-      ],
-    };
 
     const [
       pendingApprovals,
@@ -267,15 +275,14 @@ export class DashboardService {
         ? this.requests.countDocuments({ ...ownRequestFilter, status: 'DRAFT' }).exec()
         : 0,
       canViewOwnRequests
-        ? this.requests.find(visibleRequestFilter).sort({ updatedAt: -1 }).limit(5).lean().exec()
+        ? requestStatus !== 'ALL'
+          ? this.requests.find({ ...ownRequestFilter, status: requestStatus }).sort({ updatedAt: -1, _id: -1 }).limit(5).lean().exec()
+          : canViewApprovals
+            ? this.requests.find(ownRequestFilter).sort({ updatedAt: -1, _id: -1 }).limit(5).lean().exec()
+            : this.prioritizedOwnRequests(userObjectId)
         : [],
       canViewApprovals
-        ? this.approvalTasks
-            .find({ assigneeUserId: userObjectId, status: 'PENDING' })
-            .sort({ dueAt: 1, assignedAt: 1 })
-            .limit(5)
-            .lean()
-            .exec()
+        ? this.pendingApprovalRows(userObjectId)
         : [],
       canViewOwnRequests ? this.quickForms(actorProfile) : [],
       user.employeeId
@@ -325,7 +332,7 @@ export class DashboardService {
           },
           {
             key: 'in-progress-requests',
-            label: 'Phiếu đang xử lý',
+            label: 'Phiếu của tôi đang xử lý',
             value: inProgressRequests,
             description: 'Phiếu của bạn đang chạy quy trình.',
             tone: 'neutral',
@@ -334,41 +341,32 @@ export class DashboardService {
           },
           {
             key: 'attention-requests',
-            label: 'Cần bổ sung',
+            label: 'Phiếu của tôi cần bổ sung',
             value: revisionRequests,
             description: 'Phiếu đang chờ bạn bổ sung.',
-            tone: revisionRequests ? 'danger' : 'neutral',
+            tone: revisionRequests ? 'warning' : 'neutral',
             target: 'my-requests',
             filter: { status: 'REVISION_REQUESTED' },
           },
         ]
       : [
           {
-            key: 'in-progress-requests',
-            label: 'Phiếu đang xử lý',
-            value: inProgressRequests,
-            description: 'Phiếu của bạn đang chạy quy trình.',
-            tone: inProgressRequests ? 'warning' : 'neutral',
-            target: 'my-requests',
-            filter: { status: 'IN_PROGRESS' },
-          },
-          {
-            key: 'approved-requests',
-            label: 'Đã được phê duyệt',
-            value: approvedRequests,
-            description: 'Phiếu đã hoàn tất phê duyệt.',
-            tone: 'success',
-            target: 'my-requests',
-            filter: { status: 'APPROVED' },
-          },
-          {
             key: 'attention-requests',
             label: 'Cần bổ sung',
             value: revisionRequests,
             description: 'Phiếu đang chờ bạn bổ sung.',
-            tone: revisionRequests ? 'danger' : 'neutral',
+            tone: revisionRequests ? 'warning' : 'neutral',
             target: 'my-requests',
             filter: { status: 'REVISION_REQUESTED' },
+          },
+          {
+            key: 'in-progress-requests',
+            label: 'Đang xử lý',
+            value: inProgressRequests,
+            description: 'Phiếu của bạn đang chạy quy trình.',
+            tone: 'neutral',
+            target: 'my-requests',
+            filter: { status: 'IN_PROGRESS' },
           },
           {
             key: 'draft-requests',
@@ -378,6 +376,15 @@ export class DashboardService {
             tone: 'neutral',
             target: 'my-requests',
             filter: { status: 'DRAFT' },
+          },
+          {
+            key: 'approved-requests',
+            label: 'Đã phê duyệt',
+            value: approvedRequests,
+            description: 'Phiếu đã hoàn tất phê duyệt.',
+            tone: approvedRequests ? 'success' : 'neutral',
+            target: 'my-requests',
+            filter: { status: 'APPROVED' },
           },
         ];
 
@@ -407,11 +414,24 @@ export class DashboardService {
       directReports: await this.employeeItems(directReports),
       directReportsTotal,
       recentEmployees: [],
-      securityEvents: [],
       recentAuditEvents: [],
       workspaceModules: [],
       analytics: [],
     };
+  }
+
+  private async pendingApprovalRows(userId: Types.ObjectId) {
+    const filter = { assigneeUserId: userId, status: 'PENDING' as const };
+    const scheduled = await this.approvalTasks
+      .find({ ...filter, dueAt: { $ne: null } })
+      .sort({ dueAt: 1, assignedAt: 1, _id: 1 })
+      .limit(5).lean().exec();
+    if (scheduled.length === 5) return scheduled;
+    const undated = await this.approvalTasks
+      .find({ ...filter, dueAt: null })
+      .sort({ assignedAt: 1, _id: 1 })
+      .limit(5 - scheduled.length).lean().exec();
+    return [...scheduled, ...undated];
   }
 
   private async governanceSections(
@@ -422,30 +442,7 @@ export class DashboardService {
     hrSummary?: DashboardHrSummary;
     systemSummary?: DashboardSystemSummary;
     recentAuditEvents: DashboardAuditEvent[];
-    securityEvents: DashboardAuditEvent[];
   }> {
-    const roleKeys = new Set(
-      [user.role, ...(user.roles ?? [])]
-        .filter((role): role is string => typeof role === 'string' && role.trim().length > 0)
-        .map((role) => role.trim().toUpperCase()),
-    );
-    const isAdmin = roleKeys.has('ADMIN');
-    const isDirector = !isAdmin && (roleKeys.has('DIRECTOR') || roleKeys.has('CEO'));
-    const hasAdminSystemAccess = hasAnyPermission(permissions, [
-      'USER.VIEW',
-      'ROLE.VIEW',
-      'AUDIT_LOG.VIEW',
-      'WORKSPACE_MODULE.VIEW',
-      'FORM_BUILDER.VIEW',
-      'WORKFLOW_BUILDER.VIEW',
-    ]);
-    if (!isAdmin && !isDirector && !hasAdminSystemAccess) {
-      return {
-        recentAuditEvents: [],
-        securityEvents: [],
-      };
-    }
-
     const canViewManagedRequests =
       Boolean(user.hasManagedScope) || permissions.has('REQUESTS.VIEW_ALL');
     const canViewForms = permissions.has('FORM_BUILDER.VIEW');
@@ -453,9 +450,9 @@ export class DashboardService {
     const hasWorkflowGovernance =
       canViewManagedRequests || canViewForms || canViewWorkflows;
     const canViewEmployees = permissions.has('EMPLOYEE.VIEW');
-    const canViewUsers = isAdmin && permissions.has('USER.VIEW');
-    const canViewRoles = isAdmin && permissions.has('ROLE.VIEW');
-    const canViewAudit = (isAdmin || !isDirector) && permissions.has('AUDIT_LOG.VIEW');
+    const canViewUsers = permissions.has('USER.VIEW');
+    const canViewRoles = permissions.has('ROLE.VIEW');
+    const canViewAudit = permissions.has('AUDIT_LOG.VIEW');
 
     const [workflowGovernance, hrSummary, systemResult] = await Promise.all([
       hasWorkflowGovernance
@@ -470,7 +467,7 @@ export class DashboardService {
       canViewEmployees ? this.hrSummarySection(user.id) : Promise.resolve(undefined),
       canViewUsers || canViewRoles || canViewAudit
         ? this.systemSummarySection(canViewUsers, canViewRoles, canViewAudit)
-        : Promise.resolve({ systemSummary: undefined, recentAuditEvents: [], securityEvents: [] }),
+        : Promise.resolve({ systemSummary: undefined, recentAuditEvents: [] }),
     ]);
 
     return {
@@ -478,7 +475,6 @@ export class DashboardService {
       ...(hrSummary ? { hrSummary } : {}),
       ...(systemResult.systemSummary ? { systemSummary: systemResult.systemSummary } : {}),
       recentAuditEvents: systemResult.recentAuditEvents,
-      securityEvents: systemResult.securityEvents,
     };
   }
 
@@ -495,6 +491,9 @@ export class DashboardService {
       : hasViewAllRequests
         ? {}
         : await this.organizationScope.managedRequestFilter(userId);
+    const requestScope = canViewRequests
+      ? await this.requestScopeLabel(userId, hasViewAllRequests)
+      : { scopeLabel: 'Toàn hệ thống' };
 
     const [
       inProgressRequestRows,
@@ -529,6 +528,7 @@ export class DashboardService {
         : [];
 
     return {
+      ...requestScope,
       canViewRequests,
       runningRequests: inProgressIds.length,
       overdueSlaRequests: overdueRequestIds.length,
@@ -539,6 +539,24 @@ export class DashboardService {
       publishedWorkflows,
       draftWorkflows,
     };
+  }
+
+  private async requestScopeLabel(userId: string, hasViewAll: boolean) {
+    if (hasViewAll) return { scopeLabel: 'Toàn hệ thống' };
+    const scope = await this.organizationScope.resolve(userId, 'request');
+    if (scope.fullAccess) return { scopeLabel: 'Toàn hệ thống' };
+    const rootIds = scope.managedRootDepartmentIds ?? [];
+    const roots = rootIds.length
+      ? await this.departments.find({ _id: { $in: rootIds } }).select({ name: 1 }).sort({ name: 1 }).lean().exec()
+      : [];
+    const names = roots.map((unit) => unit.name).filter(Boolean);
+    if (names.length) {
+      return {
+        scopeLabel: names.join(', '),
+        scopeDescription: 'Bao gồm đơn vị trực thuộc và nhân viên thuộc tuyến quản lý theo phân quyền.',
+      };
+    }
+    return { scopeLabel: scope.directReportEmployeeIds?.length ? 'Nhân viên thuộc tuyến quản lý' : 'Chưa có phạm vi quản lý phiếu' };
   }
 
   private async hrSummarySection(userId: string): Promise<DashboardHrSummary> {
@@ -575,7 +593,7 @@ export class DashboardService {
   ) {
     const since24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const [activeUsers, activeRoles, failedLogins24h, rawAuditEvents, rawSecurityEvents] =
+    const [activeUsers, activeRoles, failedLogins24h, rawAuditEvents] =
       await Promise.all([
         canViewUsers ? this.users.countDocuments({ isActive: true }).exec() : 0,
         canViewRoles && typeof this.roles?.countDocuments === 'function'
@@ -591,16 +609,16 @@ export class DashboardService {
           : 0,
         canViewAudit
           ? this.auditLogs
-              .find({})
-              .sort({ occurredAt: -1 })
-              .limit(5)
-              .lean()
-              .exec()
-          : [],
-        canViewAudit
-          ? this.auditLogs
-              .find({ action: { $regex: /^(AUTH|USER|ROLE)\./ } })
-              .sort({ occurredAt: -1 })
+              .find({ $or: [
+                { outcome: { $in: [AuditOutcome.FAILED, AuditOutcome.DENIED] } },
+                { action: { $in: attentionAuditActions } },
+                { action: { $in: ['USER.STATUS_CHANGED', 'USER.UPDATED'] }, 'changes.after.isActive': false },
+                { action: 'USER.UPDATED', $expr: { $or: [
+                  { $ne: [{ $ifNull: ['$changes.before.roleIds', []] }, { $ifNull: ['$changes.after.roleIds', []] }] },
+                  { $ne: [{ $ifNull: ['$changes.before.role', null] }, { $ifNull: ['$changes.after.role', null] }] },
+                ] } },
+              ] })
+              .sort({ occurredAt: -1, _id: -1 })
               .limit(5)
               .lean()
               .exec()
@@ -640,7 +658,6 @@ export class DashboardService {
         failedLogins24h,
       },
       recentAuditEvents: rawAuditEvents.map(mapEvent),
-      securityEvents: rawSecurityEvents.map(mapEvent),
     };
   }
 
@@ -668,7 +685,8 @@ export class DashboardService {
           }] : []),
         ],
       })
-      .select({ code: 1, name: 1, description: 1, category: 1, settings: 1, updatedAt: 1 })
+      .select({ code: 1, name: 1, description: 1, category: 1, groupId: 1, settings: 1, updatedAt: 1 })
+      .populate<{ groupId: Pick<FormGroup, 'name'> | null }>('groupId', 'name')
       .sort({ updatedAt: -1 })
       .limit(6)
       .lean()
@@ -681,7 +699,25 @@ export class DashboardService {
         name: form.name,
         ...(form.description ? { description: form.description } : {}),
         category: form.category,
+        ...(form.groupId ? { groupName: form.groupId.name } : {}),
       }));
+  }
+
+  private prioritizedOwnRequests(userId: Types.ObjectId) {
+    // Rank the entire personal queue before limiting it: an older revision must
+    // not disappear behind five recently updated, completed requests.
+    const priorityStatuses = ['REVISION_REQUESTED', 'DRAFT', 'IN_PROGRESS'];
+    return this.requests.aggregate<Request & { _id: Types.ObjectId }>([
+      { $match: { requesterUserId: userId } },
+      { $set: { dashboardPriority: { $cond: [
+        { $in: ['$status', priorityStatuses] },
+        { $indexOfArray: [priorityStatuses, '$status'] },
+        priorityStatuses.length,
+      ] } } },
+      { $sort: { dashboardPriority: 1, updatedAt: -1, _id: -1 } },
+      { $limit: 5 },
+      { $unset: 'dashboardPriority' },
+    ]).exec();
   }
 
   private requestItem(

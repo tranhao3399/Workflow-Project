@@ -24,16 +24,16 @@ export function formatDate(value: string | Date): string {
   }).format(date)
 }
 
-export function formatDateTime(value: string | Date, order: 'time-first' | 'date-first' = 'date-first'): string {
+export function formatDateTime(value: string | Date, order: 'time-first' | 'date-first' = 'date-first', separator = ' '): string {
   const date = new Date(value)
   const time = new Intl.DateTimeFormat('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date)
   if (order === 'date-first') {
-    return `${formatDate(date)} ${time}`
+    return `${formatDate(date)}${separator}${time}`
   }
-  return `${time} ${formatDate(date)}`
+  return `${time}${separator}${formatDate(date)}`
 }
 
 export function formatFormDateValue(value: unknown, includeTime: boolean): string {

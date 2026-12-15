@@ -67,8 +67,8 @@ export class RequestsController {
   @ApiOkResponse({ description: 'Danh sách có phân trang.', type: Object })
   @ApiQuery({ name: 'statusGroup', required: false, enum: requestStatusGroups })
   @ApiValidationError()
-  findAll(@Query() query: ListRequestsDto) {
-    return this.service.findAll(query);
+  findAll(@Req() request: RequestWithContext, @Query() query: ListRequestsDto) {
+    return this.service.findAll(this.userId(request), query);
   }
 
   @Get()

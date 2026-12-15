@@ -396,12 +396,11 @@ export class DepartmentsService {
     const name = input.name.trim();
     const nameNormalized = normalizeSearchText(name);
     const existing = await this.departments
-      .findOne({ $or: [{ code }, { nameNormalized }] })
+      .findOne({ code })
       .select({ code: 1 })
       .lean()
       .exec();
-    if (existing)
-      throw this.duplicateField(existing.code === code ? 'code' : 'name');
+    if (existing) throw this.duplicateCode();
     const positionIds = [...new Set(input.positionIds ?? [])];
     const activePositions = positionIds.length
       ? await this.positions
@@ -463,11 +462,7 @@ export class DepartmentsService {
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
-        const field =
-          error.keyPattern?.nameNormalized || error.keyValue?.nameNormalized
-            ? 'name'
-            : 'code';
-        throw this.duplicateField(field);
+        throw this.duplicateCode();
       }
       throw error;
     }
@@ -669,11 +664,7 @@ export class DepartmentsService {
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
-        const field =
-          error.keyPattern?.nameNormalized || error.keyValue?.nameNormalized
-            ? 'name'
-            : 'code';
-        throw this.duplicateField(field);
+        throw this.duplicateCode();
       }
       throw error;
     }
@@ -932,13 +923,10 @@ export class DepartmentsService {
     });
   }
 
-  private duplicateField(field: 'code' | 'name') {
+  private duplicateCode() {
     return new ConflictException({
-      message:
-        field === 'code'
-          ? 'Mã phòng ban đã tồn tại.'
-          : 'Tên phòng ban đã tồn tại.',
-      field,
+      message: 'Mã phòng ban đã tồn tại.',
+      field: 'code',
     });
   }
 }

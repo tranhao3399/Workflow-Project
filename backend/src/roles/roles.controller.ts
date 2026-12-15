@@ -45,7 +45,7 @@ export class RolesController {
   @ApiOperation({ summary: 'Tạo vai trò', description: 'Yêu cầu quyền: ROLE.CREATE. permissionKeys được kiểm tra theo Permission Registry; backend tự thêm <MODULE>.VIEW khi cần.' })
   @ApiBody({ type: CreateRoleDto })
   @ApiCreatedResponse({ description: 'Tạo vai trò thành công.', type: RoleDataResponseDto })
-  @ApiResourceConflict('Mã hoặc tên vai trò đã tồn tại.')
+  @ApiResourceConflict('Mã vai trò đã tồn tại.')
   @ApiValidationError()
   async create(@Req() request: RequestWithContext, @Body() input: CreateRoleDto) { return dataResponse(await this.service.create(request, input)); }
 

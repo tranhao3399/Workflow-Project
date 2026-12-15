@@ -108,6 +108,7 @@ import { UppercaseCodeInput } from '../ui/UppercaseCodeInput';
 import { FormFieldProperties } from './FormFieldProperties';
 import { FormBuilderRequestPreview } from './FormBuilderRequestPreview';
 import { FormGroupFormModal } from './FormGroupFormModal';
+import { DefinitionChangeHistory } from '../DefinitionChangeHistory';
 
 interface FormBuilderEditorPageProps {
   formDefinitionId?: string;
@@ -2539,6 +2540,8 @@ export function FormBuilderEditorPage({
           </div>
         )}
       </SurfaceCard>
+
+      {definition && <DefinitionChangeHistory key={definition.id} resourceType="FORM_DEFINITION" resourceId={definition.id} resourceName={definition.name} currentUserId={currentUser?.id} refreshKey={definition.updatedAt} />}
 
       {confirmation === 'DELETE' && (
         <ConfirmDialog

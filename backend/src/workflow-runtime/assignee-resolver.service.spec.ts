@@ -56,7 +56,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     };
     const users = { find: vi.fn().mockReturnValue(query([managerUser])) };
     const service = new AssigneeResolverService(
-      users as never,
+      withUserLock(users as never) as never,
       employees as never,
       {} as never,
       departments as never,
@@ -100,7 +100,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     };
     const users = { find: vi.fn().mockReturnValue(query([storeManagerUser])) };
     const service = new AssigneeResolverService(
-      users as never,
+      withUserLock(users as never) as never,
       employees as never,
       {} as never,
       departments as never,
@@ -153,7 +153,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       find: vi.fn().mockReturnValue(query([departmentManagerUser])),
     };
     const service = new AssigneeResolverService(
-      users as never,
+      withUserLock(users as never) as never,
       employees as never,
       {} as never,
       departments as never,
@@ -222,7 +222,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     };
     const users = { find: vi.fn().mockReturnValue(query([directorUser])) };
     const service = new AssigneeResolverService(
-      users as never,
+      withUserLock(users as never) as never,
       employees as never,
       {} as never,
       departments as never,
@@ -247,7 +247,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
 
   it('given a requester without a functional department, when the functional-department-manager rule is resolved, then a specific business error is returned', async () => {
     const service = new AssigneeResolverService(
-      {} as never,
+      withUserLock({} as never) as never,
       {} as never,
       {} as never,
       {} as never,
@@ -281,7 +281,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       ),
     };
     const service = new AssigneeResolverService(
-      {} as never,
+      withUserLock({} as never) as never,
       {} as never,
       {} as never,
       departments as never,
@@ -340,7 +340,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     };
 
     const service = new AssigneeResolverService(
-      users as never,
+      withUserLock(users as never) as never,
       employees as never,
       roles as never,
       departments as never,
@@ -369,7 +369,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     const roles = { find: vi.fn().mockReturnValue(query([{ _id: roleId }])) };
     const employees = { find: vi.fn().mockReturnValue(query([])) };
     const service = new AssigneeResolverService(
-      {} as never,
+      withUserLock({} as never) as never,
       employees as never,
       roles as never,
       {} as never,
@@ -394,3 +394,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     });
   });
 });
+
+function withUserLock(users: object) {
+  return { ...users, updateMany: vi.fn((filter: { _id: { $in: unknown[] } }) => query({ matchedCount: filter._id.$in.length })) };
+}

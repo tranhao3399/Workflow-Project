@@ -9,6 +9,7 @@ import type {
 } from '../types/settings'
 import type { DashboardView } from '../types/erp'
 import { apiClient } from './api-client'
+import { configurePasswordPolicy } from '../utils/password-policy'
 
 export interface UpdateSystemSettingsInput {
   general?: Partial<Pick<GeneralSystemSettings, 'companyName' | 'systemName' | 'companyTagline' | 'supportEmail' | 'dateFormat'>>
@@ -36,8 +37,10 @@ export interface UpdatePersonalPreferencesInput {
   }
 }
 
-export function getPublicSettings(): Promise<PublicSystemSettings> {
-  return apiClient<PublicSystemSettings>('/settings/public')
+export async function getPublicSettings(): Promise<PublicSystemSettings> {
+  const settings = await apiClient<PublicSystemSettings>('/settings/public')
+  configurePasswordPolicy(settings.security)
+  return settings
 }
 
 export function getMySettings(): Promise<MySettingsBundle> {
@@ -63,11 +66,13 @@ export function revokeSession(sessionId: string): Promise<{ revoked: boolean }> 
   })
 }
 
-export function updateSystemSettings(input: UpdateSystemSettingsInput): Promise<SystemSettings> {
-  return apiClient<SystemSettings>('/settings/system', {
+export async function updateSystemSettings(input: UpdateSystemSettingsInput): Promise<SystemSettings> {
+  const settings = await apiClient<SystemSettings>('/settings/system', {
     method: 'PATCH',
     body: JSON.stringify(input),
   })
+  configurePasswordPolicy(settings.security)
+  return settings
 }
 
 export function sendTestSystemEmail(recipientEmail: string): Promise<{ sent: boolean; message: string }> {

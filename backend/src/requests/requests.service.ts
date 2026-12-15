@@ -51,6 +51,7 @@ import { RequestDraftMigrationService } from './request-draft-migration.service.
 import { RequestNumberService } from './request-number.service.js';
 import { RequestQueryService } from './request-query.service.js';
 import { RequestSnapshotFactory } from './request-snapshot.factory.js';
+import { hasRevisionRoutingChanged } from './revision-routing.helper.js';
 import type { StoredRequest } from './request.types.js';
 import {
   Request,
@@ -100,8 +101,8 @@ export class RequestsService {
     return this.queryService.findOwn(userId, query);
   }
 
-  findAll(query: ListRequestsDto) {
-    return this.queryService.findAll(query);
+  findAll(userId: string, query: ListRequestsDto) {
+    return this.queryService.findAll(userId, query);
   }
 
   findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
@@ -556,7 +557,7 @@ export class RequestsService {
         | { steps?: unknown; startStepKey?: unknown }
         | undefined;
       const workflowSteps = workflowSnapshot?.steps;
-      const leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps, {
+      let leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps, {
         formData: request.formData,
         requesterSnapshot: request.requesterSnapshot,
         startStepKey: workflowSnapshot?.startStepKey,
@@ -583,31 +584,43 @@ export class RequestsService {
         });
       }
       await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields }, session);
+      leaveConfig = extractEffectiveLeaveDeductionConfig(formSnapshot.settings, workflowSteps, {
+        formData: request.formData,
+        requesterSnapshot: request.requesterSnapshot,
+        startStepKey: workflowSnapshot?.startStepKey,
+      });
+      const appliedDeduction = request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt
+        ? request.leaveDeductionApplied
+        : undefined;
       if (actor) {
         this.assertLeaveBalanceSufficient(
           formSnapshot.settings,
           workflowSteps,
           request.formData,
-          actor.autoFillProfile,
           {
-            requesterSnapshot: actor.requesterSnapshot,
+            ...actor.autoFillProfile,
+            availableAnnualLeaveDays: roundLeaveDays(
+              (actor.autoFillProfile.availableAnnualLeaveDays ?? 0) + (appliedDeduction?.days ?? 0),
+            ),
+          },
+          {
+            requesterSnapshot: request.requesterSnapshot,
             startStepKey: workflowSnapshot?.startStepKey,
           },
         );
       }
-      if (request.leaveDeductionApplied && !request.leaveDeductionApplied.refundedAt) {
-        const nextDays = extractLeaveDaysFromFormData(
-          request.formData,
-          request.leaveDeductionApplied.fieldKey,
-        );
+      if (appliedDeduction) {
+        const nextDays = leaveConfig?.enabled
+          ? extractLeaveDaysFromFormData(request.formData, leaveConfig.fieldKey)
+          : 0;
         if (nextDays === undefined || nextDays < 0) {
           throw new BadRequestException({
             code: 'INVALID_LEAVE_DAYS',
             message: 'Số ngày nghỉ phép không hợp lệ.',
-            field: request.leaveDeductionApplied.fieldKey,
+            field: leaveConfig?.fieldKey,
           });
         }
-        const delta = roundLeaveDays(nextDays - request.leaveDeductionApplied.days);
+        const delta = roundLeaveDays(nextDays - appliedDeduction.days);
         if (delta !== 0) {
           const updatedEmployee = await this.employees
             .findOneAndUpdate(
@@ -626,15 +639,23 @@ export class RequestsService {
               message: 'Số ngày phép năm còn lại không đủ cho phần điều chỉnh tăng thêm.',
             });
           }
-          request.leaveDeductionApplied = {
-            ...request.leaveDeductionApplied,
-            days: nextDays,
-            deductedAt: new Date(),
-          };
-          request.markModified('leaveDeductionApplied');
         }
+        request.leaveDeductionApplied = nextDays > 0
+          ? {
+              ...appliedDeduction,
+              fieldKey: leaveConfig!.fieldKey!,
+              days: nextDays,
+              ...(delta !== 0 ? { deductedAt: new Date() } : {}),
+            }
+          : { ...appliedDeduction, refundedAt: new Date() };
+        request.markModified('leaveDeductionApplied');
       }
-      const resumeStepKey = request.currentStepKey;
+      const routingChanged = hasRevisionRoutingChanged(
+        request.workflowSnapshot, request.revisionRoutingData, request.formData,
+      );
+      const resumeStepKey = routingChanged && typeof workflowSnapshot?.startStepKey === 'string'
+        ? workflowSnapshot.startStepKey
+        : request.currentStepKey;
       const nextStepRunNo = (request.currentStepRunNo ?? 0) + 1;
       if (!resumeStepKey) {
         throw new ConflictException({
@@ -645,6 +666,7 @@ export class RequestsService {
 
       const resubmittedAt = new Date();
       request.status = 'IN_PROGRESS';
+      request.revisionRoutingData = undefined;
       request.revisionRound += 1;
       request.updatedBy = new Types.ObjectId(userId);
       await this.workflowHistory.record(request, {
@@ -653,7 +675,7 @@ export class RequestsService {
         action: 'RESUBMITTED',
         fromStatus: 'REVISION_REQUESTED',
         toStatus: 'IN_PROGRESS',
-        metadata: { revisionRound: request.revisionRound },
+        metadata: { revisionRound: request.revisionRound, routingRestarted: routingChanged },
       }, session);
       const runtimeResult = await this.runtime.advance(request, resumeStepKey, session);
       const notificationStepKey = runtimeResult.currentStepKey ?? resumeStepKey;

@@ -56,7 +56,7 @@ export class FormGroupsService {
       await this.record(request, 'FORM_GROUP.CREATED', 'Đã tạo nhóm biểu mẫu.', group, undefined, this.auditView(group));
       return this.toResponse(group, 0);
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateError(error);
+      if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
       throw error;
     }
   }
@@ -77,7 +77,7 @@ export class FormGroupsService {
     try {
       await current.save();
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateError(error);
+      if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
       throw error;
     }
     const formCount = (await this.forms.distinct('code', { groupId: current._id })).length;
@@ -135,13 +135,8 @@ export class FormGroupsService {
     return new Types.ObjectId(id);
   }
 
-  private duplicateError(error: unknown): ConflictException {
-    const keyPattern = typeof error === 'object' && error !== null && 'keyPattern' in error
-      ? (error as { keyPattern?: Record<string, unknown> }).keyPattern
-      : undefined;
-    return keyPattern?.nameNormalized
-      ? new ConflictException({ field: 'name', message: 'Tên nhóm biểu mẫu đã tồn tại.' })
-      : new ConflictException({ field: 'code', message: 'Mã nhóm biểu mẫu đã tồn tại.' });
+  private duplicateCode(): ConflictException {
+    return new ConflictException({ field: 'code', message: 'Mã nhóm biểu mẫu đã tồn tại.' });
   }
 
   private auditView(group: FormGroupDocument): Record<string, unknown> {

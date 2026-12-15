@@ -5,7 +5,7 @@ export type RoleDocument = HydratedDocument<Role>;
 export class Role {
   @Prop({ required: true, unique: true, trim: true, uppercase: true, match: /^[A-Z][A-Z0-9_]*$/, index: true }) key: string;
   @Prop({ required: true, trim: true, maxlength: 100 }) name: string;
-  @Prop({ required: true, unique: true, trim: true, maxlength: 100, select: false }) nameNormalized: string;
+  @Prop({ required: true, index: true, trim: true, maxlength: 100, select: false }) nameNormalized: string;
   @Prop({ required: false, trim: true, maxlength: 500 }) description?: string;
   @Prop({ type: [String], default: [] }) permissionKeys: string[];
   @Prop({ required: true, default: false }) isSystem: boolean;

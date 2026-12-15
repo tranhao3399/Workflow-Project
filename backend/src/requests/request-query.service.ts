@@ -248,8 +248,13 @@ export class RequestQueryService {
     });
   }
 
-  findAll(query: ListRequestsDto) {
-    return this.list(query, {});
+  findAll(userId: string, query: ListRequestsDto) {
+    return this.list(query, {
+      $or: [
+        { status: { $ne: 'DRAFT' } },
+        { requesterUserId: new Types.ObjectId(userId) },
+      ],
+    });
   }
 
   async findManaged(userId: string, query: ListRequestsDto, permissionKeys: readonly string[] = []) {
@@ -461,7 +466,7 @@ export class RequestQueryService {
   async history(userId: string, id: string, permissionKeys: readonly string[]) {
     const request = await this.requests
       .findById(id)
-      .select({ requesterUserId: 1, requesterEmployeeId: 1, requesterSnapshot: 1, notifiedUserIds: 1 })
+      .select({ requesterUserId: 1, requesterEmployeeId: 1, requesterSnapshot: 1, notifiedUserIds: 1, status: 1 })
       .lean()
       .exec();
     if (!request) throw this.accessPolicy.notFound();

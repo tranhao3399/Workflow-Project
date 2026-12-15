@@ -2,6 +2,76 @@ import { ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import { RequestQueryService } from './request-query.service.js';
+import { RequestAccessPolicy } from './request-access.policy.js';
+
+describe('RequestQueryService draft history privacy', () => {
+  function setup(status: 'DRAFT' | 'IN_PROGRESS' = 'DRAFT') {
+    const owner = new Types.ObjectId();
+    const record = { _id: new Types.ObjectId(), requesterUserId: owner, requesterSnapshot: { departmentId: new Types.ObjectId() }, status };
+    const read = {
+      select: vi.fn().mockImplementation((projection: Record<string, number>) => ({
+        lean: () => ({ exec: async () => Object.fromEntries(Object.entries(record).filter(([key]) => key === '_id' || projection[key])) }),
+      })),
+    };
+    const requests = { findById: vi.fn().mockReturnValue(read) };
+    const history = [{ action: 'CREATED', comment: 'Draft history' }];
+    const histories = { find: vi.fn().mockReturnValue({ sort: () => ({ lean: () => ({ exec: async () => history }) }) }) };
+    const scope = { canAccessRequest: vi.fn().mockResolvedValue(true) };
+    const policy = new RequestAccessPolicy(requests as never, {} as never, scope as never);
+    const service = new RequestQueryService(requests as never, {} as never, {} as never, {} as never, {} as never, histories as never, policy, {} as never, scope as never);
+    return { service, owner, record, histories, scope, history };
+  }
+
+  it.each([[], ['REQUESTS.VIEW_ALL']])('given a manager/global reader %j, when reading another user draft history, then return 403 before reading history', async (permissions) => {
+    const { service, record, histories, scope } = setup();
+    await expect(service.history(new Types.ObjectId().toString(), record._id.toString(), permissions)).rejects.toMatchObject({ status: 403 });
+    expect(histories.find).not.toHaveBeenCalled();
+    expect(scope.canAccessRequest).not.toHaveBeenCalled();
+  });
+
+  it('given the draft creator, when reading history, then retain access', async () => {
+    const { service, owner, record, history } = setup();
+    await expect(service.history(owner.toString(), record._id.toString(), [])).resolves.toEqual(history);
+  });
+
+  it('given a scoped manager, when reading submitted request history, then retain scope access', async () => {
+    const { service, record, history } = setup('IN_PROGRESS');
+    await expect(service.history(new Types.ObjectId().toString(), record._id.toString(), [])).resolves.toEqual(history);
+  });
+});
+
+describe('RequestQueryService global list draft privacy', () => {
+  it.each([
+    { status: undefined, expected: ['own-draft', 'other-approved'] },
+    { status: 'DRAFT' as const, expected: ['own-draft'] },
+    { status: 'APPROVED' as const, expected: ['other-approved'] },
+  ])('given a global reader with status=$status, when listing all requests, then only return permitted drafts and matching submitted requests', async ({ status, expected }) => {
+    const actor = new Types.ObjectId();
+    const other = new Types.ObjectId();
+    const formId = new Types.ObjectId();
+    const records = [
+      { title: 'own-draft', requesterUserId: actor, status: 'DRAFT' },
+      { title: 'other-draft', requesterUserId: other, status: 'DRAFT' },
+      { title: 'other-approved', requesterUserId: other, status: 'APPROVED' },
+    ].map((row) => ({ ...row, _id: new Types.ObjectId(), formDefinitionId: formId, formVersion: 1, requesterSnapshot: {}, createdAt: new Date(), updatedAt: new Date() }));
+    const matches = (row: typeof records[number], filter: Record<string, unknown>): boolean => Object.entries(filter).every(([key, value]) => {
+      if (key === '$and') return (value as Record<string, unknown>[]).every((condition) => matches(row, condition));
+      if (key === '$or') return (value as Record<string, unknown>[]).some((condition) => matches(row, condition));
+      if (key === 'status') return typeof value === 'string' ? row.status === value : row.status !== (value as { $ne: string }).$ne;
+      if (key === 'requesterUserId') return row.requesterUserId.toString() === String(value);
+      throw new Error(`Unexpected filter ${key}`);
+    });
+    const requests = {
+      find: vi.fn((filter: Record<string, unknown>) => ({ sort() { return this; }, skip() { return this; }, limit() { return this; }, lean() { return this; }, exec: async () => records.filter((row) => matches(row, filter)) })),
+      countDocuments: vi.fn((filter: Record<string, unknown>) => ({ exec: async () => records.filter((row) => matches(row, filter)).length })),
+    };
+    const forms = { find: () => ({ select() { return this; }, lean() { return this; }, exec: async () => [] }) };
+    const service = new RequestQueryService(requests as never, forms as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const result = await service.findAll(actor.toString(), { page: 1, limit: 10, sortBy: 'createdAt', sortOrder: 'desc', status });
+    expect(result.data.map((row) => row.title)).toEqual(expected);
+    expect(result.pagination.total).toBe(expected.length);
+  });
+});
 
 type DetailMapper = {
   toDetail(

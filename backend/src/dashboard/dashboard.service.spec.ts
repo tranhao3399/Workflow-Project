@@ -14,6 +14,9 @@ import type { SafeUser } from '../users/users.service.js';
 import type { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import type { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
 import { DashboardService } from './dashboard.service.js';
+import { DashboardQueryDto } from './dto/dashboard-query.dto.js';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 
 const emptyModel = <T>() => ({}) as Model<T>;
 
@@ -46,6 +49,28 @@ function createService() {
 }
 
 describe('DashboardService', () => {
+  it('given a dashboard request status filter, when validating query input, then accept supported statuses and reject unknown values', async () => {
+    expect(await validate(plainToInstance(DashboardQueryDto, { requestStatus: 'APPROVED' }))).toEqual([]);
+    expect(await validate(plainToInstance(DashboardQueryDto, { requestStatus: 'ALL' }))).toEqual([]);
+    expect((await validate(plainToInstance(DashboardQueryDto, { requestStatus: 'UNKNOWN' }))).length).toBeGreaterThan(0);
+  });
+  it('given management of another department, when returning governance scope, then use the managed roots instead of the profile department', async () => {
+    const query = <T>(value: T) => ({ select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(), exec: vi.fn().mockResolvedValue(value) });
+    const scope = {
+      managedRequestFilter: vi.fn().mockResolvedValue({ requesterEmployeeId: { $in: ['report-1'] } }),
+      resolve: vi.fn().mockResolvedValue({ fullAccess: false, managedRootDepartmentIds: ['purchasing'], departmentIds: ['purchasing', 'purchasing-child'], directReportEmployeeIds: ['report-1'] }),
+    };
+    const service = new DashboardService(
+      emptyModel<Employee>(), emptyModel<User>(),
+      { find: vi.fn().mockReturnValue(query([{ _id: 'purchasing', name: 'Phòng Mua hàng' }])) } as unknown as Model<Department>,
+      emptyModel<Position>(), { find: vi.fn().mockReturnValue(query([])) } as unknown as Model<Request>,
+      emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(), emptyModel<WorkflowDefinition>(), emptyModel<AuditLog>(), emptyModel<WorkspaceModule>(), scope as unknown as OrganizationScopeService,
+    );
+    const result = await service.getDashboard({ ...user, department: 'Phòng khác', hasManagedScope: true }, []);
+    expect(result.workflowGovernance?.scopeLabel).toBe('Phòng Mua hàng');
+    expect(scope.resolve).toHaveBeenCalledWith(user.id, 'request');
+    expect(scope.managedRequestFilter).toHaveBeenCalledWith(user.id);
+  });
   it('given no system permission, when requesting system view, then reject access', async () => {
     await expect(createService().getDashboard(user, [], 'SYSTEM'))
       .rejects.toBeInstanceOf(ForbiddenException);
@@ -59,10 +84,10 @@ describe('DashboardService', () => {
     expect(result.metrics).toHaveLength(4);
     expect(result.recentRequests).toEqual([]);
     expect(result.canApprove).toBe(false);
-    expect(result.metrics.some((metric) => metric.label === 'Phiếu đang xử lý')).toBe(true);
+    expect(result.metrics.map((metric) => metric.label)).toEqual(['Cần bổ sung', 'Đang xử lý', 'Bản nháp', 'Đã phê duyệt']);
   });
 
-  it('given a pure admin without an employee record, when loading default dashboard, then MY_WORK is hidden, SYSTEM opens by default, request creation is disabled, and admin summaries are populated', async () => {
+  it('given a custom role with administrative view permissions and no employee record, when loading dashboard, then SYSTEM opens and summaries follow permissions', async () => {
     const emptyQuery = <T>(value: T) => {
       const chain = {
         select: vi.fn(),
@@ -99,7 +124,7 @@ describe('DashboardService', () => {
     );
 
     const result = await service.getDashboard(
-      { ...user, role: 'ADMIN', roles: ['ADMIN'], employeeId: undefined },
+      { ...user, role: 'CUSTOM_GOVERNANCE', roles: ['CUSTOM_GOVERNANCE'], employeeId: undefined },
       ['USER.VIEW', 'ROLE.VIEW', 'AUDIT_LOG.VIEW', 'WORKSPACE_MODULE.VIEW', 'EMPLOYEE.VIEW'],
     );
 
@@ -116,7 +141,9 @@ describe('DashboardService', () => {
       canViewAudit: true,
       failedLogins24h: 0,
     });
-    expect(auditFind).toHaveBeenCalledWith({});
+    expect(auditFind).toHaveBeenCalledWith(expect.objectContaining({ $or: expect.any(Array) }));
+    expect(auditFind).toHaveBeenCalledOnce();
+    expect(result).not.toHaveProperty('securityEvents');
   });
 
   it('given failed login audit events without resolved user actor, when loading dashboard, then extract attempted account into target and actor', async () => {
@@ -246,6 +273,7 @@ describe('DashboardService', () => {
     );
 
     expect(result.workflowGovernance).toEqual({
+      scopeLabel: 'Toàn hệ thống',
       canViewRequests: true,
       runningRequests: 2,
       overdueSlaRequests: 1,
@@ -258,7 +286,7 @@ describe('DashboardService', () => {
     });
   });
 
-  it('given MANAGER and ACCOUNTANT roles, when loading dashboard, then governance sections are completely omitted', async () => {
+  it('given managed scope and employee view permission, when loading dashboard, then governance uses permissions regardless of role name', async () => {
     const emptyListChain = {
       sort: vi.fn().mockReturnThis(),
       limit: vi.fn().mockReturnThis(),
@@ -270,6 +298,7 @@ describe('DashboardService', () => {
         findById: vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
         find: vi.fn().mockReturnValue(emptyListChain),
         countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
+        distinct: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
       } as unknown as Model<Employee>,
       emptyModel<User>(),
       emptyModel<Department>(),
@@ -286,7 +315,11 @@ describe('DashboardService', () => {
       { distinct: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }) } as unknown as Model<WorkflowDefinition>,
       emptyModel<AuditLog>(),
       emptyModel<WorkspaceModule>(),
-      {} as OrganizationScopeService,
+      {
+        managedRequestFilter: vi.fn().mockResolvedValue({}),
+        employeeFilter: vi.fn().mockResolvedValue({}),
+        resolve: vi.fn().mockResolvedValue({ fullAccess: false, departmentIds: [] }),
+      } as unknown as OrganizationScopeService,
     );
 
     const managerDashboard = await service.getDashboard(
@@ -298,14 +331,14 @@ describe('DashboardService', () => {
       ['APPROVALS.HANDLE'],
     );
 
-    expect(managerDashboard.workflowGovernance).toBeUndefined();
-    expect(managerDashboard.hrSummary).toBeUndefined();
+    expect(managerDashboard.workflowGovernance).toMatchObject({ canViewRequests: true, runningRequests: 0 });
+    expect(managerDashboard.hrSummary).toMatchObject({ activeEmployees: 0, activePositions: 0 });
     expect(managerDashboard.systemSummary).toBeUndefined();
     expect(managerDashboard.metrics.map((m) => m.label)).toEqual([
       'Chờ tôi duyệt',
       'Quá hạn xử lý',
-      'Phiếu đang xử lý',
-      'Cần bổ sung',
+      'Phiếu của tôi đang xử lý',
+      'Phiếu của tôi cần bổ sung',
     ]);
     expect(accountantDashboard.workflowGovernance).toBeUndefined();
     expect(accountantDashboard.hrSummary).toBeUndefined();
@@ -359,6 +392,7 @@ describe('DashboardService', () => {
     );
 
     expect(directorDashboard.workflowGovernance).toEqual({
+      scopeLabel: 'Toàn hệ thống',
       canViewRequests: true,
       runningRequests: 0,
       overdueSlaRequests: 0,

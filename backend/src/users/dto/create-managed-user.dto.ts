@@ -1,6 +1,5 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsEmail, IsMongoId, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsByteLength, IsEmail, IsMongoId, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PASSWORD_COMPLEXITY_PATTERN, PASSWORD_POLICY_MESSAGE } from '../../common/validation/password-policy.js';
 
 export class CreateManagedUserDto {
   @ApiPropertyOptional({ example: '66d0f0b74d5b5d4e65e75123', description: 'MongoDB ObjectId của nhân viên nếu có liên kết.' })
@@ -13,12 +12,10 @@ export class CreateManagedUserDto {
   @MaxLength(255)
   email: string;
 
-  @ApiProperty({ example: 'Temporary123', minLength: 8, maxLength: 128, writeOnly: true })
+  @ApiProperty({ example: 'Temporary123', maxLength: 72, description: 'Tối đa 72 byte UTF-8; độ mạnh theo cấu hình bảo mật.', writeOnly: true })
   @IsString()
   @IsNotEmpty()
-  @MinLength(8)
-  @MaxLength(128)
-  @Matches(PASSWORD_COMPLEXITY_PATTERN, { message: PASSWORD_POLICY_MESSAGE })
+  @IsByteLength(0, 72, { message: 'Mật khẩu không được vượt quá 72 byte UTF-8.' })
   temporaryPassword: string;
 
   @ApiProperty({ type: [String], example: ['66d0f0b74d5b5d4e65e75124'], description: 'Các MongoDB ObjectId của role.' })

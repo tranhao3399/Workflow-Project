@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:dashboard": "node scripts/test-dashboard.mjs",
+    "test:definition-history": "node scripts/test-definition-history.mjs",
+    "test:upload": "node scripts/test-dynamic-form-upload.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

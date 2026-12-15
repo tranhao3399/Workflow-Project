@@ -10,6 +10,7 @@ import { CreateRoleDto, ListRolesDto, UpdateRoleDto } from './dto/role.dto.js';
 import { ALL_PERMISSION_KEYS, APPROVAL_HANDLE_PERMISSION, PERMISSION_KEYS, PERMISSION_REGISTRY } from './permission-registry.js';
 import { Role, RoleDocument } from './schemas/role.schema.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
+import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 
 const APPROVER_SYSTEM_ROLE_KEYS = [
   UserRole.MANAGER,
@@ -25,7 +26,7 @@ const ROLE_SEEDS: Array<Pick<Role, 'key' | 'name' | 'permissionKeys' | 'isSystem
   { key: UserRole.ADMIN, name: 'Quản trị viên', permissionKeys: ALL_PERMISSION_KEYS, isSystem: true, isActive: true },
 ];
 
-/** Legacy granular or renamed permission keys automatically consolidated on startup and save. */
+/** Legacy permission keys consolidated by the versioned migration and on save. */
 const LEGACY_PERMISSION_KEY_MAP: Readonly<Record<string, string>> = {
   'APPROVALS.APPROVE_ASSIGNED': APPROVAL_HANDLE_PERMISSION,
   'APPROVAL.APPROVE_ASSIGNED': APPROVAL_HANDLE_PERMISSION,
@@ -81,21 +82,23 @@ export class RolesService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const hasSystemRoles = await this.model.exists({ isSystem: true });
-    if (!hasSystemRoles) await Promise.all(ROLE_SEEDS.map(async (role) => {
+    await Promise.all(ROLE_SEEDS.map(async (role) => {
       const permissionKeys = this.normalizePermissionKeys(role.permissionKeys);
-      const update = role.key === UserRole.ADMIN
-        ? {
-          $setOnInsert: { key: role.key },
-          $set: { name: role.name, nameNormalized: normalizeSearchText(role.name), permissionKeys, isSystem: true, isActive: true },
-        }
-        : { $setOnInsert: { ...role, nameNormalized: normalizeSearchText(role.name), permissionKeys } };
       await this.model.updateOne(
         { key: role.key },
-        update,
-        { upsert: true },
+        { $setOnInsert: { ...role, nameNormalized: normalizeSearchText(role.name), permissionKeys, createdAt: new Date(), updatedAt: new Date() } },
+        { upsert: true, timestamps: false },
       ).exec();
     }));
+
+    await this.migratePermissionsOnce();
+  }
+
+  private async migratePermissionsOnce(): Promise<void> {
+    const migrations = this.model.db.collection<{ _id: string; completedAt: Date }>('migrations');
+    const migrationId = 'roles.permissions.v1';
+    if (await migrations.findOne({ _id: migrationId })) return;
+
     await Promise.all([
       this.model.updateOne(
         { key: UserRole.MANAGER, isSystem: true },
@@ -113,13 +116,15 @@ export class RolesService implements OnModuleInit {
         { key: UserRole.ACCOUNTANT, isSystem: true },
         { $pull: { permissionKeys: 'REQUESTS.VIEW_ALL' } },
       ).exec(),
-      this.model.updateOne(
-        { key: UserRole.ADMIN, isSystem: true },
-        { $set: { permissionKeys: ALL_PERMISSION_KEYS, isActive: true } },
-      ).exec(),
     ]);
     await this.migrateApproverHandlePermission();
     await this.migrateConsolidatedPermissionKeys();
+    // Only mark successful conversions; a failed rollout can retry on the next start.
+    await migrations.updateOne(
+      { _id: migrationId },
+      { $setOnInsert: { completedAt: new Date() } },
+      { upsert: true },
+    );
   }
 
   /** Grants APPROVALS.HANDLE on initial rollout to approver roles (Director, Manager, Accountant, or roles with APPROVALS.REASSIGN), leaving employee roles off. */
@@ -204,11 +209,10 @@ export class RolesService implements OnModuleInit {
   }
 
   async create(request: RequestWithContext, input: CreateRoleDto) {
-    const key = input.key.toUpperCase();
+    const key = input.key.trim().toUpperCase();
     if (await this.model.exists({ key })) throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
-    await this.ensureNameAvailable(input.name.trim());
     const permissionKeys = this.normalizePermissionKeys(input.permissionKeys ?? []);
-    const item = await this.model.create({
+    const item = await this.withUniqueKey(() => this.model.create({
       key,
       name: input.name.trim(),
       nameNormalized: normalizeSearchText(input.name),
@@ -218,7 +222,7 @@ export class RolesService implements OnModuleInit {
       isActive: input.isActive ?? true,
       createdBy: request.user?.id,
       updatedBy: request.user?.id,
-    });
+    }));
     await this.record(request, 'ROLE.CREATED', item, undefined, this.snapshot(item));
     return { ...this.toResponse(item.toObject() as StoredRole), assignedUserCount: 0 };
   }
@@ -227,7 +231,7 @@ export class RolesService implements OnModuleInit {
     const current = await this.model.findById(id).exec();
     if (!current) throw new NotFoundException('Không tìm thấy vai trò.');
 
-    const nextKey = input.key === undefined ? current.key : input.key.toUpperCase();
+    const nextKey = input.key === undefined ? current.key : input.key.trim().toUpperCase();
     const nextName = input.name === undefined ? current.name : input.name.trim();
     const nextDescription = input.description === undefined ? current.description : input.description.trim();
     const nextPermissionKeys = current.key === UserRole.ADMIN
@@ -243,7 +247,6 @@ export class RolesService implements OnModuleInit {
         throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
       }
     }
-    if (input.name !== undefined) await this.ensureNameAvailable(nextName, id);
     if (current.key === UserRole.ADMIN && current.isActive && !nextIsActive) await this.ensureNotLastAdminRole();
 
     const hasKeyChange = nextKey !== current.key;
@@ -255,7 +258,7 @@ export class RolesService implements OnModuleInit {
       return { ...this.toResponse(current.toObject() as StoredRole), assignedUserCount: await this.assignedUserCount(current as StoredRole) };
     }
 
-    const item = await this.model.findByIdAndUpdate(
+    const item = await this.withUniqueKey(() => this.model.findByIdAndUpdate(
       id,
       {
         $set: {
@@ -269,7 +272,7 @@ export class RolesService implements OnModuleInit {
         },
       },
       { returnDocument: 'after', runValidators: true },
-    ).exec();
+    ).exec());
     if (!item) throw new NotFoundException('Không tìm thấy vai trò.');
 
     const action = hasPermissionChange && !hasKeyChange && !hasNameChange && !hasDescriptionChange && !hasStatusChange
@@ -347,12 +350,13 @@ export class RolesService implements OnModuleInit {
     return first.length === second.length && first.every((key) => second.includes(key));
   }
 
-  private async ensureNameAvailable(name: string, excludedId?: string): Promise<void> {
-    const duplicate = await this.model.exists({
-      nameNormalized: normalizeSearchText(name),
-      ...(excludedId ? { _id: { $ne: excludedId } } : {}),
-    });
-    if (duplicate) throw new ConflictException({ message: 'Tên vai trò đã tồn tại.', field: 'name' });
+  private async withUniqueKey<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
+      throw error;
+    }
   }
 
   private toResponse(item: StoredRole) {

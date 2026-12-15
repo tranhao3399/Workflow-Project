@@ -258,24 +258,30 @@ export function SettingsPage({
       }
 
       if (section === 'smtp' && emailDraft) {
+        if (emailDraft.deliveryChannel !== 'WEBHOOK' && emailDraft.fromEmail.trim() && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(emailDraft.fromEmail.trim())) {
+          onNotify('Địa chỉ email người gửi không hợp lệ. Chỉ nhập địa chỉ email.', 'error')
+          return
+        }
         const saved = await updateSystemSettings({
           email: {
             enabled: emailDraft.enabled,
-            smtpHost: emailDraft.smtpHost,
-            smtpPort: emailDraft.smtpPort,
-            smtpSecure: emailDraft.smtpSecure,
-            smtpUser: emailDraft.smtpUser,
-            fromEmail: emailDraft.fromEmail,
+            ...(emailDraft.deliveryChannel === 'SMTP' ? {
+              smtpHost: emailDraft.smtpHost,
+              smtpPort: emailDraft.smtpPort,
+              smtpSecure: emailDraft.smtpSecure,
+              smtpUser: emailDraft.smtpUser,
+              ...(smtpPasswordInput.trim() ? { smtpPassword: smtpPasswordInput.trim() } : {}),
+              ...(clearSmtpPassword ? { clearSmtpPassword: true } : {}),
+            } : {}),
+            ...(emailDraft.deliveryChannel === 'WEBHOOK' ? {} : { fromEmail: emailDraft.fromEmail }),
             fromName: emailDraft.fromName,
-            ...(smtpPasswordInput.trim() ? { smtpPassword: smtpPasswordInput.trim() } : {}),
-            ...(clearSmtpPassword ? { clearSmtpPassword: true } : {}),
           },
         })
         setEmailDraft((current) => (current ? { ...saved.email, events: current.events } : saved.email))
         setSmtpPasswordInput('')
         setClearSmtpPassword(false)
         setSmtpSaved(serializeSmtpFields(saved.email, '', false))
-        onNotify('Đã lưu cấu hình máy chủ gửi thư (SMTP).')
+        onNotify('Đã lưu cấu hình gửi email.')
         return
       }
 
@@ -308,7 +314,11 @@ export function SettingsPage({
   }
 
   async function handleSendTestEmail() {
-    if (isSendingTestMail) return
+    if (isSendingTestMail || isSaving) return
+    if (isSmtpDirty) {
+      onNotify('Vui lòng lưu cấu hình trước khi gửi email kiểm tra.', 'error')
+      return
+    }
     const target = testEmailRecipient.trim()
     if (!target) {
       onNotify('Vui lòng nhập địa chỉ email nhận thử.', 'error')
@@ -316,9 +326,6 @@ export function SettingsPage({
     }
     setIsSendingTestMail(true)
     try {
-      if (isSmtpDirty) {
-        await saveSection('smtp')
-      }
       const result = await sendTestSystemEmail(target)
       onNotify(result.message)
     } catch (error) {
@@ -665,7 +672,7 @@ export function SettingsPage({
             <div>
               <h2>Thông tin chung & Thương hiệu</h2>
               <p>
-                Thay đổi tại đây sẽ cập nhật trực tiếp lên thanh Sidebar, tiêu đề trang và thông tin hỗ trợ trên Email gửi ra.
+                Thay đổi tại đây sẽ cập nhật trực tiếp lên thanh điều hướng, tiêu đề trang và thông tin hỗ trợ trên email gửi ra.
               </p>
             </div>
           </header>
@@ -698,7 +705,7 @@ export function SettingsPage({
             </label>
 
             <label className="settings-field">
-              <span className="required-field-label">Tên hệ thống trên Sidebar</span>
+              <span className="required-field-label">Tên hệ thống trên thanh điều hướng</span>
               <input
                 ref={systemNameInputRef}
                 type="text"
@@ -716,7 +723,7 @@ export function SettingsPage({
               />
               {generalTouched.systemName && !generalDraft.systemName.trim() ? (
                 <small className="field-error" role="alert">
-                  Tên hệ thống trên Sidebar là bắt buộc.
+                  Tên hệ thống trên thanh điều hướng là bắt buộc.
                 </small>
               ) : (
                 <small>Tên ứng dụng hiển thị nổi bật ở góc trên bên trái thanh menu.</small>
@@ -757,20 +764,22 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <header className="settings-card-header">
               <div>
-                <h2>Cấu hình máy chủ gửi thư (SMTP)</h2>
+                <h2>Cấu hình gửi email</h2>
                 <p>
-                  Cho phép đổi tài khoản SMTP trực tiếp trên giao diện mà không cần sửa file <code>.env</code>. Nếu để trống mật khẩu hoặc thông tin, hệ thống tự động dùng cấu hình dự phòng từ biến môi trường.
+                  {emailDraft.deliveryChannel === 'WEBHOOK'
+                    ? 'Email được gửi qua Google Apps Script Webhook.'
+                    : emailDraft.deliveryChannel === 'BREVO'
+                      ? 'Email được gửi qua dịch vụ Brevo.'
+                      : 'Thiết lập kết nối máy chủ SMTP để gửi email.'}
                 </p>
               </div>
-              {emailDraft.hasEnvFallback && (
-                <span className="settings-env-pill">Có sẵn cấu hình .env dự phòng</span>
-              )}
+              <span className="settings-env-pill">{emailDraft.deliveryConfigured ? 'Đã cấu hình' : 'Chưa cấu hình'}</span>
             </header>
 
             <div className="settings-toggle-list settings-toggle-list-compact">
               <label className={!canEditSystem ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
-                  <strong>Bật gửi thông báo qua Email (SMTP) toàn hệ thống</strong>
+                  <strong>Bật gửi thông báo qua email toàn hệ thống</strong>
                   <small>Khi tắt, hệ thống chỉ gửi thông báo trên chuông Web (In-App) và tạm ngưng gửi email ra ngoài.</small>
                 </div>
                 <SettingsToggleSwitch
@@ -784,6 +793,11 @@ export function SettingsPage({
             </div>
 
             <div className="settings-form-grid">
+              <label className="settings-field settings-field-full">
+                <span>Kênh gửi email</span>
+                <input type="text" readOnly value={emailDraft.deliveryChannel === 'WEBHOOK' ? 'Google Apps Script Webhook' : emailDraft.deliveryChannel === 'BREVO' ? 'Brevo' : 'SMTP'} />
+              </label>
+              {emailDraft.deliveryChannel === 'SMTP' && <>
               <label className="settings-field">
                 <span>Máy chủ SMTP (Host)</span>
                 <input
@@ -852,21 +866,26 @@ export function SettingsPage({
                 <small>Mật khẩu được che hoàn toàn và không bao giờ trả về giao diện hay lưu vào Nhật ký hệ thống.</small>
               </label>
 
+              </>}
               <label className="settings-field">
-                <span>Địa chỉ Email người gửi (From Email)</span>
+                <span>Địa chỉ email người gửi</span>
                 <input
-                  type="text"
+                  type="email"
                   disabled={!canEditSystem}
+                  readOnly={emailDraft.deliveryChannel === 'WEBHOOK'}
                   placeholder="VD: noreply@nexasport.vn"
                   value={emailDraft.fromEmail}
                   onChange={(event) =>
                     setEmailDraft({ ...emailDraft, fromEmail: event.target.value })
                   }
                 />
+                {emailDraft.deliveryChannel === 'WEBHOOK' && (
+                  <small>Địa chỉ gửi cố định theo tài khoản Google Apps Script.</small>
+                )}
               </label>
 
               <label className="settings-field">
-                <span>Tên hiển thị khi gửi thư (From Name)</span>
+                <span>Tên hiển thị khi gửi thư</span>
                 <input
                   type="text"
                   disabled={!canEditSystem}
@@ -879,10 +898,18 @@ export function SettingsPage({
               </label>
             </div>
 
+            <footer className="settings-card-footer">
+              <button className="primary-button compact-button" type="button" disabled={isSaving || isSendingTestMail || !canEditSystem || !isSmtpDirty} onClick={() => void saveSection('smtp')}>
+                {savingSection === 'smtp' ? 'Đang lưu...' : 'Lưu cấu hình'}
+              </button>
+            </footer>
+          </SurfaceCard>
+
+          <SurfaceCard className="settings-card">
             <div className="settings-test-email-bar">
               <div className="settings-test-email-copy">
                 <strong>Kiểm tra kết nối gửi Email thực tế</strong>
-                <small>Gửi ngay 1 email thử nghiệm để kiểm chứng cấu hình SMTP khi Demo.</small>
+                <small>Gửi email thử nghiệm bằng cấu hình đã lưu.</small>
               </div>
               <div className="settings-test-email-controls">
                 <input
@@ -895,19 +922,11 @@ export function SettingsPage({
                 <button
                   className="secondary-button compact-button"
                   type="button"
-                  disabled={!canEditSystem || isSendingTestMail}
+                  disabled={!canEditSystem || isSendingTestMail || isSaving || isSmtpDirty}
                   onClick={() => void handleSendTestEmail()}
                 >
                   <Send size={14} />
                   <span>{isSendingTestMail ? 'Đang gửi thử...' : 'Gửi email kiểm tra'}</span>
-                </button>
-                <button
-                  className="primary-button compact-button"
-                  type="button"
-                  disabled={isSaving || !canEditSystem || !isSmtpDirty}
-                  onClick={() => void saveSection('smtp')}
-                >
-                  {savingSection === 'smtp' ? 'Đang lưu...' : 'Lưu cấu hình'}
                 </button>
               </div>
             </div>

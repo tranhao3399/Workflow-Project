@@ -8,6 +8,9 @@ export class UserSession {
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true, index: true })
   userId: Types.ObjectId;
 
+  @Prop({ required: true, default: 0, min: 0 })
+  passwordVersion: number;
+
   @Prop({ required: true, unique: true, trim: true })
   refreshTokenHash: string;
 

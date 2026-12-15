@@ -9,6 +9,7 @@ import {
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { findApproverEligibleRoleIds, findApproverEligibleUserIds } from '../common/authorization/approver-eligibility.helper.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
@@ -82,6 +83,11 @@ export class WorkflowDefinitionsService {
       data: items.map((item) => this.toResponse(item as StoredWorkflow, forms, false, requestWorkflowIds)),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
+  }
+
+  async activity(id: string, query: DefinitionActivityQueryDto) {
+    if (!await this.workflows.exists({ _id: id })) throw new NotFoundException('Không tìm thấy quy trình.');
+    return this.auditLogs.findDefinitionActivity('WORKFLOW_DEFINITION', id, query);
   }
 
   async findOne(id: string) {

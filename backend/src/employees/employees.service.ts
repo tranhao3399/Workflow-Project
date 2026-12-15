@@ -93,12 +93,12 @@ export class EmployeesService {
     const filter: Record<string, unknown> = {};
     if (query.departmentId) filter.departmentId = query.departmentId;
     else if (query.department) {
-      const department = await this.departmentModel
-        .findOne({ nameNormalized: normalizeSearchText(query.department) })
+      const departments = await this.departmentModel
+        .find({ nameNormalized: normalizeSearchText(query.department) })
         .select({ _id: 1 })
         .lean()
         .exec();
-      if (!department)
+      if (!departments.length)
         return {
           data: [],
           pagination: {
@@ -108,7 +108,7 @@ export class EmployeesService {
             totalPages: 0,
           },
         };
-      filter.departmentId = department._id;
+      filter.departmentId = { $in: departments.map((department) => department._id) };
     }
     if (query.workUnitId)
       filter.workUnitId =

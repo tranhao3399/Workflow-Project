@@ -137,14 +137,14 @@ export class SettingsController {
     await this.auditLogs.record(request, {
       action: 'SYSTEM_SETTING.TEST_EMAIL',
       description: result.sent
-        ? `Đã gửi email kiểm tra SMTP tới ${dto.recipientEmail.trim()}.`
-        : `Gửi email kiểm tra SMTP tới ${dto.recipientEmail.trim()} thất bại.`,
+        ? `Đã gửi email kiểm tra tới ${dto.recipientEmail.trim()}.`
+        : `Gửi email kiểm tra tới ${dto.recipientEmail.trim()} thất bại.`,
       outcome: result.sent ? AuditOutcome.SUCCESS : AuditOutcome.FAILED,
       resource: {
         type: 'WORKSPACE_MODULE',
         id: 'SYSTEM_SETTINGS',
         code: dto.recipientEmail.trim(),
-        name: 'Kiểm tra kết nối SMTP',
+        name: 'Kiểm tra kết nối gửi email',
       },
       metadata: {
         recipientEmail: dto.recipientEmail.trim(),

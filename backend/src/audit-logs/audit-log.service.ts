@@ -11,6 +11,7 @@ import { Request } from '../requests/schemas/request.schema.js';
 import type { SafeUser } from '../users/users.service.js';
 import { ListAuditLogsDto } from './dto/list-audit-logs.dto.js';
 import { ListAuditActorsDto } from './dto/list-audit-actors.dto.js';
+import { DefinitionActivityQueryDto } from './dto/definition-activity-query.dto.js';
 import { AuditOutcome } from './enums/audit-outcome.enum.js';
 import {
   AuditActor,
@@ -126,6 +127,42 @@ export class AuditLogService {
     session?: ClientSession,
   ): Promise<void> {
     await this.write(request, actor, event, session);
+  }
+
+  async findDefinitionActivity(
+    resourceType: 'FORM_DEFINITION' | 'WORKFLOW_DEFINITION',
+    resourceId: string,
+    query: DefinitionActivityQueryDto,
+  ) {
+    const isForm = resourceType === 'FORM_DEFINITION';
+    const packageReferences: QueryFilter<AuditLog>[] = [
+      { [`metadata.${isForm ? 'formDefinitionId' : 'workflowDefinitionId'}`]: resourceId },
+      { [`changes.after.${isForm ? 'formId' : 'workflowId'}`]: resourceId },
+    ];
+    if (isForm) packageReferences.push({ 'resource.id': resourceId });
+    const filter: QueryFilter<AuditLog> = {
+      outcome: AuditOutcome.SUCCESS,
+      $or: [
+        { 'resource.type': resourceType, 'resource.id': resourceId },
+        { 'resource.type': 'DEFINITION_PACKAGE', $or: packageReferences },
+      ],
+    };
+    const [data, total] = await Promise.all([
+      this.auditLogModel.find(filter)
+        .select({
+          occurredAt: 1, action: 1, description: 1, resource: 1, outcome: 1, changes: 1,
+          'actor.userId': 1, 'actor.fullName': 1, 'actor.employeeCode': 1,
+          'metadata.changedDefinition': 1, 'metadata.changedSettings': 1,
+          'metadata.changedGraph': 1, 'metadata.changedDescription': 1,
+          'metadata.changedFormDefinition': 1,
+        })
+        .sort({ occurredAt: -1, _id: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .lean().exec(),
+      this.auditLogModel.countDocuments(filter).exec(),
+    ]);
+    return { data, pagination: createPaginationMetadata(query.page, query.limit, total) };
   }
 
   async findAll(query: ListAuditLogsDto) {

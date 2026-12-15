@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { normalizeSenderEmail } from '../mail/sender-address.js';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
@@ -162,8 +163,7 @@ export class SettingsService implements OnModuleInit {
     return permissionKeys.includes('WORKSPACE_MODULE.UPDATE') || permissionKeys.includes('WORKSPACE_MODULE.VIEW');
   }
 
-  canUpdateSystem(user: SafeUser, permissionKeys: readonly string[]): boolean {
-    if (user.role === 'ADMIN' || user.roles?.includes('ADMIN')) return true;
+  canUpdateSystem(_user: SafeUser, permissionKeys: readonly string[]): boolean {
     return permissionKeys.includes('WORKSPACE_MODULE.UPDATE');
   }
 
@@ -340,6 +340,14 @@ export class SettingsService implements OnModuleInit {
       : current.general;
     if (dto.general) changedSections.push('Thông tin chung');
 
+    if (
+      dto.email?.fromEmail !== undefined &&
+      beforeSafe.email.deliveryChannel === 'WEBHOOK' &&
+      normalizeSenderEmail(dto.email.fromEmail) !== current.email.fromEmail
+    ) {
+      throw new BadRequestException('Địa chỉ gửi cố định theo tài khoản Google Apps Script. Chỉ có thể thay đổi tên hiển thị.');
+    }
+
     let nextSmtpPassword = current.email.smtpPassword ?? '';
     if (dto.email?.clearSmtpPassword) {
       nextSmtpPassword = '';
@@ -356,7 +364,7 @@ export class SettingsService implements OnModuleInit {
           ...(dto.email.smtpSecure !== undefined ? { smtpSecure: dto.email.smtpSecure } : {}),
           ...(dto.email.smtpUser !== undefined ? { smtpUser: dto.email.smtpUser.trim() } : {}),
           smtpPassword: nextSmtpPassword,
-          ...(dto.email.fromEmail !== undefined ? { fromEmail: dto.email.fromEmail.trim() } : {}),
+          ...(dto.email.fromEmail !== undefined ? { fromEmail: normalizeSenderEmail(dto.email.fromEmail) } : {}),
           ...(dto.email.fromName !== undefined ? { fromName: dto.email.fromName.trim() || 'NexaSport Workflow' } : {}),
           events: {
             ...current.email.events,
@@ -420,6 +428,10 @@ export class SettingsService implements OnModuleInit {
   }
 
   toSafeSystemResponse(settings: CachedSystemSettings) {
+    const webhook = this.configService?.get<string>('MAIL_WEBHOOK_URL')?.trim();
+    const deliveryChannel = webhook && /^https?:\/\//i.test(webhook)
+      ? 'WEBHOOK'
+      : this.configService?.get<string>('BREVO_API_KEY')?.trim() ? 'BREVO' : 'SMTP';
     const envConfigured = Boolean(
       this.configService?.get<string>('MAIL_WEBHOOK_URL')?.trim() ||
       this.configService?.get<string>('BREVO_API_KEY')?.trim() ||
@@ -434,6 +446,12 @@ export class SettingsService implements OnModuleInit {
       general: settings.general,
       email: {
         ...emailWithoutPassword,
+        deliveryChannel,
+        deliveryConfigured: deliveryChannel !== 'SMTP' || Boolean(
+          (settings.email.smtpHost || this.configService?.get<string>('MAIL_HOST')?.trim()) &&
+          (settings.email.smtpUser || this.configService?.get<string>('MAIL_USER')?.trim()) &&
+          (smtpPassword || this.configService?.get<string>('MAIL_PASSWORD')?.trim()),
+        ),
         hasSmtpPassword: Boolean(smtpPassword && smtpPassword.trim().length > 0),
         hasEnvFallback: envConfigured,
       },
@@ -463,7 +481,7 @@ export class SettingsService implements OnModuleInit {
         smtpSecure: email.smtpSecure ?? DEFAULT_EMAIL_SETTINGS.smtpSecure,
         smtpUser: email.smtpUser?.trim() ?? DEFAULT_EMAIL_SETTINGS.smtpUser,
         smtpPassword: email.smtpPassword ?? '',
-        fromEmail: email.fromEmail?.trim() ?? DEFAULT_EMAIL_SETTINGS.fromEmail,
+        fromEmail: normalizeSenderEmail(email.fromEmail || this.configService?.get<string>('MAIL_FROM')),
         fromName: email.fromName?.trim() || DEFAULT_EMAIL_SETTINGS.fromName,
         events: {
           approvalAssigned: email.events?.approvalAssigned ?? true,

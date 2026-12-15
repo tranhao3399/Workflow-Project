@@ -3,6 +3,7 @@ export { requestStatuses } from './workflow'
 export type { RequestStatus } from './workflow'
 
 export type DashboardView = 'MY_WORK' | 'HR' | 'SYSTEM'
+export type DashboardRequestStatus = 'ALL' | 'REVISION_REQUESTED' | 'IN_PROGRESS' | 'DRAFT' | 'APPROVED'
 
 export interface DashboardRequest {
   id: string
@@ -41,6 +42,8 @@ export interface DashboardMetric {
 }
 
 export interface DashboardWorkflowGovernance {
+  scopeLabel?: string
+  scopeDescription?: string
   canViewRequests: boolean
   runningRequests: number
   overdueSlaRequests: number
@@ -84,6 +87,7 @@ export interface DashboardQuickForm {
   name: string
   description?: string
   category?: string
+  groupName?: string
 }
 
 export interface DashboardSecurityEvent {
@@ -135,7 +139,6 @@ export interface DashboardData {
   directReportsTotal?: number
   recentEmployees: DashboardEmployee[]
   recentAuditEvents?: DashboardSecurityEvent[]
-  securityEvents: DashboardSecurityEvent[]
   workspaceModules: DashboardWorkspaceModule[]
   analytics: DashboardAnalytics[]
   workflowGovernance?: DashboardWorkflowGovernance

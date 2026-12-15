@@ -69,6 +69,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const [isLoading, setIsLoading] = useState(true)
   const [accessError, setAccessError] = useState<AccessError>(null)
   const [mutation, setMutation] = useState<string | null>(null)
+  const [isFilesBusy, setIsFilesBusy] = useState(false)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
   const [decisionAction, setDecisionAction] = useState<DecisionAction | null>(null)
   const [decisionComment, setDecisionComment] = useState('')
@@ -268,6 +269,10 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
 
   async function persistComposedRequest(submitAfterCreate: boolean): Promise<boolean> {
     if (!composeFormId || !composeContext || mutation) return false
+    if (rendererRef.current?.hasPendingFileOperations()) {
+      onNotify('Vui lòng chờ xử lý tệp hoàn tất trước khi lưu/gửi phiếu.', 'warning')
+      return false
+    }
     if (!submitAfterCreate && !isDirty) {
       onNotify('Vui lòng nhập ít nhất một thông tin trước khi lưu nháp.', 'warning')
       return false
@@ -375,6 +380,10 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   async function saveDraft(showSuccess = true): Promise<boolean> {
     if (isComposeMode) return persistComposedRequest(false)
     if (!request || mutation) return false
+    if (rendererRef.current?.hasPendingFileOperations()) {
+      onNotify('Vui lòng chờ xử lý tệp hoàn tất trước khi lưu/gửi phiếu.', 'warning')
+      return false
+    }
     const validatedTitle = validateEditableTitle({ focus: false, notify: false })
     const validation = rendererRef.current?.validate({ mode: 'draft', focus: Boolean(validatedTitle) })
     const formInvalid = Boolean(validation && !validation.valid)
@@ -420,6 +429,10 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       return
     }
     if (!request || mutation) return
+    if (rendererRef.current?.hasPendingFileOperations()) {
+      onNotify('Vui lòng chờ xử lý tệp hoàn tất trước khi lưu/gửi phiếu.', 'warning')
+      return
+    }
     const validatedTitle = validateEditableTitle({ focus: false, notify: false })
     const validation = rendererRef.current?.validate({ mode: 'submit', focus: Boolean(validatedTitle) })
     const formInvalid = Boolean(validation && !validation.valid)
@@ -622,13 +635,13 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
           <button
             className="secondary-button compact-button"
             type="button"
-            disabled={Boolean(mutation) || !isDirty}
+            disabled={Boolean(mutation) || isFilesBusy || !isDirty}
             title={!isDirty ? 'Vui lòng nhập ít nhất một thông tin trước khi lưu nháp.' : undefined}
             onClick={() => void saveDraft()}
           >
             {mutation === 'save' ? 'Đang lưu...' : 'Lưu nháp'}
           </button>
-          <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>
+          <button className="primary-button compact-button" type="button" disabled={Boolean(mutation) || isFilesBusy} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>
         </div>
       </section>
 
@@ -670,6 +683,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
             mode="edit"
             allowFileDelete
             onChange={setFormData}
+            onFileOperationChange={setIsFilesBusy}
           />
         </div>
       </SurfaceCard>
@@ -746,9 +760,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       <div className="department-detail-actions request-header-actions" aria-label="Thao tác phiếu">
         <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={navigateBack}>← Quay lại</button>
         {!isApproverView && request.availableActions.canDelete && <button className="danger-outline-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => setConfirmAction('delete')}>Xóa</button>}
-        {editable && <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation) || !isDirty} onClick={() => void saveDraft()}>{mutation === 'save' ? 'Đang lưu...' : request.status === requestStatus.draft ? 'Lưu nháp' : 'Lưu thay đổi'}</button>}
-        {!isApproverView && request.availableActions.canSubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>}
-        {!isApproverView && request.availableActions.canResubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => void send('resubmit')}>{mutation === 'resubmit' ? 'Đang gửi...' : 'Gửi lại phiếu'}</button>}
+        {editable && <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation) || isFilesBusy || !isDirty} onClick={() => void saveDraft()}>{mutation === 'save' ? 'Đang lưu...' : request.status === requestStatus.draft ? 'Lưu nháp' : 'Lưu thay đổi'}</button>}
+        {!isApproverView && request.availableActions.canSubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation) || isFilesBusy} onClick={() => void send('submit')}>{mutation === 'submit' ? 'Đang gửi...' : 'Gửi phiếu'}</button>}
+        {!isApproverView && request.availableActions.canResubmit && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation) || isFilesBusy} onClick={() => void send('resubmit')}>{mutation === 'resubmit' ? 'Đang gửi...' : 'Gửi lại phiếu'}</button>}
         {canRequestRevision && <button className="secondary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('revision') }}>Yêu cầu bổ sung</button>}
         {canReject && <button className="danger-outline-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('reject') }}>Từ chối</button>}
         {canApprove && <button className="primary-button compact-button" type="button" disabled={Boolean(mutation)} onClick={() => { setDecisionComment(''); setDecisionCommentTouched(false); setDecisionAction('approve') }}>Phê duyệt</button>}
@@ -921,6 +935,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
           requestId={request.id}
           allowFileDelete={editable}
           onChange={setFormData}
+          onFileOperationChange={setIsFilesBusy}
         />
       </div>
     </SurfaceCard>

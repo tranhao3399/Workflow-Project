@@ -27,6 +27,7 @@ export class DashboardController {
         request.user!,
         request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [],
         query.view,
+        query.requestStatus,
       ),
     );
   }
