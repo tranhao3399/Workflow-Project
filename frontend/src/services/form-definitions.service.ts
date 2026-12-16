@@ -1,3 +1,4 @@
+import { listResourceHistory } from './audit-history.service'
 import type {
   FormBuilderReferenceData,
   FormCategory,
@@ -7,6 +8,7 @@ import type {
   FormField,
   FormSettings,
   PaginatedResponse,
+  PaginationFilter,
 } from '../types/workflow'
 import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
@@ -51,6 +53,12 @@ export interface CreateFormGroupInput {
 }
 
 export type UpdateFormGroupInput = Partial<CreateFormGroupInput>
+
+export type FormGroupMember = Pick<FormDefinition, 'id' | 'code' | 'name' | 'version' | 'status'>
+
+export function listFormGroupForms(id: string, filter: PaginationFilter = {}): Promise<PaginatedResponse<FormGroupMember>> {
+  return apiClient(withQuery(`/form-groups/${encodeURIComponent(id)}/forms`, filter))
+}
 
 export function listFormDefinitions(filter: FormDefinitionFilter = {}): Promise<PaginatedResponse<FormDefinition>> {
   return apiClient(withQuery('/form-definitions', filter))
@@ -142,10 +150,8 @@ export interface FormGroupAuditLog {
 }
 
 export async function getFormGroupAuditLogs(groupId: string): Promise<FormGroupAuditLog[]> {
-  const response = await apiClient<{ data: FormGroupAuditLog[] }>(
-    `/audit-logs?resourceType=FORM_GROUP&resourceId=${encodeURIComponent(groupId)}&page=1&limit=100`,
-  )
-  return response.data
+  const logs = await listResourceHistory<FormGroupAuditLog>(`/form-groups/${encodeURIComponent(groupId)}/activity`)
+  return logs
     .filter((event) => ['FORM_GROUP.CREATED', 'FORM_GROUP.UPDATED'].includes(event.action))
     .sort((left, right) => new Date(right.occurredAt).getTime() - new Date(left.occurredAt).getTime())
 }

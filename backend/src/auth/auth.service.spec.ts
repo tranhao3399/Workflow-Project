@@ -76,6 +76,30 @@ function createService(overrides: {
   return { service: new AuthService(users as never, jwt as never, audit as never, mail as never, config as never, session as never, rateLimit as never, passwordResetRequest as never, overrides.settingsService as never), users, session, rateLimit, mail, jwt, audit, passwordResetRequest };
 }
 
+describe('AuthService failed login audit reasons', () => {
+  it.each([
+    ['missing', 'Email chưa được đăng ký tài khoản.'],
+    ['inactive', 'Tài khoản đã ngưng hoạt động.'],
+    ['password', 'Mật khẩu không chính xác.'],
+    ['locked', 'Tài khoản đang bị khóa tạm thời do đăng nhập sai quá số lần cho phép.'],
+  ] as const)('given %s login failure, when authenticating, then audit its specific reason without credentials', async (failure, reason) => {
+    const account = failure === 'missing' ? null : { ...user, isActive: failure !== 'inactive',
+      passwordHash: await bcrypt.hash('CorrectPassword123', 4),
+      ...(failure === 'locked' ? { loginLockedUntil: new Date(Date.now() + 60_000) } : {}),
+    };
+    const { service, audit } = createService({ userFindByEmail: vi.fn().mockResolvedValue(account) });
+    await expect(service.login(request as never, { email: user.email, password: 'WrongPrivatePassword123' })).rejects.toMatchObject({ status: 401 });
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(expect.anything(), failure === 'missing' || failure === 'inactive' ? undefined : safeUser, expect.objectContaining({ metadata: expect.objectContaining({ failureReason: reason }) }));
+    expect(JSON.stringify(audit.recordForResolvedActor.mock.calls)).not.toContain('WrongPrivatePassword123');
+  });
+  it('given an IP login limit reached, when authenticating, then record the rate-limit reason', async () => {
+    const { service, audit } = createService();
+    vi.spyOn(service as unknown as { consumeRateLimit(): Promise<boolean> }, 'consumeRateLimit').mockResolvedValueOnce(true);
+    await expect(service.login(request as never, { email: user.email, password: 'PrivatePassword123' })).rejects.toMatchObject({ status: 429 });
+    expect(audit.recordForResolvedActor).toHaveBeenCalledWith(expect.anything(), undefined, expect.objectContaining({ metadata: expect.objectContaining({ failureReason: expect.stringContaining('địa chỉ IP') }) }));
+  });
+});
+
 describe('AuthService password replacement authorization', () => {
   it('given a versioned account, when requesting recovery, then bind the OTP to that credential version', async () => {
     const { service, passwordResetRequest } = createService({

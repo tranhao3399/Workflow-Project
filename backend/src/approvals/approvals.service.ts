@@ -795,11 +795,11 @@ export class ApprovalsService {
         message: 'Người nhận mới không tồn tại hoặc đã ngưng hoạt động.',
       });
     }
-    const role = await this.roles.exists({
+    const role = await this.roles.findOneAndUpdate({
       _id: { $in: user.roleIds },
       isActive: true,
       permissionKeys: 'APPROVALS.HANDLE',
-    }).session(session);
+    }, { $inc: { approvalAssignmentVersion: 1 } }, { session, timestamps: false }).select({ _id: 1 }).lean().exec();
     if (!role) {
       throw new BadRequestException({
         code: 'ASSIGNEE_PERMISSION_REQUIRED',

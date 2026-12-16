@@ -313,6 +313,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
 
     const roles = {
       find: vi.fn().mockReturnValue(query([{ _id: roleId }])),
+      updateMany: vi.fn().mockReturnValue(query({ matchedCount: 1 })),
     };
     const users = {
       find: vi.fn().mockReturnValue(

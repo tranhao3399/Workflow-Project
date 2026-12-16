@@ -48,6 +48,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
   const [hasError, setHasError] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
+  const requestVersion = useRef(0)
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => { setSearch(searchInput.trim()); setPage(1) }, 300)
@@ -56,6 +57,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
 
   const load = useCallback(async (refreshVersion: number) => {
     if (refreshVersion < 0) return
+    const current = ++requestVersion.current
     try {
       const result = await listWorkflowDefinitions({
         page,
@@ -69,20 +71,24 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
         sortBy,
         sortOrder,
       })
+      if (current !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
+      if (current !== requestVersion.current) return
       setHasError(true)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (current === requestVersion.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [limit, page, search, sortBy, sortOrder, status])
 
-  useEffect(() => { const id = window.setTimeout(() => { void load(reloadVersion) }, 0); return () => window.clearTimeout(id) }, [load, reloadVersion])
+  useEffect(() => { const id = window.setTimeout(() => { void load(reloadVersion) }, 0); return () => { window.clearTimeout(id); requestVersion.current += 1 } }, [load, reloadVersion])
 
   const activeFilterCount = Number(status !== '')
   const rangeStart = total ? (page - 1) * limit + 1 : 0
@@ -134,7 +140,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
           </button>
           <button className="secondary-button catalog-refresh-button" type="button" disabled={isLoading || isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
         </div>
-        <AdvancedFilterPanel id="workflow-builder-filters" label="Bộ lọc danh sách quy trình" isOpen={isFilterOpen}>
+        <AdvancedFilterPanel singleField id="workflow-builder-filters" label="Bộ lọc danh sách quy trình" isOpen={isFilterOpen}>
           <div className="advanced-filter-content">
             <div className="advanced-filter-fields">
               <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái quy trình" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatusFilterValue); setPage(1); setIsLoading(true) }} /></label>

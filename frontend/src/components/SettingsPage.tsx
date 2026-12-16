@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import {
   Bell,
   Building2,
@@ -205,12 +206,7 @@ export function SettingsPage({
   const isAnyDirty =
     isPersonalDirty || isGeneralDirty || isEmailDirty || isSecurityDirty
 
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: isAnyDirty }))
-    return () => {
-      window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: false }))
-    }
-  }, [isAnyDirty])
+  useUnsavedChanges(isAnyDirty)
 
   async function saveSection(section: SaveSection) {
     if (isSaving) return

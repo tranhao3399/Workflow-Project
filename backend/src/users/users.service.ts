@@ -1,7 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
-import { type ClientSession, Model, PipelineStage, Types } from 'mongoose';
+import { type ClientSession, type Connection, Model, PipelineStage, Types } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { requireNoPendingApprovals } from '../common/authorization/approval-work-guard.js';
 import { CreateManagedUserDto } from './dto/create-managed-user.dto.js';
 import { UpdateManagedUserDto } from './dto/update-managed-user.dto.js';
 import { ListUsersDto } from './dto/list-users.dto.js';
@@ -117,6 +119,7 @@ export class UsersService {
     @InjectModel(ApprovalTask.name) private readonly approvalTasks: Model<ApprovalTask>,
     @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
     @Optional() private readonly settingsService?: SettingsService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async create(input: CreateUserInput): Promise<UserDocument> {
@@ -467,10 +470,21 @@ export class UsersService {
     if (input.newPassword !== undefined) {
       assertPasswordMeetsPolicy(input.newPassword, this.settingsService?.getCached().security);
     }
-    const user = await this.findById(id);
+    const saved = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', async (session) => {
+      try { return await this.updateManagedAccountInTransaction(request, id, input, session); }
+      catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw new ConflictException('Email hoặc liên kết nhân viên đã được sử dụng.');
+        throw error;
+      }
+    });
+    return this.buildSafeUser(saved.updated, saved.updatedRoles, await this.loadProfile(saved.updated));
+  }
+
+  private async updateManagedAccountInTransaction(request: RequestWithContext, id: string, input: UpdateManagedUserDto, session?: ClientSession) {
+    const user = await queryWithSession(this.userModel.findById(id), session).exec();
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    const currentRoles = await this.findAssignedRoles(user.roleIds ?? []);
-    const roleReferences = input.roleIds ? await this.resolveRoleReferences(input.roleIds) : { ids: user.roleIds ?? [], roles: currentRoles };
+    const currentRoles = await this.findAssignedRoles(user.roleIds ?? [], session);
+    const roleReferences = input.roleIds ? await this.resolveRoleReferences(input.roleIds, session) : { ids: user.roleIds ?? [], roles: currentRoles };
     if (!roleReferences.ids.length) throw new BadRequestException('Tài khoản phải có ít nhất một vai trò.');
     const hadAdminRole = await this.hasAdminRole(user.roleIds ?? []);
     const hasAdminRole = await this.hasAdminRole(roleReferences.ids);
@@ -479,6 +493,19 @@ export class UsersService {
     if (removesAdmin || deactivatesAdmin) await this.ensureNotLastAdmin(user.id);
     const email = input.email?.toLowerCase();
     if (email && email !== user.email && await this.findByEmailForAuth(email)) throw new ConflictException('Email đã được sử dụng.');
+    const employeeChanged = input.employeeId !== undefined && (input.employeeId ?? '') !== (user.employeeId?.toString() ?? '');
+    const employee = employeeChanged && input.employeeId
+      ? await queryWithSession(this.employeeModel.findById(input.employeeId), session).exec() : null;
+    if (employeeChanged && input.employeeId) {
+      if (!employee?.isActive) throw new BadRequestException('Nhân viên không tồn tại hoặc đã ngưng hoạt động.');
+      if (await queryWithSession(this.userModel.exists({ employeeId: employee._id, _id: { $ne: user._id } }), session).exec()) {
+        throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
+      }
+    }
+    const losesApproval = input.roleIds !== undefined
+      && currentRoles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'))
+      && !roleReferences.roles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'));
+    if (losesApproval) await requireNoPendingApprovals(this.approvalTasks, user._id, session);
     const passwordHash = input.newPassword ? await bcrypt.hash(input.newPassword, 12) : undefined;
     const update = {
       $set: {
@@ -487,38 +514,42 @@ export class UsersService {
         ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
         ...(passwordHash ? { passwordHash } : {}),
         ...(input.newPassword ? { passwordChangedAt: new Date() } : {}),
+        ...(employeeChanged && employee ? { employeeId: employee._id } : {}),
         updatedBy: request.user?.id,
       },
       ...(input.newPassword ? { $inc: { passwordVersion: 1 } } : {}),
+      ...(employeeChanged && input.employeeId === null ? { $unset: { employeeId: 1 } } : {}),
     };
-    const updated = input.newPassword || input.isActive === false
-      ? await this.userModel.db.transaction(async (session) => {
-          if (input.isActive === false) {
-            const pending = await this.approvalTasks.exists({ assigneeUserId: user._id, status: 'PENDING' }).session(session).exec();
-            if (pending) {
-              throw new ConflictException({
-                code: 'USER_HAS_PENDING_APPROVALS',
-                message: 'Tài khoản còn công việc phê duyệt đang chờ. Vui lòng chuyển giao các công việc trước khi khóa tài khoản.',
-              });
-            }
-          }
-          const result = await this.userModel.findOneAndUpdate(
-            { _id: id, ...(input.newPassword ? this.passwordVersionFilter(user.passwordVersion ?? 0) : {}) },
-            update,
-            { returnDocument: 'after', runValidators: true, session },
-          ).exec();
-          if (!result) {
-            throw new ConflictException('Mật khẩu đã được thay đổi. Vui lòng tải lại và thử lại.');
-          }
-          if (input.newPassword) await this.invalidateCredentials(result, session);
-          else await this.revokeActiveSessions(result.id, 'ACCOUNT_DEACTIVATED', session);
-          return result;
-        })
+    const applyUpdate = async (activeSession: ClientSession) => {
+      if (input.isActive === false) {
+        await requireNoPendingApprovals(this.approvalTasks, user._id, activeSession);
+      }
+      const result = await this.userModel.findOneAndUpdate(
+        { _id: id, ...(input.newPassword ? this.passwordVersionFilter(user.passwordVersion ?? 0) : {}) },
+        update,
+        { returnDocument: 'after', runValidators: true, session: activeSession },
+      ).exec();
+      if (!result) {
+        throw new ConflictException('Mật khẩu đã được thay đổi. Vui lòng tải lại và thử lại.');
+      }
+      if (input.newPassword) await this.invalidateCredentials(result, activeSession);
+      else if (input.isActive === false) await this.revokeActiveSessions(result.id, 'ACCOUNT_DEACTIVATED', activeSession);
+      return result;
+    };
+    const updated = session ? await applyUpdate(session) : input.newPassword || input.isActive === false
+      ? await this.userModel.db.transaction(applyUpdate)
       : await this.userModel.findByIdAndUpdate(id, update, { returnDocument: 'after', runValidators: true }).exec();
     if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
     const updatedRoles = input.roleIds ? roleReferences.roles : currentRoles;
     const beforeChanges: Record<string, unknown> = {};
     const afterChanges: Record<string, unknown> = {};
+    if (employeeChanged) {
+      beforeChanges.employeeId = user.employeeId?.toString() ?? null;
+      afterChanges.employeeId = employee?._id.toString() ?? null;
+      const previousEmployee = user.employeeId ? await queryWithSession(this.employeeModel.findById(user.employeeId), session).select({ employeeCode: 1 }).lean().exec() : null;
+      beforeChanges.employeeCode = previousEmployee?.employeeCode ?? null;
+      afterChanges.employeeCode = employee?.employeeCode ?? null;
+    }
 
     if (updated.email !== user.email) {
       beforeChanges.email = user.email;
@@ -548,8 +579,8 @@ export class UsersService {
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'USER', id: updated._id.toString(), code: updated.email },
       changes: Object.keys(beforeChanges).length > 0 ? { before: beforeChanges, after: afterChanges } : undefined,
-    });
-    return this.buildSafeUser(updated, updatedRoles, await this.loadProfile(updated));
+    }, session);
+    return { updated, updatedRoles };
   }
 
   async linkManagedEmployee(request: RequestWithContext, userId: string, employeeId: string): Promise<SafeUser> {
@@ -579,39 +610,54 @@ export class UsersService {
   }
 
   async addManagedRoles(request: RequestWithContext, userId: string, roleIds: string[]): Promise<SafeUser> {
-    const user = await this.findById(userId);
+    const updated = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', (session) => this.addManagedRolesInTransaction(request, userId, roleIds, session));
+    return this.toSafeUser(updated);
+  }
+
+  private async addManagedRolesInTransaction(request: RequestWithContext, userId: string, roleIds: string[], session?: ClientSession) {
+    const user = await queryWithSession(this.userModel.findById(userId), session).exec();
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
     const uniqueRoleIds = [...new Set(roleIds)];
-    const roles = await this.roleModel.find({ _id: { $in: uniqueRoleIds }, isActive: true }).exec();
+    const roles = await queryWithSession(this.roleModel.find({ _id: { $in: uniqueRoleIds }, isActive: true }), session).exec();
     if (roles.length !== uniqueRoleIds.length) throw new BadRequestException('Có vai trò không tồn tại hoặc đã ngưng hoạt động.');
     const existingIds = new Set((user.roleIds ?? []).map((roleId) => roleId.toString()));
     const rolesToAdd = roles.filter((role) => !existingIds.has(role._id.toString()));
     if (rolesToAdd.length === 0) throw new ConflictException('Các vai trò đã chọn đã được gán cho tài khoản.');
-    const updated = await this.userModel.findByIdAndUpdate(userId, { $addToSet: { roleIds: { $each: rolesToAdd.map((role) => role._id) } }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }).exec();
+    const updated = await queryWithSession(this.userModel.findByIdAndUpdate(userId, { $addToSet: { roleIds: { $each: rolesToAdd.map((role) => role._id) } }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }), session).exec();
     if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    await this.auditLogService.record(request, { action: 'USER.ROLES_ADDED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { after: { roleIds: rolesToAdd.map((role) => role._id.toString()), roles: rolesToAdd.map((role) => role.key) } } });
-    return this.toSafeUser(updated);
+    await this.auditLogService.record(request, { action: 'USER.ROLES_ADDED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { after: { roleIds: rolesToAdd.map((role) => role._id.toString()), roles: rolesToAdd.map((role) => role.key) } } }, session);
+    return updated;
   }
 
   async removeManagedRoles(request: RequestWithContext, userId: string, roleIds: string[]): Promise<SafeUser> {
-    const user = await this.findById(userId);
+    const updated = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', (session) => this.removeManagedRolesInTransaction(request, userId, roleIds, session));
+    return this.toSafeUser(updated);
+  }
+
+  private async removeManagedRolesInTransaction(request: RequestWithContext, userId: string, roleIds: string[], session?: ClientSession) {
+    const user = await queryWithSession(this.userModel.findById(userId), session).exec();
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
     const idsToRemove = new Set(roleIds);
     const currentIds = (user.roleIds ?? []).map((roleId) => roleId.toString());
     if (roleIds.some((roleId) => !currentIds.includes(roleId))) throw new BadRequestException('Có vai trò chưa được gán cho tài khoản.');
     const nextRoleIds = (user.roleIds ?? []).filter((roleId) => !idsToRemove.has(roleId.toString()));
     if (nextRoleIds.length === 0) throw new BadRequestException('Tài khoản phải có ít nhất một vai trò.');
-    const removedRoles = await this.roleModel.find({ _id: { $in: roleIds } }).exec();
+    const removedRoles = await queryWithSession(this.roleModel.find({ _id: { $in: roleIds } }), session).exec();
     const removesAdmin = await this.hasAdminRole(user.roleIds ?? []) && !await this.hasAdminRole(nextRoleIds);
     if (removesAdmin) await this.ensureNotLastAdmin(user.id);
-    const updated = await this.userModel.findOneAndUpdate(
+    const remaining = await this.findAssignedRoles(nextRoleIds, session);
+    if (!remaining.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'))) {
+      await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+    }
+    const updated = await queryWithSession(this.userModel.findOneAndUpdate(
       { _id: userId, roleIds: { $elemMatch: { $nin: roleIds.map((id) => new Types.ObjectId(id)) } } },
       { $pull: { roleIds: { $in: roleIds } }, $set: { updatedBy: request.user?.id } },
-      { returnDocument: 'after', runValidators: true },
-    ).exec();
+      // The filter preserves a remaining role; array-level validators do not support $pull.$in.
+      { returnDocument: 'after', runValidators: false },
+    ), session).exec();
     if (!updated) throw new ConflictException('Tài khoản đã thay đổi hoặc không còn vai trò khác. Vui lòng tải lại.');
-    await this.auditLogService.record(request, { action: 'USER.ROLES_REMOVED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { roleIds: removedRoles.map((role) => role._id.toString()), roles: removedRoles.map((role) => role.key) } } });
-    return this.toSafeUser(updated);
+    await this.auditLogService.record(request, { action: 'USER.ROLES_REMOVED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { roleIds: removedRoles.map((role) => role._id.toString()), roles: removedRoles.map((role) => role.key) } } }, session);
+    return updated;
   }
 
   async toSafeUser(user: UserDocument): Promise<SafeUser> {
@@ -771,9 +817,9 @@ export class UsersService {
     return roles.includes(UserRole.ADMIN) ? UserRole.ADMIN : roles[0] ?? UserRole.EMPLOYEE;
   }
 
-  private async findAssignedRoles(roleIds: Types.ObjectId[]): Promise<RoleDocument[]> {
+  private async findAssignedRoles(roleIds: Types.ObjectId[], session?: ClientSession): Promise<RoleDocument[]> {
     if (!roleIds.length) return [];
-    const roles = await this.roleModel.find({ _id: { $in: roleIds } }).exec();
+    const roles = await queryWithSession(this.roleModel.find({ _id: { $in: roleIds } }), session).exec();
     return this.orderRoles(roleIds, roles);
   }
 
@@ -799,10 +845,10 @@ export class UsersService {
     });
   }
 
-  private async resolveRoleReferences(roleIds: string[]): Promise<{ ids: Types.ObjectId[]; roles: RoleDocument[] }> {
+  private async resolveRoleReferences(roleIds: string[], session?: ClientSession): Promise<{ ids: Types.ObjectId[]; roles: RoleDocument[] }> {
     const uniqueRoleIds = [...new Set(roleIds)];
     if (!uniqueRoleIds.length) throw new BadRequestException('Tài khoản phải có ít nhất một vai trò.');
-    const roles = await this.roleModel.find({ _id: { $in: uniqueRoleIds }, isActive: true }).exec();
+    const roles = await queryWithSession(this.roleModel.find({ _id: { $in: uniqueRoleIds }, isActive: true }), session).exec();
     if (roles.length !== uniqueRoleIds.length) throw new BadRequestException('Có vai trò không tồn tại hoặc đã ngưng hoạt động.');
     const roleMap = new Map(roles.map((role) => [role._id.toString(), role]));
     const orderedRoles = uniqueRoleIds.map((roleId) => roleMap.get(roleId)).filter((role): role is typeof roles[number] => Boolean(role));

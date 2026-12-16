@@ -34,6 +34,17 @@ const outcomeOptions = [
   { value: 'FAILED', label: 'Thất bại' },
 ]
 const fieldLabels: Record<string, string> = {
+  'general.companyName': 'Tên công ty', 'general.systemName': 'Tên hệ thống',
+  'general.companyTagline': 'Khẩu hiệu', 'general.supportEmail': 'Email hỗ trợ', 'general.dateFormat': 'Định dạng ngày',
+  'security.minPasswordLength': 'Độ dài mật khẩu tối thiểu', 'security.requireUppercase': 'Bắt buộc chữ hoa',
+  'security.requireNumber': 'Bắt buộc chữ số', 'security.requireSpecialChar': 'Bắt buộc ký tự đặc biệt',
+  'security.maxFailedLoginAttempts': 'Số lần đăng nhập sai tối đa',
+  'security.lockoutDurationMinutes': 'Thời gian khóa tài khoản (phút)', 'security.sessionTtlHours': 'Thời hạn phiên (giờ)',
+  'email.enabled': 'Gửi email', 'email.smtpHost': 'Máy chủ email', 'email.smtpPort': 'Cổng email',
+  'email.smtpSecure': 'Kết nối email bảo mật', 'email.smtpUser': 'Tài khoản gửi email',
+  'email.fromEmail': 'Địa chỉ email người gửi', 'email.fromName': 'Tên hiển thị người gửi',
+  'email.events.approvalAssigned': 'Email giao việc phê duyệt', 'email.events.revisionRequested': 'Email yêu cầu bổ sung',
+  'email.events.decisionCompleted': 'Email kết quả xử lý', 'email.events.slaOverdue': 'Email nhắc quá hạn',
   fullName: 'Họ và tên', email: 'Email', employeeCode: 'Mã nhân viên', workEmail: 'Email công việc',
   phone: 'Điện thoại', address: 'Địa chỉ', status: 'Trạng thái', isActive: 'Trạng thái hoạt động',
   isSystem: 'Vai trò hệ thống', key: 'Mã vai trò',
@@ -241,8 +252,17 @@ function displayValue(value: unknown): string {
 }
 
 function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChangeEntry[] {
-  const before = log.changes?.before ?? {}
-  const after = log.changes?.after ?? {}
+  const settings = log.resource.type === 'WORKSPACE_MODULE' && log.resource.id === 'SYSTEM_SETTINGS'
+  const flattenSettings = (snapshot: Record<string, unknown>, prefix = ''): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(snapshot).flatMap(([key, value]) => {
+      const path = prefix ? `${prefix}.${key}` : key
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return Object.entries(flattenSettings(value as Record<string, unknown>, path))
+      }
+      return fieldLabels[path] ? [[path, value]] : []
+    }))
+  const before = settings ? flattenSettings(log.changes?.before ?? {}) : log.changes?.before ?? {}
+  const after = settings ? flattenSettings(log.changes?.after ?? {}) : log.changes?.after ?? {}
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
   return keys.flatMap((key): AuditChangeEntry[] => {
     if (key === 'roleIds' && keys.includes('roles')) return []
@@ -326,14 +346,16 @@ const metadataDetailLabels: ReadonlyArray<{ key: string; label: string }> = [
 ]
 
 function businessMetadataEntries(log: AuditLogRecord): Array<{ label: string; value: string }> {
-  if (!log.metadata) return []
   const items: Array<{ label: string; value: string }> = []
   for (const field of metadataDetailLabels) {
-    const raw = log.metadata[field.key]
+    const raw = log.metadata?.[field.key]
     if (raw === undefined || raw === null || raw === '') continue
     const formatted = typeof raw === 'string' ? raw.trim() : displayValue(raw)
     if (!formatted || isTechnicalReference(formatted)) continue
     items.push({ label: field.label, value: formatted })
+  }
+  if (log.outcome !== 'SUCCESS' && !log.metadata?.failureReason && !log.metadata?.errorMessage) {
+    items.push({ label: 'Lý do thất bại', value: 'Nhật ký này chưa ghi nhận lý do cụ thể.' })
   }
   return items
 }

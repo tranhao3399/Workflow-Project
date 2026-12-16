@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuditHistory } from '../hooks/useAuditHistory';
+import { AuditHistoryFeedback } from './ui/AuditHistoryFeedback';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { ApiError, resolveApiAssetUrl } from '../services/api-client';
 import {
@@ -167,7 +169,7 @@ export function DepartmentDetailPage({
   const [positions, setPositions] = useState<JobTitlePreview[]>([]);
   const [draftPositions, setDraftPositions] = useState<JobTitlePreview[]>([]);
   const [catalog, setCatalog] = useState<JobTitlePreview[]>([]);
-  const [logs, setLogs] = useState<DepartmentAuditLog[]>([]);
+  const { logs, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(canViewAuditLogs ? departmentId : undefined, getDepartmentAuditLogs);
   const [visibleLogs, setVisibleLogs] = useState(5);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -224,20 +226,17 @@ export function DepartmentDetailPage({
     setNotice(message);
   }
 
-  async function refreshAppliedPositions(): Promise<void> {
-    const [assigned, activeCatalog, auditLogs] = await Promise.all([
+  async function refreshAppliedPositions(refreshHistory = true): Promise<void> {
+    const [assigned, activeCatalog] = await Promise.all([
       getDepartmentPositionsFromApi(departmentId),
       canViewJobTitles && canUpdateDepartment
         ? getActivePositionCatalogFromApi().catch(() => [])
         : Promise.resolve([]),
-      canViewAuditLogs
-        ? getDepartmentAuditLogs(departmentId).catch(() => [])
-        : Promise.resolve([]),
+      refreshHistory ? reloadAudit() : Promise.resolve(),
     ]);
     setPositions(assigned);
     setDraftPositions(assigned);
     setCatalog(activeCatalog);
-    setLogs(auditLogs);
     setVisibleLogs(5);
   }
 
@@ -260,7 +259,7 @@ export function DepartmentDetailPage({
       setDraftUnitType(departmentResult.unitType);
       setDraftParentId(departmentResult.parentId ?? '');
       setDraftManagerEmployeeId(departmentResult.managerEmployeeId ?? '');
-      await refreshAppliedPositions();
+      await refreshAppliedPositions(false);
       setHasError(false);
     } catch {
       setHasError(true);
@@ -574,7 +573,7 @@ export function DepartmentDetailPage({
       if (positionsChanged) {
         await refreshAppliedPositions();
       } else {
-        setLogs(await getDepartmentAuditLogs(departmentId).catch(() => logs));
+        await reloadAudit();
         setVisibleLogs(5);
       }
     } catch (error) {
@@ -1413,7 +1412,7 @@ export function DepartmentDetailPage({
           </div>
         </div>
         <SurfaceCard className="employee-activity-card">
-          {logs.length === 0 ? (
+          {auditLoading || auditError || !canViewAuditLogs ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError || 'Bạn không có quyền xem lịch sử này.'} onRetry={() => void reloadAudit()} /> : logs.length === 0 ? (
             <p className="employee-activity-empty">
               Chưa có lịch sử liên quan đến phòng ban này.
             </p>

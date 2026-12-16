@@ -1,3 +1,4 @@
+import { listResourceHistory } from './audit-history.service'
 import { apiClient } from "./api-client";
 import type { ApiDataResponse } from "./api-client";
 import type {
@@ -295,10 +296,8 @@ export interface JobTitleAuditLog {
 export async function getJobTitleAuditLogs(
   jobTitleId: string,
 ): Promise<JobTitleAuditLog[]> {
-  const response = await apiClient<{ data: JobTitleAuditLog[] }>(
-    `/audit-logs?resourceType=POSITION&resourceId=${encodeURIComponent(jobTitleId)}&page=1&limit=100`,
-  );
-  return response.data
+  const logs = await listResourceHistory<JobTitleAuditLog>(`/job-titles/${encodeURIComponent(jobTitleId)}/activity`)
+  return logs
     .filter((event) =>
       ["POSITION.CREATED", "POSITION.UPDATED", "POSITION.DEACTIVATED"].includes(
         event.action,

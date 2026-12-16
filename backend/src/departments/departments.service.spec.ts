@@ -573,7 +573,7 @@ describe('DepartmentsService organization hierarchy', () => {
         positionId: 'pos-new',
         createdBy: 'admin-1',
       },
-    ]);
+    ], { session: undefined });
   });
 
   it('given an employee whose linked user lacks APPROVALS.HANDLE, when assigned as department manager, then validation throws BadRequestException', async () => {

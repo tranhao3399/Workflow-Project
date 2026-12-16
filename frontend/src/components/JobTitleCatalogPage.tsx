@@ -96,15 +96,6 @@ export function JobTitleCatalogPage({ onCreateJobTitle, onOpenJobTitle, canCreat
   }
 
   function refresh() {
-    setSearchInput('')
-    setSearchQuery('')
-    setStatus('ALL')
-    setPage(1)
-    setPageSize(10)
-    setSortBy('name')
-    setSortOrder('asc')
-    setHasUserSorted(false)
-    setIsFilterOpen(false)
     setOpenSelect(null)
     void load(true)
   }
@@ -130,7 +121,7 @@ export function JobTitleCatalogPage({ onCreateJobTitle, onOpenJobTitle, canCreat
             <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}><svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg><span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}</button>
             <button className="secondary-button catalog-refresh-button" type="button" onClick={refresh} disabled={isRefreshing}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
           </div>
-          <AdvancedFilterPanel id="job-title-filters" label="Bộ lọc chức danh" isOpen={isFilterOpen}><div className="advanced-filter-content"><div className="advanced-filter-fields"><label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc theo trạng thái chức danh" value={status} options={[{ value: 'ALL', label: 'Tất cả trạng thái' }, { value: 'ACTIVE', label: 'Hoạt động' }, { value: 'INACTIVE', label: 'Ngưng hoạt động' }]} isOpen={openSelect === 'status'} onOpenChange={(open) => setOpenSelect(open ? 'status' : null)} onChange={(value) => { setStatus(value as StatusFilter); setPage(1) }} /></label></div>{activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}</div></AdvancedFilterPanel>
+          <AdvancedFilterPanel singleField id="job-title-filters" label="Bộ lọc chức danh" isOpen={isFilterOpen}><div className="advanced-filter-content"><div className="advanced-filter-fields"><label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc theo trạng thái chức danh" value={status} options={[{ value: 'ALL', label: 'Tất cả trạng thái' }, { value: 'ACTIVE', label: 'Hoạt động' }, { value: 'INACTIVE', label: 'Ngưng hoạt động' }]} isOpen={openSelect === 'status'} onOpenChange={(open) => setOpenSelect(open ? 'status' : null)} onChange={(value) => { setStatus(value as StatusFilter); setPage(1) }} /></label></div>{activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}</div></AdvancedFilterPanel>
         </div>
       </ListToolbar>
       <DataTable className="admin-table master-data-table" fixedLayout><thead><tr>

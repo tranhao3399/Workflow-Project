@@ -66,6 +66,7 @@ export function FormBuilderCatalogPage({
   const [hasError, setHasError] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
+  const requestVersion = useRef(0)
 
   const selectedGroup = groups.find((group) => group.id === selectedGroupId) ?? null
   const hasActiveGroups = groups.some((group) => group.isActive)
@@ -87,6 +88,7 @@ export function FormBuilderCatalogPage({
 
   const load = useCallback(async (refreshVersion: number) => {
     if (refreshVersion < 0) return
+    const current = ++requestVersion.current
     try {
       const [nextGroups, result] = await Promise.all([
         listFormGroups(),
@@ -104,6 +106,7 @@ export function FormBuilderCatalogPage({
           sortOrder,
         }),
       ])
+      if (current !== requestVersion.current) return
       setGroups(nextGroups)
       if (selectedGroupId && !nextGroups.some((group) => group.id === selectedGroupId)) {
         setSelectedGroupId(null)
@@ -116,16 +119,19 @@ export function FormBuilderCatalogPage({
       setHasError(false)
       if (page > nextTotalPages) setPage(nextTotalPages)
     } catch {
+      if (current !== requestVersion.current) return
       setHasError(true)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (current === requestVersion.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [limit, page, search, selectedGroupId, sortBy, sortOrder, status])
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => void load(reloadVersion), 0)
-    return () => window.clearTimeout(timeoutId)
+    return () => { window.clearTimeout(timeoutId); requestVersion.current += 1 }
   }, [load, reloadVersion])
 
   function selectGroup(groupId: string | null) {

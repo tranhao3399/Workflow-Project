@@ -85,12 +85,12 @@ export async function createUser(values: UserFormValues & { temporaryPassword: s
   }).then((response) => response.data)
 }
 
-type UpdateUserValues = Omit<UserFormValues, 'roleIds'> & { roleIds?: string[]; newPassword?: string }
+type UpdateUserValues = Omit<UserFormValues, 'roleIds' | 'employeeId'> & { employeeId?: string | null; roleIds?: string[]; newPassword?: string }
 
 export async function updateUser(userId: string, values: UpdateUserValues): Promise<User> {
   return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ email: values.email.trim().toLowerCase(), ...(values.roleIds !== undefined ? { roleIds: values.roleIds } : {}), isActive: values.isActive, ...(values.newPassword ? { newPassword: values.newPassword } : {}) }),
+    body: JSON.stringify({ email: values.email.trim().toLowerCase(), ...(values.employeeId !== undefined ? { employeeId: values.employeeId } : {}), ...(values.roleIds !== undefined ? { roleIds: values.roleIds } : {}), isActive: values.isActive, ...(values.newPassword ? { newPassword: values.newPassword } : {}) }),
   }).then((response) => response.data)
 }
 

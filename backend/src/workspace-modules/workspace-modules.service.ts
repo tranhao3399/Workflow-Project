@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { WorkspaceModuleUpdateItemDto } from './dto/batch-update-workspace-modules.dto.js';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, type Connection } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -32,6 +34,7 @@ export class WorkspaceModulesService implements OnModuleInit {
   constructor(
     @InjectModel(WorkspaceModule.name) private readonly modules: Model<WorkspaceModule>,
     private readonly auditLogs: AuditLogService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async onModuleInit() {
@@ -73,23 +76,37 @@ export class WorkspaceModulesService implements OnModuleInit {
   }
 
   async update(request: RequestWithContext, moduleKey: string, updateDto: UpdateWorkspaceModuleDto) {
-    const normalizedKey = moduleKey.toUpperCase();
-    const existing = await this.modules.findOne({ moduleKey: normalizedKey }).exec();
+    const existing = await this.modules.findOne({ moduleKey: moduleKey.toUpperCase() }).exec();
     if (!existing) throw new NotFoundException('Không tìm thấy module.');
-    if (existing.isCore && updateDto.isEnabled === false) throw new BadRequestException('Không thể tắt module lõi.');
-    const updated = await this.modules.findOneAndUpdate(
-      { moduleKey: normalizedKey },
-      { $set: updateDto },
-      { returnDocument: 'after', runValidators: true },
-    ).exec();
-    if (!updated) throw new NotFoundException('Không tìm thấy module.');
-    await this.auditLogs.record(request, {
-      action: 'WORKSPACE_MODULE.UPDATED',
-      outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'WORKSPACE_MODULE', id: updated.moduleKey, code: updated.moduleKey },
-      changes: { before: this.snapshot(existing), after: this.snapshot(updated) },
+    return (await this.updateBatch(request, [{ moduleKey: existing.moduleKey, isEnabled: updateDto.isEnabled ?? existing.isEnabled }]))[0];
+  }
+
+  async updateBatch(request: RequestWithContext, items: WorkspaceModuleUpdateItemDto[]) {
+    return withSerializedTransaction(this.connection, 'WORKSPACE_MODULES', async (session) => {
+      const changes = [];
+      for (const item of items) {
+        const existing = await queryWithSession(this.modules.findOne({ moduleKey: item.moduleKey.toUpperCase() }), session).exec();
+        if (!existing) throw new NotFoundException('Không tìm thấy module.');
+        if (existing.isCore && !item.isEnabled) throw new BadRequestException('Không thể tắt module lõi.');
+        changes.push({ existing, isEnabled: item.isEnabled });
+      }
+      const saved = [];
+      for (const { existing, isEnabled } of changes) {
+        const updated = await queryWithSession(this.modules.findOneAndUpdate(
+          { moduleKey: existing.moduleKey },
+          { $set: { isEnabled } },
+          { returnDocument: 'after', runValidators: true },
+        ), session).exec();
+        if (!updated) throw new NotFoundException('Không tìm thấy module.');
+        await this.auditLogs.record(request, {
+          action: 'WORKSPACE_MODULE.UPDATED', outcome: AuditOutcome.SUCCESS,
+          resource: { type: 'WORKSPACE_MODULE', id: updated.moduleKey, code: updated.moduleKey },
+          changes: { before: this.snapshot(existing), after: this.snapshot(updated) },
+        }, session);
+        saved.push(updated.toObject());
+      }
+      return saved;
     });
-    return updated.toObject();
   }
 
   private snapshot(module: WorkspaceModule) {

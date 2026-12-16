@@ -1,3 +1,4 @@
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import {
   BadRequestException,
   ConflictException,
@@ -6,8 +7,8 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, Types, type ClientSession, type Connection } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import {
@@ -60,6 +61,7 @@ export class EmployeesService {
     @Optional() @InjectModel(User.name) private readonly userModel?: Model<User>,
     @Optional() @InjectModel(Role.name) private readonly roleModel?: Model<Role>,
     @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async findManagerOptions() {
@@ -389,13 +391,22 @@ export class EmployeesService {
     return this.employeeCodes.previewNext();
   }
 
-  async update(
+  async update(request: RequestWithContext, id: string, input: UpdateEmployeeDto) {
+    await this.ensureEmployeeAccess(request.user!.id, id);
+    const work = (session?: ClientSession) => this.updateInTransaction(request, id, input, session);
+    const updated = input.managerId !== undefined
+      ? await withSerializedTransaction(this.connection, 'EMPLOYEE_HIERARCHY', work)
+      : await work();
+    return (await this.toDisplayMany([updated]))[0];
+  }
+
+  private async updateInTransaction(
     request: RequestWithContext,
     id: string,
     input: UpdateEmployeeDto,
+    session?: ClientSession,
   ) {
-    await this.ensureEmployeeAccess(request.user!.id, id);
-    const employee = await this.employeeModel.findById(id).exec();
+    const employee = await queryWithSession(this.employeeModel.findById(id), session).exec();
     if (!employee) throw new NotFoundException('Không tìm thấy nhân viên.');
     if (input.departmentId === null || input.positionId === null) {
       throw new BadRequestException(
@@ -407,7 +418,7 @@ export class EmployeesService {
       input.managerId === null
         ? undefined
         : (input.managerId ?? employee.managerId?.toString());
-    await this.ensureManagerIsValid(nextManagerId, employee._id.toString());
+    await this.ensureManagerIsValid(nextManagerId, employee._id.toString(), session);
     const departmentIdChanged =
       input.departmentId !== undefined &&
       input.departmentId !== employee.departmentId?.toString();
@@ -419,6 +430,7 @@ export class EmployeesService {
         ? await this.resolveReferences(
             input.departmentId ?? employee.departmentId?.toString(),
             input.positionId ?? employee.positionId?.toString(),
+            session,
           )
         : {};
     const workUnitIdChanged =
@@ -427,7 +439,7 @@ export class EmployeesService {
     if (input.workUnitId)
       await this.ensureWorkUnitAccess(request.user!.id, input.workUnitId);
     const workUnitReference = workUnitIdChanged
-      ? { workUnitId: await this.resolveWorkUnit(input.workUnitId!) }
+      ? { workUnitId: await this.resolveWorkUnit(input.workUnitId!, session) }
       : {};
 
     const update: Record<string, unknown> = {
@@ -462,7 +474,7 @@ export class EmployeesService {
     if (input.isActive === true && !employee.isActive) unset.endedAt = 1;
 
     try {
-      const updated = await this.employeeModel
+      const updated = await queryWithSession(this.employeeModel
         .findByIdAndUpdate(
           id,
           {
@@ -470,7 +482,7 @@ export class EmployeesService {
             ...(Object.keys(unset).length ? { $unset: unset } : {}),
           },
           { returnDocument: 'after', runValidators: true },
-        )
+        ), session)
         .exec();
       if (!updated) throw new NotFoundException('Không tìm thấy nhân viên.');
 
@@ -482,8 +494,8 @@ export class EmployeesService {
             ? 'EMPLOYEE.ACTIVATED'
             : 'EMPLOYEE.DEACTIVATED'
           : 'EMPLOYEE.UPDATED';
-      await this.audit(request, action, updated, before, after);
-      return (await this.toDisplayMany([updated.toObject()]))[0];
+      await this.audit(request, action, updated, before, after, session);
+      return updated.toObject();
     } catch (error) {
       if (
         isMongoDuplicateKeyError(error) &&
@@ -570,16 +582,17 @@ export class EmployeesService {
   private async ensureManagerIsValid(
     managerId?: string,
     employeeId?: string,
+    session?: ClientSession,
   ): Promise<void> {
     if (!managerId) return;
     if (managerId === employeeId)
       throw new BadRequestException(
         'Nhân viên không thể là quản lý trực tiếp của chính mình.',
       );
-    const manager = await this.employeeModel.exists({
+    const manager = await queryWithSession(this.employeeModel.exists({
       _id: managerId,
       isActive: { $ne: false },
-    });
+    }), session);
     if (!manager)
       throw new BadRequestException('Quản lý trực tiếp không tồn tại.');
     if (this.roleModel && this.userModel) {
@@ -587,6 +600,7 @@ export class EmployeesService {
         this.roleModel,
         this.userModel,
         managerId,
+        session,
       );
       if (!hasApprovalPerm) {
         throw new BadRequestException(
@@ -603,8 +617,8 @@ export class EmployeesService {
           'Cấu trúc quản lý nhân viên không được tạo thành vòng lặp.',
         );
       visited.add(cursor);
-      const current = await this.employeeModel
-        .findById(cursor)
+      const current = await queryWithSession(this.employeeModel
+        .findById(cursor), session)
         .select({ managerId: 1 })
         .lean()
         .exec();
@@ -642,8 +656,8 @@ export class EmployeesService {
     }
   }
 
-  private async resolveWorkUnit(workUnitId: string): Promise<Types.ObjectId> {
-    const workUnit = await this.departmentModel
+  private async resolveWorkUnit(workUnitId: string, session?: ClientSession): Promise<Types.ObjectId> {
+    const workUnit = await queryWithSession(this.departmentModel
       .findOne({
         _id: workUnitId,
         isActive: true,
@@ -655,7 +669,7 @@ export class EmployeesService {
             OrganizationUnitType.STORE,
           ],
         },
-      })
+      }), session)
       .select({ _id: 1 })
       .lean()
       .exec();
@@ -669,12 +683,13 @@ export class EmployeesService {
   private async resolveReferences(
     departmentId?: string,
     positionId?: string,
+    session?: ClientSession,
   ): Promise<Record<string, unknown>> {
     const resolved: Record<string, unknown> = {};
     let resolvedDepartmentId: string | undefined;
     let resolvedPositionId: string | undefined;
     if (departmentId) {
-      const department = await this.departmentModel
+      const department = await queryWithSession(this.departmentModel
         .findOne({
           _id: departmentId,
           isActive: true,
@@ -690,7 +705,7 @@ export class EmployeesService {
             },
             { unitType: { $exists: false } },
           ],
-        })
+        }), session)
         .exec();
       if (!department)
         throw new BadRequestException(
@@ -700,8 +715,8 @@ export class EmployeesService {
       resolvedDepartmentId = department._id.toString();
     }
     if (positionId) {
-      const position = await this.positionModel
-        .findOne({ _id: positionId, isActive: true })
+      const position = await queryWithSession(this.positionModel
+        .findOne({ _id: positionId, isActive: true }), session)
         .exec();
       if (!position)
         throw new BadRequestException(
@@ -713,10 +728,10 @@ export class EmployeesService {
     if (!resolvedDepartmentId || !resolvedPositionId)
       throw new BadRequestException('Phòng ban và chức danh là bắt buộc.');
     if (
-      !(await this.departmentPositionModel.exists({
+      !(await queryWithSession(this.departmentPositionModel.exists({
         departmentId: resolvedDepartmentId,
         positionId: resolvedPositionId,
-      }))
+      }), session))
     ) {
       throw new BadRequestException(
         'Chức danh chưa được gán cho phòng ban đã chọn.',
@@ -731,6 +746,7 @@ export class EmployeesService {
     employee: EmployeeDocument,
     before?: Record<string, unknown>,
     after?: Record<string, unknown>,
+    session?: ClientSession,
   ): Promise<void> {
     await this.auditLogService.record(request, {
       action,
@@ -748,7 +764,7 @@ export class EmployeesService {
             },
           }
         : {}),
-    });
+    }, session);
   }
 
   private snapshot(employee: EmployeeDocument): Record<string, unknown> {

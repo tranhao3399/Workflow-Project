@@ -1,7 +1,9 @@
+import { useAuditHistory } from '../hooks/useAuditHistory'
+import { AuditHistoryFeedback } from './ui/AuditHistoryFeedback'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError } from '../services/api-client'
-import { createJobTitleFromApi, deleteJobTitleFromApi, getJobTitleAuditLogs, getJobTitleByIdFromApi, updateJobTitleFromApi, type JobTitleAuditLog } from '../services/master-data.service'
+import { createJobTitleFromApi, deleteJobTitleFromApi, getJobTitleAuditLogs, getJobTitleByIdFromApi, updateJobTitleFromApi } from '../services/master-data.service'
 import type { JobTitleInput } from '../types/master-data'
 import { auditChangeDetails as buildAuditChangeDetails, auditValue, formatAuditSentence } from '../utils/audit-display'
 import { formatDateTime as dateTime } from '../utils/formatters'
@@ -38,7 +40,7 @@ function validate(form: JobTitleInput): FieldErrors {
   return errors
 }
 
-function auditChangeDetails(log: JobTitleAuditLog): string[] {
+function auditChangeDetails(log: Awaited<ReturnType<typeof getJobTitleAuditLogs>>[number]): string[] {
   return buildAuditChangeDetails(log.changes, [
     { key: 'code', label: 'Mã chức danh' },
     { key: 'name', label: 'Tên chức danh' },
@@ -60,7 +62,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
   const [validationToast, setValidationToast] = useState('')
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [auditLogs, setAuditLogs] = useState<JobTitleAuditLog[]>([])
+  const { logs: auditLogs, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(jobTitleId, getJobTitleAuditLogs)
   const [visibleLogs, setVisibleLogs] = useState(5)
   const codeInputRef = useRef<HTMLInputElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
@@ -76,7 +78,6 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
       const next = { name: record.name, code: record.code, isActive: record.isActive }
       setForm(next)
       setOriginal(next)
-      setAuditLogs(await getJobTitleAuditLogs(jobTitleId).catch(() => []))
       setVisibleLogs(5)
       setHasLoadError(false)
     } catch {
@@ -159,7 +160,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
         setForm(next)
         setOriginal(next)
         setIsEditing(false)
-        setAuditLogs(await getJobTitleAuditLogs(jobTitleId).catch(() => auditLogs))
+        await reloadAudit()
         setVisibleLogs(5)
       } else {
         await createJobTitleFromApi(form)
@@ -216,7 +217,7 @@ export function JobTitleForm({ jobTitleId, currentUserId = '', onBack, onSaved, 
         {formError && <p className="job-title-form-server-error" role="alert">{formError}</p>}
       </form>
     </SurfaceCard>
-    {isEdit && <section className="employee-activity-section job-title-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{auditLogs.length === 0 ? <p className="employee-activity-empty">Chưa có lịch sử liên quan đến chức danh này.</p> : <><div className="employee-activity-list">{auditLogs.slice(0, visibleLogs).map((log) => { const changeDetails = auditChangeDetails(log); return <article className="activity-log-row" key={log._id ?? log.id ?? `${log.occurredAt}-${log.action}`}><div><strong>{formatAuditSentence({ action: log.action, actor: log.actor, currentUserId, resourceType: 'POSITION', resourceName: original.name })}</strong>{changeDetails.length > 0 && <p>Thay đổi: {changeDetails.join(' · ')}</p>}</div><time>{dateTime(log.occurredAt)}</time></article> })}</div>{visibleLogs < auditLogs.length && <div className="employee-activity-more"><button className="secondary-button" type="button" onClick={() => setVisibleLogs((count) => count + 5)}>Xem thêm</button></div>}</>}</SurfaceCard></section>}
+    {isEdit && <section className="employee-activity-section job-title-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{auditLoading || auditError ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => void reloadAudit()} /> : auditLogs.length === 0 ? <p className="employee-activity-empty">Chưa có lịch sử liên quan đến chức danh này.</p> : <><div className="employee-activity-list">{auditLogs.slice(0, visibleLogs).map((log) => { const changeDetails = auditChangeDetails(log); return <article className="activity-log-row" key={log._id ?? log.id ?? `${log.occurredAt}-${log.action}`}><div><strong>{formatAuditSentence({ action: log.action, actor: log.actor, currentUserId, resourceType: 'POSITION', resourceName: original.name })}</strong>{changeDetails.length > 0 && <p>Thay đổi: {changeDetails.join(' · ')}</p>}</div><time>{dateTime(log.occurredAt)}</time></article> })}</div>{visibleLogs < auditLogs.length && <div className="employee-activity-more"><button className="secondary-button" type="button" onClick={() => setVisibleLogs((count) => count + 5)}>Xem thêm</button></div>}</>}</SurfaceCard></section>}
     {showDeleteConfirm && <ConfirmDialog title="Xóa chức danh" description="Bạn có chắc chắn muốn xóa chức danh này?" confirmLabel="Xóa" confirmingLabel="Đang xóa..." tone="danger" onCancel={() => setShowDeleteConfirm(false)} onConfirm={() => void deleteJobTitle()} isConfirming={isSaving} compact />}
     {validationToast && <div className="toast-message toast-error" role="alert">{validationToast}</div>}
       {showLeaveConfirm && <ConfirmDialog title="Chưa lưu thay đổi" description="Thông tin chức danh đang chỉnh sửa chưa được lưu. Bạn có chắc chắn muốn rời khỏi trang?" confirmLabel="Rời khỏi trang" variant="discard-changes" onCancel={() => setShowLeaveConfirm(false)} onConfirm={onBack} />}

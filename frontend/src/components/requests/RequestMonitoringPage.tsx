@@ -137,6 +137,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
   const [errorState, setErrorState] = useState<'forbidden' | 'general' | null>(null)
   const [reloadVersion, setReloadVersion] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
+  const requestVersion = useRef(0)
 
   const departmentOptions = useMemo<FilterSelectOption[]>(() => [
     { value: '', label: 'Tất cả đơn vị' },
@@ -197,6 +198,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
       : 'updatedAt'
     const sortOrder: 'asc' | 'desc' = rawSortOrder === 'asc' ? 'asc' : 'desc'
 
+    const current = ++requestVersion.current
     try {
       const result = await listManagedRequests({
         page,
@@ -209,6 +211,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
         sortBy,
         sortOrder,
       } satisfies RequestFilter)
+      if (current !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
@@ -217,16 +220,19 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
         setPage(Math.max(1, result.pagination.totalPages))
       }
     } catch (error) {
+      if (current !== requestVersion.current) return
       setErrorState(error instanceof ApiError && error.status === 403 ? 'forbidden' : 'general')
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (current === requestVersion.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [dateFrom, dateTo, departmentId, limit, page, search, sort, status])
 
   // Data fetching intentionally synchronizes request monitoring with server-side scope and filters.
   // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load, reloadVersion])
+  useEffect(() => { void load(); return () => { requestVersion.current += 1 } }, [load, reloadVersion])
 
   useEffect(() => {
     const refreshFromEvent = () => {

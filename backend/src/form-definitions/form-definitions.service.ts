@@ -1,3 +1,4 @@
+import { createWithSession, queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import {
   BadRequestException,
   ConflictException,
@@ -150,33 +151,147 @@ export class FormDefinitionsService {
   }
 
   async create(request: RequestWithContext, input: CreateFormDefinitionDto) {
-    const code = input.code.trim().toUpperCase();
-    if (await this.forms.exists({ code })) {
-      throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại. Hãy clone phiên bản hiện có để tạo version mới.', field: 'code' });
-    }
-    const fields = this.validator.ensureSystemRequestFields(input.fields) as FormField[];
-    const settings = this.normalizeSettings(input.settings);
-    if (settings) this.validator.assertDefinitionValid(fields, settings);
-    else this.validator.assertDefinitionValid(fields);
-    this.validator.assertSystemRequestFieldsValid(fields);
-    const groupId = await this.formGroups.requireAssignable(input.groupId);
-    try {
-      const item = await this.forms.create({
-        code,
-        version: 1,
-        name: input.name.trim(),
-        groupId,
-        ...(input.category ? { category: input.category } : {}),
-        description: input.description?.trim(),
-        status: 'DRAFT',
-        fields,
-        settings: settings ?? {},
-        createdBy: this.actorId(request),
-        updatedBy: this.actorId(request),
-      });
+    return this.inOptionalTransaction(async (session) => {
+      const code = input.code.trim().toUpperCase();
+      if (await queryWithSession(this.forms.exists({ code }), session)) {
+        throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại. Hãy clone phiên bản hiện có để tạo version mới.', field: 'code' });
+      }
+      const fields = this.validator.ensureSystemRequestFields(input.fields) as FormField[];
+      const settings = this.normalizeSettings(input.settings);
+      if (settings) this.validator.assertDefinitionValid(fields, settings);
+      else this.validator.assertDefinitionValid(fields);
+      this.validator.assertSystemRequestFieldsValid(fields);
+      const groupId = await this.formGroups.requireAssignable(input.groupId, session);
+      try {
+        const item = await createWithSession<FormDefinition>(this.forms, {
+          code,
+          version: 1,
+          name: input.name.trim(),
+          groupId,
+          ...(input.category ? { category: input.category } : {}),
+          description: input.description?.trim(),
+          status: 'DRAFT',
+          fields,
+          settings: settings ?? {},
+          createdBy: this.actorId(request),
+          updatedBy: this.actorId(request),
+        }, session);
+        await this.auditLogs.record(request, {
+          action: 'FORM.CREATED',
+          description: 'Đã tạo biểu mẫu nháp.',
+          outcome: AuditOutcome.SUCCESS,
+          resource: {
+            type: 'FORM_DEFINITION',
+            id: item._id.toString(),
+            code: item.code,
+            name: item.name,
+          },
+          changes: {
+            after: {
+              code: item.code,
+              name: item.name,
+              version: item.version,
+              status: item.status,
+            },
+          },
+        }, session);
+        const groups = await this.resolveGroups([item], session);
+        return this.toResponse(item, new Map(), groups);
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
+        throw error;
+      }
+        });
+  }
+
+  async update(request: RequestWithContext, id: string, input: UpdateFormDefinitionDto) {
+    return this.inOptionalTransaction(async (session) => {
+      const current = await queryWithSession(this.forms.findById(id), session).exec();
+      if (!current) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+      this.requireDraft(current);
+      const before = {
+        code: current.code,
+        name: current.name,
+        version: current.version,
+        status: current.status,
+      };
+
+      const nextCode = input.code?.trim().toUpperCase() ?? current.code;
+      const codeChanged = nextCode !== current.code;
+      if (codeChanged && await queryWithSession(this.forms.exists({ code: nextCode, _id: { $ne: current._id } }), session)) {
+        throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
+      }
+
+      const currentData = current.toObject();
+      const nextFields = this.validator.ensureSystemRequestFields(
+        input.fields ?? currentData.fields,
+      ) as FormField[];
+      const nextSettings = input.settings !== undefined
+        ? this.normalizeSettings({ ...currentData.settings, ...input.settings })
+        : this.normalizeSettings(currentData.settings);
+      if (nextSettings) this.validator.assertDefinitionValid(nextFields, nextSettings);
+      else this.validator.assertDefinitionValid(nextFields);
+      this.validator.assertSystemRequestFieldsValid(nextFields);
+      if (input.groupId !== undefined && !input.groupId) {
+        throw new BadRequestException({ message: 'Biểu mẫu bắt buộc phải thuộc một nhóm biểu mẫu.', field: 'groupId' });
+      }
+      const nextGroupId = input.groupId !== undefined
+        ? await this.formGroups.requireAssignable(input.groupId, session)
+        : undefined;
+      const groupChanged = nextGroupId !== undefined
+        && nextGroupId.toString() !== (current.groupId?.toString() ?? '');
+      const update: Record<string, unknown> = { updatedBy: this.actorId(request) };
+      const unset: Record<string, 1> = {};
+      if (codeChanged) update.code = nextCode;
+      if (input.name !== undefined) update.name = input.name.trim();
+      if (groupChanged && nextGroupId) update.groupId = nextGroupId;
+      if (input.category === null) unset.category = 1;
+      else if (input.category !== undefined) update.category = input.category;
+      if (input.description !== undefined) update.description = input.description.trim();
+      if (
+        input.fields !== undefined
+        || JSON.stringify(nextFields) !== JSON.stringify(currentData.fields)
+      ) {
+        update.fields = nextFields;
+      }
+      if (input.settings !== undefined) {
+        update.settings = nextSettings ?? {};
+      }
+
+      let item: FormDefinitionDocument | null;
+      try {
+        item = await queryWithSession(this.forms.findOneAndUpdate(
+          { _id: current._id, status: 'DRAFT', __v: current.get('__v') },
+          {
+            $set: update,
+            ...(Object.keys(unset).length ? { $unset: unset } : {}),
+            $inc: { __v: 1 },
+          },
+          { returnDocument: 'after', runValidators: true },
+        ), session).exec();
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) {
+          throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
+        }
+        throw error;
+      }
+      if (!item) {
+        const latest = await queryWithSession(this.forms.findById(current._id), session).select({ status: 1 }).lean().exec();
+        if (!latest) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+        if (latest.status !== 'DRAFT') {
+          throw new ConflictException({
+            code: 'FORM_NOT_DRAFT',
+            message: 'Biểu mẫu đã rời trạng thái DRAFT và không thể cập nhật.',
+          });
+        }
+        throw new ConflictException({
+          code: 'FORM_CONCURRENT_MODIFICATION',
+          message: 'Biểu mẫu vừa được cập nhật bởi thao tác khác. Vui lòng tải lại dữ liệu.',
+        });
+      }
       await this.auditLogs.record(request, {
-        action: 'FORM.CREATED',
-        description: 'Đã tạo biểu mẫu nháp.',
+        action: 'FORM.UPDATED',
+        description: 'Đã cập nhật biểu mẫu nháp.',
         outcome: AuditOutcome.SUCCESS,
         resource: {
           type: 'FORM_DEFINITION',
@@ -185,6 +300,7 @@ export class FormDefinitionsService {
           name: item.name,
         },
         changes: {
+          before,
           after: {
             code: item.code,
             name: item.name,
@@ -192,133 +308,22 @@ export class FormDefinitionsService {
             status: item.status,
           },
         },
-      });
-      const groups = await this.resolveGroups([item]);
+        metadata: {
+          changedCode: codeChanged,
+          changedDefinition: input.fields !== undefined,
+          changedSettings: input.settings !== undefined,
+          changedDescription: input.description !== undefined,
+        },
+      }, session);
+      if (groupChanged && nextGroupId) {
+        await queryWithSession(this.forms.updateMany(
+          { code: item.code, _id: { $ne: item._id } },
+          { $set: { groupId: nextGroupId } },
+        ), session).exec();
+      }
+      const groups = await this.resolveGroups([item], session);
       return this.toResponse(item, new Map(), groups);
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
-      throw error;
-    }
-  }
-
-  async update(request: RequestWithContext, id: string, input: UpdateFormDefinitionDto) {
-    const current = await this.forms.findById(id).exec();
-    if (!current) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-    this.requireDraft(current);
-    const before = {
-      code: current.code,
-      name: current.name,
-      version: current.version,
-      status: current.status,
-    };
-
-    const nextCode = input.code?.trim().toUpperCase() ?? current.code;
-    const codeChanged = nextCode !== current.code;
-    if (codeChanged && await this.forms.exists({ code: nextCode, _id: { $ne: current._id } })) {
-      throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
-    }
-
-    const currentData = current.toObject();
-    const nextFields = this.validator.ensureSystemRequestFields(
-      input.fields ?? currentData.fields,
-    ) as FormField[];
-    const nextSettings = input.settings !== undefined
-      ? this.normalizeSettings({ ...currentData.settings, ...input.settings })
-      : this.normalizeSettings(currentData.settings);
-    if (nextSettings) this.validator.assertDefinitionValid(nextFields, nextSettings);
-    else this.validator.assertDefinitionValid(nextFields);
-    this.validator.assertSystemRequestFieldsValid(nextFields);
-    if (input.groupId !== undefined && !input.groupId) {
-      throw new BadRequestException({ message: 'Biểu mẫu bắt buộc phải thuộc một nhóm biểu mẫu.', field: 'groupId' });
-    }
-    const nextGroupId = input.groupId !== undefined
-      ? await this.formGroups.requireAssignable(input.groupId)
-      : undefined;
-    const groupChanged = nextGroupId !== undefined
-      && nextGroupId.toString() !== (current.groupId?.toString() ?? '');
-    const update: Record<string, unknown> = { updatedBy: this.actorId(request) };
-    const unset: Record<string, 1> = {};
-    if (codeChanged) update.code = nextCode;
-    if (input.name !== undefined) update.name = input.name.trim();
-    if (groupChanged && nextGroupId) update.groupId = nextGroupId;
-    if (input.category === null) unset.category = 1;
-    else if (input.category !== undefined) update.category = input.category;
-    if (input.description !== undefined) update.description = input.description.trim();
-    if (
-      input.fields !== undefined
-      || JSON.stringify(nextFields) !== JSON.stringify(currentData.fields)
-    ) {
-      update.fields = nextFields;
-    }
-    if (input.settings !== undefined) {
-      update.settings = nextSettings ?? {};
-    }
-
-    let item: FormDefinitionDocument | null;
-    try {
-      item = await this.forms.findOneAndUpdate(
-        { _id: current._id, status: 'DRAFT', __v: current.get('__v') },
-        {
-          $set: update,
-          ...(Object.keys(unset).length ? { $unset: unset } : {}),
-          $inc: { __v: 1 },
-        },
-        { returnDocument: 'after', runValidators: true },
-      ).exec();
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) {
-        throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
-      }
-      throw error;
-    }
-    if (!item) {
-      const latest = await this.forms.findById(current._id).select({ status: 1 }).lean().exec();
-      if (!latest) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-      if (latest.status !== 'DRAFT') {
-        throw new ConflictException({
-          code: 'FORM_NOT_DRAFT',
-          message: 'Biểu mẫu đã rời trạng thái DRAFT và không thể cập nhật.',
         });
-      }
-      throw new ConflictException({
-        code: 'FORM_CONCURRENT_MODIFICATION',
-        message: 'Biểu mẫu vừa được cập nhật bởi thao tác khác. Vui lòng tải lại dữ liệu.',
-      });
-    }
-    await this.auditLogs.record(request, {
-      action: 'FORM.UPDATED',
-      description: 'Đã cập nhật biểu mẫu nháp.',
-      outcome: AuditOutcome.SUCCESS,
-      resource: {
-        type: 'FORM_DEFINITION',
-        id: item._id.toString(),
-        code: item.code,
-        name: item.name,
-      },
-      changes: {
-        before,
-        after: {
-          code: item.code,
-          name: item.name,
-          version: item.version,
-          status: item.status,
-        },
-      },
-      metadata: {
-        changedCode: codeChanged,
-        changedDefinition: input.fields !== undefined,
-        changedSettings: input.settings !== undefined,
-        changedDescription: input.description !== undefined,
-      },
-    });
-    if (groupChanged && nextGroupId) {
-      await this.forms.updateMany(
-        { code: item.code, _id: { $ne: item._id } },
-        { $set: { groupId: nextGroupId } },
-      ).exec();
-    }
-    const groups = await this.resolveGroups([item]);
-    return this.toResponse(item, new Map(), groups);
   }
 
   async revertToDraft(request: RequestWithContext, id: string) {
@@ -424,125 +429,129 @@ export class FormDefinitionsService {
   }
 
   async clone(request: RequestWithContext, id: string, input: CloneFormDefinitionDto) {
-    const source = await this.forms.findById(id).exec();
-    if (!source) throw new NotFoundException('Không tìm thấy biểu mẫu nguồn.');
-    if (await this.forms.exists({ code: source.code, status: 'DRAFT' })) {
-      throw new ConflictException('Mã biểu mẫu này đã có một phiên bản DRAFT đang được chỉnh sửa.');
-    }
-    const latestVersion = await this.forms.findOne({ code: source.code }).sort({ version: -1 }).select({ version: 1 }).lean().exec();
-    const sourceData = source.toObject();
-    const nextFields = this.validator.ensureSystemRequestFields(sourceData.fields);
-    const nextSettings = this.normalizeSettings(sourceData.settings);
-    if (nextSettings) this.validator.assertDefinitionValid(nextFields, nextSettings);
-    else this.validator.assertDefinitionValid(nextFields);
-    this.validator.assertSystemRequestFieldsValid(nextFields);
-    try {
-      const cloned = await this.forms.create({
-        code: source.code,
-        version: (latestVersion?.version ?? source.version) + 1,
-        previousVersionId: source._id,
-        name: input.name?.trim() ?? source.name,
-        ...(source.groupId ? { groupId: source.groupId } : {}),
-        ...(source.category ? { category: source.category } : {}),
-        description: input.description === undefined ? source.description : input.description.trim(),
-        status: 'DRAFT',
-        fields: nextFields,
-        settings: sourceData.settings,
-        createdBy: this.actorId(request),
-        updatedBy: this.actorId(request),
-      });
-      await this.auditLogs.record(request, {
-        action: 'FORM.CLONED',
-        description: 'Đã sao chép biểu mẫu thành phiên bản nháp mới.',
-        outcome: AuditOutcome.SUCCESS,
-        resource: {
-          type: 'FORM_DEFINITION',
-          id: cloned._id.toString(),
-          code: cloned.code,
-          name: cloned.name,
-        },
-        changes: {
-          after: {
+    return this.inOptionalTransaction(async (session) => {
+      const source = await queryWithSession(this.forms.findById(id), session).exec();
+      if (!source) throw new NotFoundException('Không tìm thấy biểu mẫu nguồn.');
+      if (await queryWithSession(this.forms.exists({ code: source.code, status: 'DRAFT' }), session)) {
+        throw new ConflictException('Mã biểu mẫu này đã có một phiên bản DRAFT đang được chỉnh sửa.');
+      }
+      const latestVersion = await queryWithSession(this.forms.findOne({ code: source.code }), session).sort({ version: -1 }).select({ version: 1 }).lean().exec();
+      const sourceData = source.toObject();
+      const nextFields = this.validator.ensureSystemRequestFields(sourceData.fields);
+      const nextSettings = this.normalizeSettings(sourceData.settings);
+      if (nextSettings) this.validator.assertDefinitionValid(nextFields, nextSettings);
+      else this.validator.assertDefinitionValid(nextFields);
+      this.validator.assertSystemRequestFieldsValid(nextFields);
+      try {
+        const cloned = await createWithSession<FormDefinition>(this.forms, {
+          code: source.code,
+          version: (latestVersion?.version ?? source.version) + 1,
+          previousVersionId: source._id,
+          name: input.name?.trim() ?? source.name,
+          ...(source.groupId ? { groupId: source.groupId } : {}),
+          ...(source.category ? { category: source.category } : {}),
+          description: input.description === undefined ? source.description : input.description.trim(),
+          status: 'DRAFT',
+          fields: nextFields,
+          settings: sourceData.settings,
+          createdBy: this.actorId(request),
+          updatedBy: this.actorId(request),
+        }, session);
+        await this.auditLogs.record(request, {
+          action: 'FORM.CLONED',
+          description: 'Đã sao chép biểu mẫu thành phiên bản nháp mới.',
+          outcome: AuditOutcome.SUCCESS,
+          resource: {
+            type: 'FORM_DEFINITION',
+            id: cloned._id.toString(),
             code: cloned.code,
             name: cloned.name,
-            version: cloned.version,
-            status: cloned.status,
           },
-        },
-        metadata: { sourceFormDefinitionId: source._id.toString() },
-      });
-      const groups = await this.resolveGroups([cloned]);
-      return this.toResponse(cloned, new Map(), groups);
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
-      throw error;
-    }
+          changes: {
+            after: {
+              code: cloned.code,
+              name: cloned.name,
+              version: cloned.version,
+              status: cloned.status,
+            },
+          },
+          metadata: { sourceFormDefinitionId: source._id.toString() },
+        }, session);
+        const groups = await this.resolveGroups([cloned], session);
+        return this.toResponse(cloned, new Map(), groups);
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateVersionError();
+        throw error;
+      }
+        });
   }
 
   async duplicate(request: RequestWithContext, id: string, input: DuplicateFormDefinitionDto) {
-    const source = await this.forms.findById(id).exec();
-    if (!source) throw new NotFoundException('Không tìm thấy biểu mẫu nguồn.');
+    return this.inOptionalTransaction(async (session) => {
+      const source = await queryWithSession(this.forms.findById(id), session).exec();
+      if (!source) throw new NotFoundException('Không tìm thấy biểu mẫu nguồn.');
 
-    const code = input.code.trim().toUpperCase();
-    if (await this.forms.exists({ code })) {
-      throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
-    }
-
-    const sourceData = source.toObject();
-    const fields = this.validator.ensureSystemRequestFields(sourceData.fields);
-    const nextSettings = this.normalizeSettings(sourceData.settings);
-    if (nextSettings) this.validator.assertDefinitionValid(fields, nextSettings);
-    else this.validator.assertDefinitionValid(fields);
-    this.validator.assertSystemRequestFieldsValid(fields);
-
-    try {
-      const duplicated = await this.forms.create({
-        code,
-        version: 1,
-        name: input.name.trim(),
-        ...(source.groupId ? { groupId: source.groupId } : {}),
-        ...(source.category ? { category: source.category } : {}),
-        description: source.description,
-        status: 'DRAFT',
-        fields,
-        settings: sourceData.settings,
-        createdBy: this.actorId(request),
-        updatedBy: this.actorId(request),
-      });
-
-      await this.auditLogs.record(request, {
-        action: 'FORM.DUPLICATED',
-        description: 'Đã tạo bản sao biểu mẫu độc lập.',
-        outcome: AuditOutcome.SUCCESS,
-        resource: {
-          type: 'FORM_DEFINITION',
-          id: duplicated._id.toString(),
-          code: duplicated.code,
-          name: duplicated.name,
-        },
-        changes: {
-          after: {
-            code: duplicated.code,
-            name: duplicated.name,
-            version: duplicated.version,
-            status: duplicated.status,
-          },
-        },
-        metadata: {
-          sourceFormDefinitionId: source._id.toString(),
-          sourceFormDefinitionCode: source.code,
-          sourceFormDefinitionVersion: source.version,
-        },
-      });
-
-      const groups = await this.resolveGroups([duplicated]);
-      return this.toResponse(duplicated, new Map(), groups);
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) {
+      const code = input.code.trim().toUpperCase();
+      if (await queryWithSession(this.forms.exists({ code }), session)) {
         throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
       }
-      throw error;
-    }
+
+      const sourceData = source.toObject();
+      const fields = this.validator.ensureSystemRequestFields(sourceData.fields);
+      const nextSettings = this.normalizeSettings(sourceData.settings);
+      if (nextSettings) this.validator.assertDefinitionValid(fields, nextSettings);
+      else this.validator.assertDefinitionValid(fields);
+      this.validator.assertSystemRequestFieldsValid(fields);
+
+      try {
+        const duplicated = await createWithSession<FormDefinition>(this.forms, {
+          code,
+          version: 1,
+          name: input.name.trim(),
+          ...(source.groupId ? { groupId: source.groupId } : {}),
+          ...(source.category ? { category: source.category } : {}),
+          description: source.description,
+          status: 'DRAFT',
+          fields,
+          settings: sourceData.settings,
+          createdBy: this.actorId(request),
+          updatedBy: this.actorId(request),
+        }, session);
+
+        await this.auditLogs.record(request, {
+          action: 'FORM.DUPLICATED',
+          description: 'Đã tạo bản sao biểu mẫu độc lập.',
+          outcome: AuditOutcome.SUCCESS,
+          resource: {
+            type: 'FORM_DEFINITION',
+            id: duplicated._id.toString(),
+            code: duplicated.code,
+            name: duplicated.name,
+          },
+          changes: {
+            after: {
+              code: duplicated.code,
+              name: duplicated.name,
+              version: duplicated.version,
+              status: duplicated.status,
+            },
+          },
+          metadata: {
+            sourceFormDefinitionId: source._id.toString(),
+            sourceFormDefinitionCode: source.code,
+            sourceFormDefinitionVersion: source.version,
+          },
+        }, session);
+
+        const groups = await this.resolveGroups([duplicated], session);
+        return this.toResponse(duplicated, new Map(), groups);
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) {
+          throw new ConflictException({ message: 'Mã biểu mẫu đã tồn tại.', field: 'code' });
+        }
+        throw error;
+      }
+        });
   }
 
   async validate(id: string, formData: Record<string, unknown>): Promise<DynamicFormValidationResult> {
@@ -552,70 +561,72 @@ export class FormDefinitionsService {
   }
 
   async updateGroup(request: RequestWithContext, id: string, groupId: string) {
-    const item = await this.forms.findById(id).select({ code: 1, name: 1, groupId: 1 }).lean().exec();
-    if (!item) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-    const nextGroupId = await this.formGroups.requireAssignable(groupId);
-    const result = await this.forms.updateMany({ code: item.code }, { $set: { groupId: nextGroupId } }).exec();
-    await this.auditLogs.record(request, {
-      action: 'FORM.GROUP_CHANGED',
-      description: 'Đã chuyển nhóm biểu mẫu.',
-      outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'FORM_DEFINITION', id: item._id.toString(), code: item.code, name: item.name },
-      changes: {
-        before: { groupId: item.groupId?.toString() },
-        after: { groupId: nextGroupId.toString() },
-      },
-      metadata: { affectedVersions: result.modifiedCount },
-    });
-    return { code: item.code, groupId: nextGroupId.toString(), affectedVersions: result.modifiedCount };
+    return this.inOptionalTransaction(async (session) => {
+      const item = await queryWithSession(this.forms.findById(id), session).select({ code: 1, name: 1, groupId: 1 }).lean().exec();
+      if (!item) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+      const nextGroupId = await this.formGroups.requireAssignable(groupId, session);
+      const result = await queryWithSession(this.forms.updateMany({ code: item.code }, { $set: { groupId: nextGroupId } }), session).exec();
+      await this.auditLogs.record(request, {
+        action: 'FORM.GROUP_CHANGED',
+        description: 'Đã chuyển nhóm biểu mẫu.',
+        outcome: AuditOutcome.SUCCESS,
+        resource: { type: 'FORM_DEFINITION', id: item._id.toString(), code: item.code, name: item.name },
+        changes: {
+          before: { groupId: item.groupId?.toString() },
+          after: { groupId: nextGroupId.toString() },
+        },
+        metadata: { affectedVersions: result.modifiedCount },
+      }, session);
+      return { code: item.code, groupId: nextGroupId.toString(), affectedVersions: result.modifiedCount };
+        });
   }
 
   async remove(request: RequestWithContext, id: string): Promise<{ id: string }> {
-    const item = await this.forms.findById(id).exec();
-    if (!item) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-    this.requireDraft(item);
-    const [workflowReference, requestReference] = await Promise.all([
-      this.workflows.exists({ formDefinitionId: item._id }),
-      this.requests.exists({ formDefinitionId: item._id }),
-    ]);
-    if (workflowReference || requestReference) {
-      throw new ConflictException('Không thể xóa biểu mẫu đang được Workflow hoặc phiếu yêu cầu tham chiếu.');
-    }
-    const deletion = await this.forms.deleteOne({ _id: item._id, status: 'DRAFT', __v: item.get('__v') }).exec();
-    if (deletion.deletedCount !== 1) {
-      const latest = await this.forms.findById(item._id).select({ status: 1 }).lean().exec();
-      if (!latest) throw new NotFoundException('Không tìm thấy biểu mẫu.');
-      if (latest.status !== 'DRAFT') {
+    return this.inOptionalTransaction(async (session) => {
+      const item = await queryWithSession(this.forms.findById(id), session).exec();
+      if (!item) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+      this.requireDraft(item);
+      const workflowReference = await queryWithSession(this.workflows.exists({ formDefinitionId: item._id }), session);
+      const requestReference = await queryWithSession(this.requests.exists({ formDefinitionId: item._id }), session);
+      if (workflowReference || requestReference) {
+        throw new ConflictException('Không thể xóa biểu mẫu đang được Workflow hoặc phiếu yêu cầu tham chiếu.');
+      }
+      const deletion = await queryWithSession(this.forms.deleteOne({ _id: item._id, status: 'DRAFT', __v: item.get('__v') }), session).exec();
+      if (deletion.deletedCount !== 1) {
+        const latest = await queryWithSession(this.forms.findById(item._id), session).select({ status: 1 }).lean().exec();
+        if (!latest) throw new NotFoundException('Không tìm thấy biểu mẫu.');
+        if (latest.status !== 'DRAFT') {
+          throw new ConflictException({
+            code: 'FORM_NOT_DRAFT',
+            message: 'Biểu mẫu đã rời trạng thái DRAFT và không thể xóa.',
+          });
+        }
         throw new ConflictException({
-          code: 'FORM_NOT_DRAFT',
-          message: 'Biểu mẫu đã rời trạng thái DRAFT và không thể xóa.',
+          code: 'FORM_CONCURRENT_MODIFICATION',
+          message: 'Biểu mẫu vừa được cập nhật bởi thao tác khác. Vui lòng tải lại dữ liệu.',
         });
       }
-      throw new ConflictException({
-        code: 'FORM_CONCURRENT_MODIFICATION',
-        message: 'Biểu mẫu vừa được cập nhật bởi thao tác khác. Vui lòng tải lại dữ liệu.',
-      });
-    }
-    await this.auditLogs.record(request, {
-      action: 'FORM.DELETED',
-      description: 'Đã xóa biểu mẫu nháp.',
-      outcome: AuditOutcome.SUCCESS,
-      resource: {
-        type: 'FORM_DEFINITION',
-        id: item._id.toString(),
-        code: item.code,
-        name: item.name,
-      },
-      changes: {
-        before: {
+      await this.auditLogs.record(request, {
+        action: 'FORM.DELETED',
+        description: 'Đã xóa biểu mẫu nháp.',
+        outcome: AuditOutcome.SUCCESS,
+        resource: {
+          type: 'FORM_DEFINITION',
+          id: item._id.toString(),
           code: item.code,
           name: item.name,
-          version: item.version,
-          status: item.status,
         },
-      },
+        changes: {
+          before: {
+            code: item.code,
+            name: item.name,
+            version: item.version,
+            status: item.status,
+          },
+        },
+      }, session);
+      return { id: item._id.toString() };
     });
-    return { id: item._id.toString() };
   }
 
   private requireDraft(item: Pick<FormDefinition, 'status'>): void {
@@ -675,17 +686,7 @@ export class FormDefinitionsService {
   }
 
   private async inOptionalTransaction<T>(work: (session?: ClientSession) => Promise<T>): Promise<T> {
-    if (!this.connection?.startSession) return work(undefined);
-    const session = await this.connection.startSession();
-    try {
-      let result: T | undefined;
-      await session.withTransaction(async () => {
-        result = await work(session);
-      });
-      return result as T;
-    } finally {
-      await session.endSession();
-    }
+    return withSerializedTransaction(this.connection, 'FORM_CATALOG', work);
   }
 
   private async resolveActorNames(items: readonly StoredFormDefinition[]): Promise<Map<string, string>> {
@@ -708,10 +709,11 @@ export class FormDefinitionsService {
 
   private async resolveGroups(
     items: readonly Pick<FormDefinition, 'groupId'>[],
+    session?: ClientSession,
   ): Promise<Map<string, { id: string; code: string; name: string; isActive: boolean }>> {
     const ids = [...new Set(items.flatMap((item) => item.groupId ? [item.groupId.toString()] : []))];
     if (!ids.length) return new Map();
-    const groups = await this.groups.find({ _id: { $in: ids } })
+    const groups = await queryWithSession(this.groups.find({ _id: { $in: ids } }), session)
       .select({ code: 1, name: 1, isActive: 1 })
       .lean().exec();
     return new Map(groups.map((group) => [group._id.toString(), {

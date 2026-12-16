@@ -5,8 +5,9 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, Types, type ClientSession, type Connection } from 'mongoose';
+import { createWithSession, queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import {
@@ -45,6 +46,7 @@ export class DepartmentsService {
     private readonly organizationScope: OrganizationScopeService,
     @Optional() @InjectModel(User.name) private readonly users?: Model<User>,
     @Optional() @InjectModel(Role.name) private readonly roles?: Model<Role>,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async findAll(actorUserId: string, query: ListDepartmentsDto) {
@@ -270,15 +272,21 @@ export class DepartmentsService {
     departmentId: string,
     positionIds: string[],
   ) {
+    return withSerializedTransaction(this.connection, 'POSITION_REFERENCES', (session) =>
+      this.applyPositionsInTransaction(request, departmentId, positionIds, session));
+  }
+
+  private async applyPositionsInTransaction(
+    request: RequestWithContext,
+    departmentId: string,
+    positionIds: string[],
+    session?: ClientSession,
+  ) {
     await this.requireDepartmentAccess(request.user!.id, departmentId);
     const uniqueIds = [...new Set(positionIds)];
-    const [department, positions, existingCount] = await Promise.all([
-      this.departments.findById(departmentId).exec(),
-      this.positions.find({ _id: { $in: uniqueIds }, isActive: true }).exec(),
-      this.departmentPositions
-        .countDocuments({ departmentId, positionId: { $in: uniqueIds } })
-        .exec(),
-    ]);
+    const department = await queryWithSession(this.departments.findById(departmentId), session).exec();
+    const positions = await queryWithSession(this.positions.find({ _id: { $in: uniqueIds }, isActive: true }), session).exec();
+    const existingCount = await queryWithSession(this.departmentPositions.countDocuments({ departmentId, positionId: { $in: uniqueIds } }), session).exec();
     if (!department) throw new NotFoundException('Không tìm thấy phòng ban.');
     if (positions.length !== uniqueIds.length)
       throw new BadRequestException(
@@ -291,18 +299,15 @@ export class DepartmentsService {
       });
 
     try {
-      const assignments = await this.departmentPositions.insertMany(
-        uniqueIds.map((positionId) => ({
+      const assignments = await this.departmentPositions.insertMany(uniqueIds.map((positionId) => ({
           departmentId: department._id,
           positionId,
           createdBy: request.user?.id,
-        })),
-      );
+        })), { session });
       const byId = new Map(
         positions.map((position) => [position._id.toString(), position]),
       );
-      await this.audit(
-        request,
+      await this.audit(request,
         'DEPARTMENT.POSITIONS_ADDED',
         department,
         undefined,
@@ -312,7 +317,7 @@ export class DepartmentsService {
             name: position.name,
           })),
         },
-      );
+        session);
       return {
         addedCount: assignments.length,
         assignments: assignments.map((assignment) => {
@@ -389,24 +394,29 @@ export class DepartmentsService {
   }
 
   async create(request: RequestWithContext, input: CreateDepartmentDto) {
+    return withSerializedTransaction(this.connection, 'POSITION_REFERENCES', (session) =>
+      this.createInTransaction(request, input, session));
+  }
+
+  private async createInTransaction(request: RequestWithContext, input: CreateDepartmentDto, session?: ClientSession) {
     if (input.parentId) {
       await this.requireDepartmentAccess(request.user!.id, input.parentId);
     }
     const code = input.code.toUpperCase();
     const name = input.name.trim();
     const nameNormalized = normalizeSearchText(name);
-    const existing = await this.departments
+    const existing = await queryWithSession(this.departments
       .findOne({ code })
       .select({ code: 1 })
-      .lean()
+      .lean(), session)
       .exec();
     if (existing) throw this.duplicateCode();
     const positionIds = [...new Set(input.positionIds ?? [])];
     const activePositions = positionIds.length
-      ? await this.positions
+      ? await queryWithSession(this.positions
           .find({ _id: { $in: positionIds }, isActive: true })
           .select({ name: 1 })
-          .lean()
+          .lean(), session)
           .exec()
       : [];
     if (activePositions.length !== positionIds.length)
@@ -416,20 +426,19 @@ export class DepartmentsService {
     const unitType = input.unitType ?? OrganizationUnitType.UNCLASSIFIED;
     const parentId = input.parentId ?? undefined;
     const managerEmployeeId = input.managerEmployeeId ?? undefined;
-    await this.ensureRelations(
-      undefined,
-      unitType,
-      parentId,
-      managerEmployeeId,
-    );
-    const last = await this.departments
+    await this.ensureRelations(undefined,
+        unitType,
+        parentId,
+        managerEmployeeId,
+        session);
+    const last = await queryWithSession(this.departments
       .findOne()
       .sort({ sortOrder: -1 })
       .select({ sortOrder: 1 })
-      .lean()
+      .lean(), session)
       .exec();
     try {
-      const item = await this.departments.create({
+      const item = await createWithSession(this.departments, {
         code,
         name,
         nameNormalized,
@@ -442,23 +451,26 @@ export class DepartmentsService {
         sortOrder: (last?.sortOrder ?? 0) + 10,
         createdBy: request.user?.id,
         updatedBy: request.user?.id,
-      });
+      }, session);
       if (positionIds.length) {
-        await this.departmentPositions.insertMany(
-          positionIds.map((positionId) => ({
+        await this.departmentPositions.insertMany(positionIds.map((positionId) => ({
             departmentId: item._id,
             positionId,
             createdBy: request.user?.id,
-          })),
-        );
+          })), { session });
       }
-      await this.audit(request, 'DEPARTMENT.CREATED', item, undefined, {
+      await this.audit(request,
+        'DEPARTMENT.CREATED',
+        item,
+        undefined,
+        {
         ...this.snapshot(item),
         positions: activePositions.map((position) => ({
           id: position._id.toString(),
           name: position.name,
         })),
-      });
+      },
+        session);
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
@@ -473,24 +485,24 @@ export class DepartmentsService {
     id: string,
     input: UpdateDepartmentDto,
   ) {
+    const work = (session?: ClientSession) => this.updateInTransaction(request, id, input, session);
+    return input.positionIds !== undefined
+      ? withSerializedTransaction(this.connection, 'POSITION_REFERENCES', work)
+      : work();
+  }
+
+  private async updateInTransaction(request: RequestWithContext, id: string, input: UpdateDepartmentDto, session?: ClientSession) {
     await this.requireDepartmentAccess(request.user!.id, id);
     if (input.parentId) {
       await this.requireDepartmentAccess(request.user!.id, input.parentId);
     }
-    const current = await this.departments.findById(id).exec();
+    const current = await queryWithSession(this.departments.findById(id), session).exec();
     if (!current) throw new NotFoundException('Không tìm thấy phòng ban.');
     if (input.isActive === false && current.isActive) {
-      const [activeChildren, activeEmployees] = await Promise.all([
-        this.departments
-          .countDocuments({ parentId: current._id, isActive: true })
-          .exec(),
-        this.employees
-          .countDocuments({
-            $or: [{ departmentId: current._id }, { workUnitId: current._id }],
-            isActive: true,
-          })
-          .exec(),
-      ]);
+      const activeChildren = await queryWithSession(this.departments.countDocuments({ parentId: current._id, isActive: true }), session).exec();
+      const activeEmployees = await queryWithSession(this.employees.countDocuments({
+        $or: [{ departmentId: current._id }, { workUnitId: current._id }], isActive: true,
+      }), session).exec();
       if (activeChildren || activeEmployees) {
         throw new ConflictException(
           'Không thể ngưng hoạt động đơn vị còn đơn vị con hoặc nhân viên đang hoạt động.',
@@ -515,17 +527,16 @@ export class DepartmentsService {
       input.managerEmployeeId !== undefined &&
       input.managerEmployeeId !== null &&
       input.managerEmployeeId !== current.managerEmployeeId?.toString();
-    await this.ensureRelations(
-      id,
-      unitType,
-      parentId,
-      isChangingManager ? managerId : undefined,
-    );
+    await this.ensureRelations(id,
+        unitType,
+        parentId,
+        isChangingManager ? managerId : undefined,
+        session);
     if (unitType !== (current.unitType ?? OrganizationUnitType.UNCLASSIFIED)) {
-      const children = await this.departments
+      const children = await queryWithSession(this.departments
         .find({ parentId: current._id })
         .select({ unitType: 1 })
-        .lean()
+        .lean(), session)
         .exec();
       const invalidChild = children.find(
         (child) => !this.isValidParentType(child.unitType, unitType),
@@ -544,10 +555,10 @@ export class DepartmentsService {
     let removedPositionIds: Types.ObjectId[] = [];
     if (positionIds !== undefined) {
       const requestedPositionIds = [...new Set(positionIds)];
-      const existingAssignments = await this.departmentPositions
+      const existingAssignments = await queryWithSession(this.departmentPositions
         .find({ departmentId: current._id })
         .select({ _id: 1, positionId: 1 })
-        .lean()
+        .lean(), session)
         .exec();
       const existingPositionIdSet = new Set(
         existingAssignments.map((assignment) => assignment.positionId.toString()),
@@ -565,9 +576,9 @@ export class DepartmentsService {
         (assignment) => assignment.positionId,
       );
       if (addedPositionIds.length) {
-        addedPositions = await this.positions
+        addedPositions = await queryWithSession(this.positions
           .find({ _id: { $in: addedPositionIds }, isActive: true })
-          .select({ name: 1 })
+          .select({ name: 1 }), session)
           .exec();
         if (addedPositions.length !== addedPositionIds.length) {
           throw new BadRequestException(
@@ -598,7 +609,7 @@ export class DepartmentsService {
       unset.managerEmployeeId = 1;
     }
     try {
-      const item = await this.departments
+      const item = await queryWithSession(this.departments
         .findByIdAndUpdate(
           id,
           {
@@ -606,61 +617,56 @@ export class DepartmentsService {
             ...(Object.keys(unset).length ? { $unset: unset } : {}),
           },
           { returnDocument: 'after', runValidators: true },
-        )
+        ), session)
         .exec();
       if (!item) throw new NotFoundException('Không tìm thấy phòng ban.');
       if (removedAssignmentIds.length) {
-        const removedPositions = await this.positions
+        const removedPositions = await queryWithSession(this.positions
           .find({ _id: { $in: removedPositionIds } })
           .select({ name: 1 })
-          .lean()
+          .lean(), session)
           .exec();
-        await this.departmentPositions
-          .deleteMany({ _id: { $in: removedAssignmentIds }, departmentId: current._id })
+        await queryWithSession(this.departmentPositions
+          .deleteMany({ _id: { $in: removedAssignmentIds }, departmentId: current._id }), session)
           .exec();
-        await this.audit(
-          request,
-          'DEPARTMENT.POSITIONS_DELETED',
-          item,
-          undefined,
-          {
+        await this.audit(request,
+        'DEPARTMENT.POSITIONS_DELETED',
+        item,
+        undefined,
+        {
             positions: removedPositions.map((position) => ({
               id: position._id.toString(),
               name: position.name,
             })),
           },
-        );
+        session);
       }
       if (addedPositionIds.length) {
-        await this.departmentPositions.insertMany(
-          addedPositionIds.map((positionId) => ({
+        await this.departmentPositions.insertMany(addedPositionIds.map((positionId) => ({
             departmentId: current._id,
             positionId,
             createdBy: request.user?.id,
-          })),
-        );
-        await this.audit(
-          request,
-          'DEPARTMENT.POSITIONS_ADDED',
-          item,
-          undefined,
-          {
+          })), { session });
+        await this.audit(request,
+        'DEPARTMENT.POSITIONS_ADDED',
+        item,
+        undefined,
+        {
             positions: addedPositions.map((position) => ({
               id: position._id.toString(),
               name: position.name,
             })),
           },
-        );
+        session);
       }
-      await this.audit(
-        request,
+      await this.audit(request,
         current.isActive && !item.isActive
           ? 'DEPARTMENT.DEACTIVATED'
           : 'DEPARTMENT.UPDATED',
         item,
         this.snapshot(current),
         this.snapshot(item),
-      );
+        session);
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
@@ -706,6 +712,7 @@ export class DepartmentsService {
     unitType: OrganizationUnitType,
     parentId?: string,
     managerId?: string,
+    session?: ClientSession,
   ) {
     if (unitType === OrganizationUnitType.COMPANY && parentId) {
       throw new BadRequestException(
@@ -732,10 +739,10 @@ export class DepartmentsService {
       throw new BadRequestException('Cửa hàng phải thuộc một khu vực.');
     }
     if (parentId) {
-      const selectedParent = await this.departments
+      const selectedParent = await queryWithSession(this.departments
         .findById(parentId)
         .select({ parentId: 1, unitType: 1 })
-        .lean()
+        .lean(), session)
         .exec();
       if (!selectedParent)
         throw new BadRequestException('Phòng ban cấp cha không tồn tại.');
@@ -784,19 +791,19 @@ export class DepartmentsService {
             'Cấu trúc phòng ban tạo thành vòng lặp.',
           );
         visited.add(cursor);
-        const parent = await this.departments
+        const parent = await queryWithSession(this.departments
           .findById(cursor)
           .select({ parentId: 1 })
-          .lean()
+          .lean(), session)
           .exec();
         cursor = parent?.parentId?.toString();
       }
     }
     if (managerId) {
-      const manager = await this.employees
+      const manager = await queryWithSession(this.employees
         .findOne({ _id: managerId, isActive: true })
         .select({ _id: 1 })
-        .lean()
+        .lean(), session)
         .exec();
       if (!manager)
         throw new BadRequestException(
@@ -807,6 +814,7 @@ export class DepartmentsService {
           this.roles,
           this.users,
           managerId,
+          session,
         );
         if (!hasApprovalPerm) {
           throw new BadRequestException(
@@ -914,13 +922,14 @@ export class DepartmentsService {
     item: DepartmentDocument,
     before?: Record<string, unknown>,
     after?: Record<string, unknown>,
+    session?: ClientSession,
   ) {
     await this.auditLogs.record(request, {
       action,
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'DEPARTMENT', id: item.id, code: item.code, name: item.name },
       changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) },
-    });
+    }, session);
   }
 
   private duplicateCode() {

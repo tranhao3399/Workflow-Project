@@ -113,15 +113,6 @@ export function FormGroupCatalogPage({
   }
 
   function refresh() {
-    setSearchInput('')
-    setSearchQuery('')
-    setStatus('ALL')
-    setPage(1)
-    setPageSize(10)
-    setSortBy('name')
-    setSortOrder('asc')
-    setHasUserSorted(false)
-    setIsFilterOpen(false)
     setIsStatusSelectOpen(false)
     void load(true)
   }
@@ -184,7 +175,7 @@ export function FormGroupCatalogPage({
                 {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
               </button>
             </div>
-            <AdvancedFilterPanel id="form-group-filters" label="Bộ lọc danh sách nhóm biểu mẫu" isOpen={isFilterOpen}>
+            <AdvancedFilterPanel singleField id="form-group-filters" label="Bộ lọc danh sách nhóm biểu mẫu" isOpen={isFilterOpen}>
               <div className="advanced-filter-content">
                 <div className="advanced-filter-fields">
                   <label>

@@ -46,6 +46,9 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
   const [busyId, setBusyId] = useState<string | null>(null)
   const [isMarkingAll, setIsMarkingAll] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
+  const requestVersion = useRef(0)
+  const latestLoad = useRef<(() => Promise<void>) | null>(null)
+  const createAttempt = useRef<{ signature: string; key: string } | null>(null)
 
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [isRecipientPickerOpen, setIsRecipientPickerOpen] = useState(false)
@@ -67,6 +70,8 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
   }>({})
 
   const load = useCallback(async () => {
+    const version = ++requestVersion.current
+    setIsLoading(true)
     const selectedTab = tabs.find((item) => item.value === tab)
     try {
       const [result, unreadResult] = await Promise.all([
@@ -75,6 +80,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
           ? Promise.resolve(null)
           : listNotifications({ page: 1, limit: 1, isRead: false }),
       ])
+      if (version !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
@@ -82,15 +88,19 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
-      setHasError(true)
+      if (version === requestVersion.current) setHasError(true)
     } finally {
-      setIsLoading(false)
+      if (version === requestVersion.current) setIsLoading(false)
     }
   }, [limit, page, tab])
 
   // Data fetching intentionally synchronizes the page with the server-side read filter.
-  // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load, reloadVersion])
+  useEffect(() => {
+    latestLoad.current = load
+    // oxlint-disable-next-line react/set-state-in-effect
+    void load()
+    return () => { requestVersion.current += 1; latestLoad.current = null }
+  }, [load, reloadVersion])
 
   const poll = useCallback(() => { void load() }, [load])
   useVisiblePolling(poll, 45_000)
@@ -149,6 +159,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
   }, [isRecipientsLoading, onNotify, recipients.length])
 
   async function openCreateModal(trigger?: HTMLButtonElement | null) {
+    createAttempt.current = null
     trigger?.blur()
     setRecipientScope('BROADCAST')
     setIsRecipientPickerOpen(false)
@@ -196,7 +207,10 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
 
     setIsSubmittingCreate(true)
     try {
+      const signature = JSON.stringify([recipientScope, [...selectedUserIds].sort(), trimmedTitle, trimmedDescription])
+      if (createAttempt.current?.signature !== signature) createAttempt.current = { signature, key: crypto.randomUUID() }
       await createNotification({
+        dedupeKey: createAttempt.current.key,
         ...(recipientScope === 'PERSONAL' ? { userIds: selectedUserIds } : {}),
         type: 'SYSTEM',
         title: trimmedTitle,
@@ -205,7 +219,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
       })
       setIsRecipientPickerOpen(false)
       setIsCreateOpen(false)
-      await load()
+      await latestLoad.current?.()
       emitNotificationsRefresh()
       onNotify(
         recipientScope === 'BROADCAST'
@@ -239,8 +253,8 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
       const systemNotification = toSystemNotification(updated)
       if (openAfter && resolveNotificationTarget(systemNotification)) {
         onOpenNotification(systemNotification)
-      } else if (tab === 'unread') {
-        await load()
+      } else {
+        await latestLoad.current?.()
       }
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
@@ -255,7 +269,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     try {
       const result = await markAllNotificationsRead()
       setUnreadCount(0)
-      await load()
+      await latestLoad.current?.()
       emitNotificationUnreadExact(0, true)
       onNotify(result.updatedCount > 0 ? 'Đã đánh dấu tất cả thông báo là đã đọc.' : 'Không có thông báo chưa đọc.')
     } catch (error) {
@@ -285,7 +299,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
       }
     />
     <SurfaceCard className="notification-center">
-      <div className="notification-center-tabs" role="tablist" aria-label="Lọc thông báo">{tabs.map((item) => <button className={tab === item.value ? 'is-active' : ''} type="button" role="tab" aria-selected={tab === item.value} key={item.value} onClick={() => { setTab(item.value); setPage(1); setIsLoading(true) }}><span>{item.label}</span>{item.value === 'unread' && unreadCount !== null && <span className="notification-tab-count">{unreadCount}</span>}</button>)}</div>
+      <div className="notification-center-tabs" role="tablist" aria-label="Lọc thông báo">{tabs.map((item) => <button className={tab === item.value ? 'is-active' : ''} type="button" role="tab" aria-selected={tab === item.value} key={item.value} onClick={() => { if (tab === item.value && page === 1) return; setTab(item.value); setPage(1) }}><span>{item.label}</span>{item.value === 'unread' && unreadCount !== null && <span className="notification-tab-count">{unreadCount}</span>}</button>)}</div>
       {isLoading && !items.length ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : <>
         <div className="notification-center-list" aria-live="polite">{items.length === 0 ? <section className="notification-center-empty"><strong>Không có thông báo</strong><span>Các cập nhật mới sẽ xuất hiện tại đây.</span></section> : items.map((item) => <article
           className={item.isRead ? 'notification-center-item is-clickable' : 'notification-center-item is-clickable is-unread'}
@@ -307,7 +321,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
           </div>
           {!item.isRead && <button className="text-action-button notification-read-action" type="button" disabled={busyId === item._id} onClick={(event) => { event.stopPropagation(); void markRead(item) }}>{busyId === item._id ? 'Đang cập nhật...' : 'Đánh dấu đã đọc'}</button>}
         </article>)}</div>
-        <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}-${rangeEnd} trên ${total} thông báo`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
+        <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)) }} onPageChange={(value) => { setPage(value) }} rangeLabel={`${rangeStart}-${rangeEnd} trên ${total} thông báo`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1) }} />
       </>}
     </SurfaceCard>
 

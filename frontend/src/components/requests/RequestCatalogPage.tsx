@@ -65,6 +65,7 @@ export function RequestCatalogPage({
   const [reloadVersion, setReloadVersion] = useState(0)
   const [localCreateOpen, setLocalCreateOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  const requestVersion = useRef(0)
   const createModalOpen = controlledCreateOpen ?? localCreateOpen
   const handleOpenCreateModal = () => {
     if (onOpenCreateModal) onOpenCreateModal()
@@ -82,6 +83,7 @@ export function RequestCatalogPage({
 
   const load = useCallback(async () => {
     const [sortBy, sortOrder] = sort.split(':') as [NonNullable<RequestFilter['sortBy']>, 'asc' | 'desc']
+    const current = ++requestVersion.current
     try {
       const result = await listOwnRequests({
         page,
@@ -93,22 +95,26 @@ export function RequestCatalogPage({
         sortBy,
         sortOrder,
       })
+      if (current !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
+      if (current !== requestVersion.current) return
       setHasError(true)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (current === requestVersion.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [dateFrom, dateTo, limit, page, search, sort, status])
 
   // Data fetching intentionally synchronizes the catalog with server-side filters.
   // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load, reloadVersion])
+  useEffect(() => { void load(); return () => { requestVersion.current += 1 } }, [load, reloadVersion])
   useEffect(() => {
     const refreshFromEvent = () => { setIsLoading(true); setReloadVersion((value) => value + 1) }
     window.addEventListener('workflow:request-mutated', refreshFromEvent)

@@ -123,6 +123,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const [hasError, setHasError] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
+  const requestVersion = useRef(0)
 
   const visibleTabs: Array<{ value: ApprovalCatalogTab; label: string }> = [
     { value: 'pending', label: 'Chờ tôi duyệt' },
@@ -163,6 +164,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const load = useCallback(async () => {
     const dateFromIso = toFilterDateIso(dateFrom, 'start')
     const dateToIso = toFilterDateIso(dateTo, 'end')
+    const current = ++requestVersion.current
     try {
       const [rawSortBy, rawSortOrder] = sort.split(':')
       const sortBy: ApprovalTaskSortField = (approvalTaskSortFields as readonly string[]).includes(rawSortBy)
@@ -181,22 +183,26 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
         sortBy,
         sortOrder,
       } satisfies ApprovalTaskFilter)
+      if (current !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
+      if (current !== requestVersion.current) return
       setHasError(true)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (current === requestVersion.current) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [dateFrom, dateTo, deadlineFilter, limit, page, scope, search, sort, status])
 
   // Data fetching intentionally synchronizes the inbox with server-side filters.
   // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load, reloadVersion])
+  useEffect(() => { void load(); return () => { requestVersion.current += 1 } }, [load, reloadVersion])
 
   useEffect(() => {
     const refreshFromEvent = () => { setIsLoading(true); setReloadVersion((value) => value + 1) }

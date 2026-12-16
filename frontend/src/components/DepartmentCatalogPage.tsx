@@ -490,17 +490,7 @@ export function DepartmentCatalogPage({
   }
 
   function refresh() {
-    setSearch('');
-    setStatus('ALL');
-    setUnitTypeFilter('ALL');
-    setIsFilterOpen(false);
     setOpenSelect(null);
-    setPage(1);
-    setPageSize(10);
-    setSortBy('name');
-    setSortOrder('asc');
-    setHasUserSorted(false);
-    setExpandedOverrides({});
     void load(true);
   }
 

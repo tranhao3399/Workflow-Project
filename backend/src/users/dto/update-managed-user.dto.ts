@@ -1,7 +1,11 @@
-import { IsArray, IsBoolean, IsByteLength, IsEmail, IsMongoId, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsByteLength, IsEmail, IsMongoId, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateManagedUserDto {
+  @ApiPropertyOptional({ nullable: true, description: 'Hồ sơ nhân viên; null để gỡ liên kết trong cùng lần lưu tài khoản.' })
+  @ValidateIf((_, value) => value !== undefined && value !== null)
+  @IsMongoId({ message: 'Mã hồ sơ nhân viên không hợp lệ.' })
+  employeeId?: string | null;
   @ApiPropertyOptional({ example: 'employee@workflow.local', format: 'email', maxLength: 255 })
   @IsOptional()
   @IsEmail()

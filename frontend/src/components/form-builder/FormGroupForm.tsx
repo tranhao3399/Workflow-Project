@@ -1,3 +1,5 @@
+import { useAuditHistory } from '../../hooks/useAuditHistory'
+import { AuditHistoryFeedback } from '../ui/AuditHistoryFeedback'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../../services/api-client'
 import {
@@ -6,7 +8,6 @@ import {
   getFormGroup,
   getFormGroupAuditLogs,
   updateFormGroup,
-  type FormGroupAuditLog,
 } from '../../services/form-definitions.service'
 import { auditChangeDetails as buildAuditChangeDetails, auditValue, formatAuditSentence } from '../../utils/audit-display'
 import { formatDateTime as dateTime } from '../../utils/formatters'
@@ -16,6 +17,7 @@ import { FilterSelect } from '../ui/FilterSelect'
 import { ActiveStatusBadge } from '../ui/MasterDataStatusBadge'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
+import { FormGroupFormsSection } from './FormGroupFormsSection'
 
 interface FormGroupFormProps {
   formGroupId?: string
@@ -23,6 +25,7 @@ interface FormGroupFormProps {
   onBack: () => void
   onSaved: () => void
   onDeleted?: () => void
+  onOpenForm?: (id: string) => void
   canUpdate?: boolean
   canDelete?: boolean
 }
@@ -49,11 +52,11 @@ function validate(form: GroupFormValues): FieldErrors {
   return errors
 }
 
-function auditChangeDetails(log: FormGroupAuditLog): string[] {
+function auditChangeDetails(log: Awaited<ReturnType<typeof getFormGroupAuditLogs>>[number]): string[] {
   return buildAuditChangeDetails(log.changes, [
     { key: 'code', label: 'Mã nhóm' },
     { key: 'name', label: 'Tên nhóm' },
-    { key: 'description', label: 'Mô tả' },
+    { key: 'description', label: 'Mô tả', format: (value) => value === undefined || value === null || value === '' ? 'Trống' : auditValue(value) },
     { key: 'isActive', label: 'Trạng thái', format: (value) => value === true ? 'Hoạt động' : value === false ? 'Ngưng hoạt động' : auditValue(value) },
   ])
 }
@@ -64,6 +67,7 @@ export function FormGroupForm({
   onBack,
   onSaved,
   onDeleted,
+  onOpenForm,
   canUpdate = false,
   canDelete = false,
 }: FormGroupFormProps) {
@@ -78,8 +82,9 @@ export function FormGroupForm({
   const [isSaving, setIsSaving] = useState(false)
   const [errorToast, setErrorToast] = useState('')
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
+  const [pendingFormId, setPendingFormId] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [auditLogs, setAuditLogs] = useState<FormGroupAuditLog[]>([])
+  const { logs: auditLogs, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(formGroupId, getFormGroupAuditLogs)
   const [visibleLogs, setVisibleLogs] = useState(5)
   const codeInputRef = useRef<HTMLInputElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
@@ -103,7 +108,6 @@ export function FormGroupForm({
       }
       setForm(next)
       setOriginal(next)
-      setAuditLogs(await getFormGroupAuditLogs(formGroupId).catch(() => []))
       setVisibleLogs(5)
       setHasLoadError(false)
     } catch {
@@ -151,8 +155,21 @@ export function FormGroupForm({
   }
 
   function requestBack() {
+    setPendingFormId(null)
     if (isEditing && isDirty) setShowLeaveConfirm(true)
     else onBack()
+  }
+
+  function openForm(id: string) {
+    if (onOpenForm) onOpenForm(id)
+    else window.location.assign(`/form-builder/${encodeURIComponent(id)}`)
+  }
+
+  function requestOpenForm(id: string) {
+    if (isEditing && isDirty) {
+      setPendingFormId(id)
+      setShowLeaveConfirm(true)
+    } else openForm(id)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -193,7 +210,7 @@ export function FormGroupForm({
         setForm(next)
         setOriginal(next)
         setIsEditing(false)
-        setAuditLogs(await getFormGroupAuditLogs(formGroupId).catch(() => auditLogs))
+        await reloadAudit()
         setVisibleLogs(5)
         onSaved()
       } else {
@@ -377,11 +394,15 @@ export function FormGroupForm({
         </form>
       </SurfaceCard>
 
+      {formGroupId && <FormGroupFormsSection key={formGroupId} groupId={formGroupId} onOpen={requestOpenForm} />}
+
       {isEdit && (
         <section className="employee-activity-section job-title-audit-section">
           <div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div>
           <SurfaceCard className="employee-activity-card">
-            {auditLogs.length === 0 ? (
+            {auditLoading || auditError ? (
+              <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => void reloadAudit()} />
+            ) : auditLogs.length === 0 ? (
               <p className="employee-activity-empty">Chưa có lịch sử liên quan đến nhóm biểu mẫu này.</p>
             ) : (
               <>
@@ -441,7 +462,7 @@ export function FormGroupForm({
           confirmLabel="Rời khỏi trang"
           variant="discard-changes"
           onCancel={() => setShowLeaveConfirm(false)}
-          onConfirm={onBack}
+          onConfirm={() => { if (pendingFormId) openForm(pendingFormId); else onBack() }}
         />
       )}
     </>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getWorkspaceModules, updateWorkspaceModule } from '../services/workspace-modules.service'
+import { getWorkspaceModules, updateWorkspaceModules } from '../services/workspace-modules.service'
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import type { WorkspaceModule } from '../types/workspace-modules'
 import { normalizeSearchText } from '../utils/formatters'
 import { EmptyState, ErrorState, LoadingState } from './DataStates'
@@ -10,6 +11,7 @@ import { ListToolbar } from './ui/ListToolbar'
 import { PageHeader } from './ui/PageHeader'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { TablePagination } from './ui/TablePagination'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 function isProtectedModule(module: WorkspaceModule): boolean {
   return module.moduleKey === 'DASHBOARD' || module.moduleKey === 'WORKSPACE_MODULES'
@@ -30,6 +32,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
   const [hasError, setHasError] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
   const [isSaving, setIsSaving] = useState(false)
+  const [showRefreshConfirm, setShowRefreshConfirm] = useState(false)
   const [toast, setToast] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -75,6 +78,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
   )), [modules])
 
   const changedModules = useMemo(() => modules.filter((module) => savedEnabled[module.moduleKey] !== module.isEnabled), [modules, savedEnabled])
+  useUnsavedChanges(changedModules.length > 0)
 
   const filteredModules = useMemo(() => {
     const query = normalizeSearchText(searchQuery)
@@ -98,20 +102,26 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
   }
 
   function handleRefresh() {
-    setSearchInput('')
-    setSearchQuery('')
-    setGroupFilter('ALL')
+    if (isSaving) return
+    if (changedModules.length) {
+      setShowRefreshConfirm(true)
+      return
+    }
+    refreshData()
+  }
+
+  function refreshData() {
+    setShowRefreshConfirm(false)
     setIsGroupSelectOpen(false)
-    setPage(1)
     setIsLoading(true)
     setReloadVersion((v) => v + 1)
   }
 
   async function saveChanges() {
-    if (!canUpdate || !changedModules.length) return
+    if (!canUpdate || !changedModules.length || isSaving) return
     setIsSaving(true)
     try {
-      const saved = await Promise.all(changedModules.map((module) => updateWorkspaceModule(module.moduleKey, { isEnabled: module.isEnabled })))
+      const saved = await updateWorkspaceModules(changedModules.map((module) => ({ moduleKey: module.moduleKey, isEnabled: module.isEnabled })))
       setModules((current) => current.map((module) => saved.find((item) => item.moduleKey === module.moduleKey) ?? module))
       setSavedEnabled((current) => ({ ...current, ...Object.fromEntries(saved.map((module) => [module.moduleKey, module.isEnabled])) }))
       setToast('Đã lưu cấu hình không gian làm việc.')
@@ -175,13 +185,13 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
               className="secondary-button catalog-refresh-button"
               type="button"
               onClick={handleRefresh}
-              disabled={isLoading}
+              disabled={isLoading || isSaving}
             >
               <span className={isLoading ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
               {isLoading ? 'Đang làm mới...' : 'Làm mới'}
             </button>
           </div>
-          <AdvancedFilterPanel id="workspace-modules-filters" label="Bộ lọc không gian làm việc" isOpen={isFilterOpen}>
+          <AdvancedFilterPanel singleField id="workspace-modules-filters" label="Bộ lọc không gian làm việc" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
               <div className="advanced-filter-fields">
                 <label>
@@ -221,7 +231,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
               <td><strong>{module.moduleKey === 'FORM_BUILDER' ? 'Quản lý biểu mẫu' : module.name}</strong><span className="cell-subtitle">{module.moduleKey}</span></td>
               <td>{module.groupKey === 'ADMIN' ? 'Quản trị' : 'Không gian làm việc'}</td>
               <td><span className="module-path">{module.path}</span></td>
-              <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={!canUpdate || isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>
+              <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={!canUpdate || isSaving || isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>
             </tr>)
           )}
         </tbody>
@@ -238,6 +248,14 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
         onPageSizeChange={(value) => { setPageSize(value as PageSize); setPage(1) }}
       />
     </SurfaceCard>
+    {showRefreshConfirm && <ConfirmDialog
+      title="Chưa lưu thay đổi"
+      description="Các thay đổi cấu hình chưa được lưu. Bạn có muốn bỏ thay đổi và tải lại dữ liệu?"
+      confirmLabel="Bỏ thay đổi và làm mới"
+      variant="discard-changes"
+      onCancel={() => setShowRefreshConfirm(false)}
+      onConfirm={refreshData}
+    />}
     {toast && <div className="toast-message" role="status">{toast}</div>}
   </>
 }
