@@ -103,6 +103,14 @@ export class AssigneeResolverService {
         message: this.noApproverMessage(rule.type),
       });
     }
+    // Coordinate assignment with permission changes on the roles used for eligibility.
+    const lockedRoles = await this.roles.updateMany({
+      _id: { $in: approverRoles.map((role) => role._id) },
+      isActive: true, permissionKeys: APPROVAL_HANDLE_PERMISSION,
+    }, { $inc: { approvalAssignmentVersion: 1 } }, { session, timestamps: false }).exec();
+    if (lockedRoles.matchedCount !== approverRoles.length) {
+      throw new ConflictException({ code: 'APPROVER_UNAVAILABLE', message: 'Quyền phê duyệt đã thay đổi. Vui lòng thử lại.' });
+    }
     // Coordinate task assignment with account deactivation using a real write.
     // A concurrent deactivation must retry and observe the newly assigned task.
     const locked = await this.users.updateMany(

@@ -85,6 +85,9 @@ const CHANGE_ALLOWLIST = new Set([
 
 const BLOCKED_KEY_PATTERN = /password|secret|token|otp|jwt|authorization|cookie|binary|filedata|storagekey|internalpath|absolutepath/i;
 const MAX_VALUE_DEPTH = 5;
+const RESOURCE_CHANGE_ALLOWLIST: Readonly<Record<string, ReadonlySet<string>>> = {
+  FORM_GROUP: new Set(['description']),
+};
 
 export interface AuditLogEvent {
   action: string;
@@ -147,6 +150,18 @@ export class AuditLogService {
         { 'resource.type': 'DEFINITION_PACKAGE', $or: packageReferences },
       ],
     };
+    return this.findScopedActivity(filter, query);
+  }
+
+  async findResourceActivity(resourceType: 'FORM_GROUP' | 'POSITION', resourceId: string, query: DefinitionActivityQueryDto) {
+    return this.findScopedActivity({
+      'resource.type': resourceType,
+      'resource.id': resourceId,
+      outcome: AuditOutcome.SUCCESS,
+    }, query);
+  }
+
+  private async findScopedActivity(filter: QueryFilter<AuditLog>, query: DefinitionActivityQueryDto) {
     const [data, total] = await Promise.all([
       this.auditLogModel.find(filter)
         .select({
@@ -358,7 +373,7 @@ export class AuditLogService {
       description: event.description?.trim() || this.defaultDescription(event.action),
       resource: this.sanitizeResource(event.resource),
       outcome: event.outcome,
-      changes: this.sanitizeChanges(event.changes),
+      changes: this.sanitizeChanges(event.changes, event.resource.type.trim().toUpperCase(), event.resource.id),
       metadata: this.sanitizeMetadata(event.metadata),
       context: {
         ipAddress: extractClientIp(request),
@@ -411,27 +426,63 @@ export class AuditLogService {
     };
   }
 
-  private sanitizeChanges(changes?: AuditChangeSet): AuditChangeSet | undefined {
+  private sanitizeChanges(changes?: AuditChangeSet, resourceType?: string, resourceId?: string): AuditChangeSet | undefined {
     if (!changes) return undefined;
 
-    const before = this.sanitizeChangeSnapshot(changes.before);
-    const after = this.sanitizeChangeSnapshot(changes.after);
+    const before = this.sanitizeChangeSnapshot(changes.before, resourceType, resourceId);
+    const after = this.sanitizeChangeSnapshot(changes.after, resourceType, resourceId);
     if (!before && !after) return undefined;
 
     return { ...(before ? { before } : {}), ...(after ? { after } : {}) };
   }
 
-  private sanitizeChangeSnapshot(snapshot?: Record<string, unknown>): Record<string, unknown> | undefined {
+  private sanitizeChangeSnapshot(snapshot?: Record<string, unknown>, resourceType?: string, resourceId?: string): Record<string, unknown> | undefined {
     if (!snapshot) return undefined;
+    if (resourceType === 'WORKSPACE_MODULE' && resourceId === 'SYSTEM_SETTINGS') {
+      return this.sanitizeSettingsSnapshot(snapshot);
+    }
 
     const sanitized = Object.entries(snapshot).reduce<Record<string, unknown>>((result, [key, value]) => {
-      if (!CHANGE_ALLOWLIST.has(key) || BLOCKED_KEY_PATTERN.test(key)) return result;
+      const allowed = CHANGE_ALLOWLIST.has(key) || Boolean(resourceType && RESOURCE_CHANGE_ALLOWLIST[resourceType]?.has(key));
+      if (!allowed || BLOCKED_KEY_PATTERN.test(key)) return result;
       const safeValue = this.sanitizeValue(value);
       if (safeValue !== undefined) result[key] = safeValue;
       return result;
     }, {});
 
     return Object.keys(sanitized).length > 0 ? sanitized : undefined;
+  }
+
+  private sanitizeSettingsSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> | undefined {
+    // Explicit policy fields are safe; credentials and unknown nested keys are never copied.
+    const fields: Record<string, readonly string[]> = {
+      general: ['companyName', 'systemName', 'companyTagline', 'supportEmail', 'dateFormat'],
+      security: ['minPasswordLength', 'requireUppercase', 'requireNumber', 'requireSpecialChar',
+        'maxFailedLoginAttempts', 'lockoutDurationMinutes', 'sessionTtlHours'],
+      email: ['enabled', 'smtpHost', 'smtpPort', 'smtpSecure', 'smtpUser', 'fromEmail', 'fromName'],
+    };
+    const sanitized: Record<string, unknown> = {};
+    for (const [section, keys] of Object.entries(fields)) {
+      const source = snapshot[section];
+      if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+      const values = source as Record<string, unknown>;
+      const safe: Record<string, unknown> = {};
+      for (const key of keys) {
+        const value = values[key];
+        if (typeof value === 'string') safe[key] = value.slice(0, 2000);
+        else if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) safe[key] = value;
+      }
+      if (section === 'email' && values.events && typeof values.events === 'object') {
+        const events = values.events as Record<string, unknown>;
+        const safeEvents = Object.fromEntries(
+          ['approvalAssigned', 'revisionRequested', 'decisionCompleted', 'slaOverdue']
+            .filter((key) => typeof events[key] === 'boolean').map((key) => [key, events[key]]),
+        );
+        if (Object.keys(safeEvents).length) safe.events = safeEvents;
+      }
+      if (Object.keys(safe).length) sanitized[section] = safe;
+    }
+    return Object.keys(sanitized).length ? sanitized : undefined;
   }
 
   private sanitizeMetadata(metadata?: Record<string, unknown>): Record<string, unknown> | undefined {

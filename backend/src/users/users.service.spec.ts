@@ -356,6 +356,7 @@ describe('UsersService server-side pagination', () => {
           after: { email: 'director.new@nexasport.vn' },
         },
       }),
+      undefined,
     );
   });
 

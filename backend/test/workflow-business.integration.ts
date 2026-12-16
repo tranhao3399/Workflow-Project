@@ -1,11 +1,26 @@
-import { HttpException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { ExecutionContext } from '@nestjs/common';
+import { RolesController } from '../src/roles/roles.controller.js';
+import { ApprovalsController } from '../src/approvals/approvals.controller.js';
+import { NotificationsService } from '../src/notifications/notifications.service.js';
+import { Notification } from '../src/notifications/schemas/notification.schema.js';
+import { HttpException, ValidationPipe } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Readable } from 'node:stream';
-import type { Connection, Model } from 'mongoose';
+import type { Connection, Model, ClientSession } from 'mongoose';
+import { AuditLogService } from '../src/audit-logs/audit-log.service.js';
+import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard.js';
+import { AuthService } from '../src/auth/auth.service.js';
+import { PermissionGuard } from '../src/common/authorization/permission.guard.js';
+import { HttpExceptionFilter } from '../src/common/http/http-exception.filter.js';
+import { FormGroupsController } from '../src/form-definitions/form-groups.controller.js';
+import httpRequest from 'supertest';
+import { WorkspaceModulesService } from '../src/workspace-modules/workspace-modules.service.js';
+import { AssigneeResolverService } from '../src/workflow-runtime/assignee-resolver.service.js';
 import { AppModule } from '../src/app.module.js';
 import { ApprovalHistory } from '../src/approvals/schemas/approval-history.schema.js';
 import { ApprovalTask } from '../src/approvals/schemas/approval-task.schema.js';
@@ -13,11 +28,14 @@ import { ApprovalsService } from '../src/approvals/approvals.service.js';
 import type { RequestWithContext } from '../src/common/http/request-context.interface.js';
 import { DefinitionPublishingService } from '../src/definition-packages/definition-publishing.service.js';
 import { DashboardService } from '../src/dashboard/dashboard.service.js';
+import { SettingsService } from '../src/settings/settings.service.js';
+import { SystemSetting } from '../src/settings/schemas/system-setting.schema.js';
 import { AuditLog } from '../src/audit-logs/schemas/audit-log.schema.js';
 import { DefinitionActivityQueryDto } from '../src/audit-logs/dto/definition-activity-query.dto.js';
 import { FormDefinitionsService } from '../src/form-definitions/form-definitions.service.js';
 import { WorkflowDefinitionsService } from '../src/workflow-definitions/workflow-definitions.service.js';
 import { Department } from '../src/departments/schemas/department.schema.js';
+import { DepartmentPosition } from '../src/departments/schemas/department-position.schema.js';
 import { DepartmentsService } from '../src/departments/departments.service.js';
 import { FormGroupsService } from '../src/form-definitions/form-groups.service.js';
 import { PositionsService } from '../src/positions/positions.service.js';
@@ -101,6 +119,623 @@ describe('Workflow business integration', () => {
   afterAll(async () => {
     await connection.dropDatabase();
     await moduleRef.close();
+  });
+
+  async function reviewPermissions(userId: string, permissions: string[]) {
+    const role = await model<Role>(Role.name).create({ key: `REVIEW_${Date.now()}`, name: 'Review permissions', nameNormalized: 'review permissions', permissionKeys: permissions });
+    await model<User>(User.name).updateOne({ _id: userId }, { $addToSet: { roleIds: role._id } });
+  }
+
+  async function reviewHttp(controller: typeof RolesController | typeof ApprovalsController, provider: typeof RolesService | typeof ApprovalsService, actorId: string) {
+    const guard = new PermissionGuard(new Reflector(), connection);
+    const ref = await Test.createTestingModule({ controllers: [controller], providers: [{ provide: provider, useValue: moduleRef.get(provider, { strict: false }) }] })
+      .overrideGuard(JwtAuthGuard).useValue({ canActivate(context: ExecutionContext) { context.switchToHttp().getRequest().user = { id: actorId }; return true; } })
+      .overrideGuard(PermissionGuard).useValue(guard).compile();
+    const app = ref.createNestApplication({ logger: false });
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+    return app;
+  }
+
+  it.each(['key', 'name', 'description', 'permissionKeys'])('given role PATCH %s null, when calling the protected endpoint, then return 400', async (field) => {
+    const fixture = await seedPublishedFixture();
+    await reviewPermissions(fixture.requesterUserId, ['ROLE.UPDATE']);
+    const roles = moduleRef.get(RolesService, { strict: false });
+    const role = await roles.create(requestContext(fixture.requester, [], 'POST', '/roles'), { key: `NULL_${field.toUpperCase()}`, name: 'Null role test' });
+    const app = await reviewHttp(RolesController, RolesService, fixture.requesterUserId);
+    try {
+      const response = await httpRequest(app.getHttpServer()).patch(`/roles/${role.id}`).send({ [field]: null });
+      expect(response.status).toBe(400);
+      expect(await model<Role>(Role.name).findById(role.id).lean()).toMatchObject({ name: 'Null role test' });
+    } finally { await app.close(); }
+  });
+
+
+  it.each([
+    ['user roles', false], ['user roles', true], ['remove role', false], ['remove role', true],
+    ['role permissions', false], ['role permissions', true], ['role inactive', false], ['role inactive', true],
+  ] as const)('given pending tasks and %s with alternative=%s, when changing approval access, then preserve an authorized handler', async (path, alternative) => {
+    const fixture = await seedPublishedFixture();
+    const { taskId } = await createSubmittedRequest(fixture);
+    const users = moduleRef.get(UsersService, { strict: false });
+    const roles = moduleRef.get(RolesService, { strict: false });
+    const context = requestContext(fixture.requester, [], 'PATCH', '/users');
+    const actor = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const original = actor!.roleIds[0].toString();
+    const basic = await model<Role>(Role.name).create({ key: 'BASIC_RETAINED', name: 'Basic', nameNormalized: 'basic', permissionKeys: [] });
+    await users.addManagedRoles(context, fixture.approverUserId, [basic.id]);
+    const other = alternative ? await model<Role>(Role.name).create({ key: 'ALTERNATIVE_APPROVER', name: 'Alternative approver', nameNormalized: 'alternative approver', permissionKeys: ['APPROVALS.HANDLE'] }) : null;
+    if (other) await users.addManagedRoles(context, fixture.approverUserId, [other.id]);
+    const mutation = () => path === 'user roles' ? users.updateManagedAccount(context, fixture.approverUserId, { roleIds: [basic.id, ...(other ? [other.id] : [])] })
+      : path === 'remove role' ? users.removeManagedRoles(context, fixture.approverUserId, [original])
+        : roles.update(context, original, path === 'role inactive' ? { isActive: false } : { permissionKeys: [] });
+    if (alternative) await mutation();
+    else await expect(mutation()).rejects.toMatchObject({ status: 409, response: { code: 'USER_HAS_PENDING_APPROVALS' } });
+    expect((await users.findSafeByIdWithPermissions(fixture.approverUserId)).permissionKeys).toContain('APPROVALS.HANDLE');
+    expect(await model<ApprovalTask>(ApprovalTask.name).findById(taskId).lean()).toMatchObject({ status: 'PENDING' });
+  });
+
+  it.each([['user', 'assignment'], ['role', 'assignment'], ['user', 'withdrawal'], ['role', 'withdrawal']] as const)(
+    'given %s permission withdrawal racing assignment with %s first, when committing, then never strand pending work', async (path, winner) => {
+      const fixture = await seedPublishedFixture();
+      const users = moduleRef.get(UsersService, { strict: false });
+      const role = await model<User>(User.name).findById(fixture.approverUserId).lean();
+      const basic = await model<Role>(Role.name).create({ key: 'BASIC_RACE', name: 'Basic', nameNormalized: 'basic', permissionKeys: [] });
+      const context = requestContext(fixture.requester, [], 'PATCH', '/users');
+      const withdraw = () => path === 'user' ? users.updateManagedAccount(context, fixture.approverUserId, { roleIds: [basic.id] })
+        : moduleRef.get(RolesService, { strict: false }).update(context, role!.roleIds[0].toString(), { permissionKeys: [] });
+      let ready!: () => void; let release!: () => void;
+      const held = new Promise<void>((resolve) => { ready = resolve; });
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const resolver = moduleRef.get(AssigneeResolverService, { strict: false });
+      const audit = moduleRef.get(AuditLogService, { strict: false });
+      const resolveOriginal = resolver.resolve.bind(resolver);
+      const auditOriginal = audit.record.bind(audit);
+      const resolverSpy = winner === 'assignment' ? vi.spyOn(resolver, 'resolve').mockImplementationOnce(async (...args) => {
+        const result = await resolveOriginal(...args); ready(); await gate; return result;
+      }) : undefined;
+      let paused = false;
+      const auditSpy = winner === 'withdrawal' ? vi.spyOn(audit, 'record').mockImplementation(async (request, event, session) => {
+        await auditOriginal(request, event, session);
+        if (!paused && (path === 'user' ? event.action === 'USER.UPDATED' : event.action === 'ROLE.PERMISSIONS_UPDATED')) {
+          paused = true; ready(); await gate;
+        }
+      }) : undefined;
+      const first = Promise.allSettled([winner === 'assignment' ? createSubmittedRequest(fixture) : withdraw()]);
+      let second: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      try {
+        await held;
+        second = Promise.allSettled([winner === 'assignment' ? withdraw() : createSubmittedRequest(fixture)]);
+        release();
+        expect((await first)[0].status).toBe('fulfilled');
+        expect((await second)[0]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+        expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ status: 'PENDING' })).toBe(winner === 'assignment' ? 1 : 0);
+      } finally { release(); await first; await second; resolverSpy?.mockRestore(); auditSpy?.mockRestore(); }
+    });
+
+  it('given conflicting employee linking, when saving account and employee together, then preserve the original account fields', async () => {
+    const fixture = await seedPublishedFixture();
+    const users = moduleRef.get(UsersService, { strict: false });
+    const context = requestContext(fixture.requester, [], 'PATCH', '/users');
+    const before = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const taken = await model<User>(User.name).findById(fixture.outsiderUserId).lean();
+    await expect(users.updateManagedAccount(context, fixture.approverUserId, { email: 'atomic-change@example.test', employeeId: taken!.employeeId!.toString() })).rejects.toMatchObject({ status: 409 });
+    expect(await model<User>(User.name).findById(fixture.approverUserId).lean()).toMatchObject({ email: before!.email, employeeId: before!.employeeId });
+  });
+
+  it('given valid combined account edits, when audit persistence fails, then roll back all fields and employee linking', async () => {
+    const fixture = await seedPublishedFixture();
+    const users = moduleRef.get(UsersService, { strict: false });
+    const before = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable'));
+    try {
+      await expect(users.updateManagedAccount(requestContext(fixture.requester, [], 'PATCH', '/users'), fixture.approverUserId, { email: 'atomic-change@example.test', employeeId: null })).rejects.toThrow('Audit unavailable');
+      expect(await model<User>(User.name).findById(fixture.approverUserId).lean()).toMatchObject({ email: before!.email, employeeId: before!.employeeId });
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given a combined account save, when unlinking then linking a free employee, then commit fields and explain employee changes in audit', async () => {
+    const fixture = await seedPublishedFixture();
+    const users = moduleRef.get(UsersService, { strict: false });
+    const before = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const context = requestContext(fixture.requester, [], 'PATCH', '/users');
+    const unlinked = await users.updateManagedAccount(context, fixture.approverUserId, { email: 'atomic-change@example.test', employeeId: null });
+    expect(unlinked.employeeId).toBeUndefined();
+    expect(unlinked.email).toBe('atomic-change@example.test');
+    const linked = await users.updateManagedAccount(context, fixture.approverUserId, { employeeId: before!.employeeId!.toString() });
+    expect(linked.employeeId).toBe(before!.employeeId!.toString());
+    const log = await model<AuditLog>(AuditLog.name).findOne({ action: 'USER.UPDATED', 'changes.after.employeeId': before!.employeeId!.toString() }).lean();
+    expect(log?.changes?.after?.employeeCode).toBeTruthy();
+  });
+
+  it.each(['recipient write', 'audit write'] as const)('given a manual notification batch and %s failure, when retrying, then roll back the failed batch and deliver once', async (failure) => {
+    const fixture = await seedPublishedFixture();
+    await reviewPermissions(fixture.requesterUserId, ['EMPLOYEE.VIEW_ALL']);
+    const notifications = moduleRef.get(NotificationsService, { strict: false });
+    const collection = model<Notification>(Notification.name);
+    const context = requestContext(fixture.requester, [], 'POST', '/notifications');
+    const input = { userIds: [fixture.approverUserId, fixture.outsiderUserId], title: 'Atomic notification', description: 'Batch content', dedupeKey: 'batch-retry' };
+    const original = collection.create.bind(collection);
+    const createSpy = failure === 'recipient write' ? vi.spyOn(collection, 'create').mockImplementationOnce(original).mockRejectedValueOnce(new Error('Injected failure')) : undefined;
+    const auditSpy = failure === 'audit write' ? vi.spyOn(moduleRef.get(AuditLogService, { strict: false }), 'record').mockRejectedValueOnce(new Error('Injected failure')) : undefined;
+    try {
+      await expect(notifications.create(context, input)).rejects.toThrow('Injected failure');
+      expect(await collection.countDocuments({ title: input.title })).toBe(0);
+    } finally { createSpy?.mockRestore(); auditSpy?.mockRestore(); }
+    const results = await Promise.all([notifications.create(context, input), notifications.create(context, { ...input, userIds: [...input.userIds].reverse() })]);
+    expect(results[0]._id.toString()).toBe(results[1]._id.toString());
+    expect(await collection.countDocuments({ title: input.title })).toBe(2);
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'NOTIFICATION.CREATED' })).toBe(1);
+    await expect(notifications.create(context, { ...input, title: 'Changed batch' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it.each([
+    ['missing', 'Email chưa được đăng ký tài khoản.'],
+    ['inactive', 'Tài khoản đã ngưng hoạt động.'],
+    ['password', 'Mật khẩu không chính xác.'],
+    ['locked', 'Tài khoản đang bị khóa tạm thời do đăng nhập sai quá số lần cho phép.'],
+  ] as const)('given %s login failure, when recording the real audit, then persist the reason without credentials', async (failure, reason) => {
+    const fixture = await seedPublishedFixture();
+    if (failure === 'inactive') await model<User>(User.name).updateOne({ _id: fixture.requesterUserId }, { $set: { isActive: false } });
+    if (failure === 'locked') await model<User>(User.name).updateOne({ _id: fixture.requesterUserId }, { $set: { loginLockedUntil: new Date(Date.now() + 60_000) } });
+    const email = failure === 'missing' ? 'unknown@example.test' : fixture.requester.email;
+    await expect(moduleRef.get(AuthService, { strict: false }).login(requestContext(fixture.requester, [], 'POST', '/auth/login'),
+      { email, password: 'PrivateWrongPassword123' })).rejects.toMatchObject({ status: 401 });
+    const event = await model<AuditLog>(AuditLog.name).findOne({ action: failure === 'locked' ? 'USER.LOGIN_LOCKED' : 'USER.LOGIN_FAILED' }).lean();
+    expect(event?.metadata?.failureReason).toBe(reason);
+    expect(JSON.stringify(event)).not.toContain('PrivateWrongPassword123');
+  });
+
+  async function positionMutation(mode: 'apply' | 'create' | 'update') {
+    const fixture = await seedPublishedFixture();
+    const role = await model<Role>(Role.name).create({ key: 'POSITION_REVIEW', name: 'Position reviewer', nameNormalized: 'position reviewer', permissionKeys: ['DEPARTMENT.VIEW_ALL'] });
+    await model<User>(User.name).updateOne({ _id: fixture.requesterUserId }, { $addToSet: { roleIds: role._id } });
+    const context = requestContext(fixture.requester, [], 'POST', '/departments');
+    const positions = moduleRef.get(PositionsService, { strict: false });
+    const departments = moduleRef.get(DepartmentsService, { strict: false });
+    const position = await positions.createCatalog(context, { code: 'SAFE_POSITION', name: 'Safe position' });
+    const department = await model<Department>(Department.name).create({ code: 'SAFE_DEPARTMENT', name: 'Original department', nameNormalized: 'original department' });
+    const bind = () => mode === 'apply' ? departments.applyPositions(context, department.id, [position.id])
+      : mode === 'create' ? departments.create(context, { code: 'NEW_SAFE_DEPARTMENT', name: 'New department', positionIds: [position.id] })
+        : departments.update(context, department.id, { name: 'Changed department', positionIds: [position.id] });
+    return { context, positions, position, department, bind };
+  }
+
+  it.each([
+    ['apply', 'binding'], ['create', 'binding'], ['update', 'binding'],
+    ['apply', 'deletion'], ['create', 'deletion'], ['update', 'deletion'],
+  ] as const)('given %s position assignment racing deletion with %s first, when both finish, then preserve references', async (mode, winner) => {
+    const { context, positions, position, bind } = await positionMutation(mode);
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const original = audit.record.bind(audit);
+    let ready!: () => void; let release!: () => void;
+    const held = new Promise<void>((resolve) => { ready = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let paused = false;
+    const spy = vi.spyOn(audit, 'record').mockImplementation(async (request, event, session) => {
+      await original(request, event, session);
+      if (!paused && (winner === 'deletion' ? event.action === 'POSITION.DELETED' : event.resource.type === 'DEPARTMENT')) {
+        paused = true; ready(); await gate;
+      }
+    });
+    const first = Promise.allSettled([winner === 'binding' ? bind() : positions.removeCatalog(context, position.id)]);
+    let second: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await held;
+      second = Promise.allSettled([winner === 'binding' ? positions.removeCatalog(context, position.id) : bind()]);
+      release();
+      expect((await first)[0].status).toBe('fulfilled');
+      expect((await second)[0]).toMatchObject({ status: 'rejected', reason: { status: winner === 'binding' ? 409 : 400 } });
+      expect(await model<Position>(Position.name).countDocuments({ _id: position.id })).toBe(winner === 'binding' ? 1 : 0);
+      expect(await model<DepartmentPosition>(DepartmentPosition.name).countDocuments({ positionId: position.id })).toBe(winner === 'binding' ? 1 : 0);
+      if (mode === 'create' && winner === 'deletion') expect(await model<Department>(Department.name).exists({ code: 'NEW_SAFE_DEPARTMENT' })).toBeNull();
+    } finally { release(); await first; await second; spy.mockRestore(); }
+  });
+
+  it.each(['apply', 'create', 'update'] as const)('given %s position binding and audit failure, when saving, then roll back all department and assignment changes', async (mode) => {
+    const { department, position, bind } = await positionMutation(mode);
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable'));
+    try {
+      await expect(bind()).rejects.toThrow('Audit unavailable');
+      expect(await model<DepartmentPosition>(DepartmentPosition.name).countDocuments({ positionId: position.id })).toBe(0);
+      expect(await model<Department>(Department.name).exists({ code: 'NEW_SAFE_DEPARTMENT' })).toBeNull();
+      expect(await model<Department>(Department.name).findById(department.id).lean()).toMatchObject({ name: 'Original department' });
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given a position deletion and audit failure, when deleting, then restore the position', async () => {
+    const { context, positions, position } = await positionMutation('apply');
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable'));
+    try {
+      await expect(positions.removeCatalog(context, position.id)).rejects.toThrow('Audit unavailable');
+      expect(await model<Position>(Position.name).exists({ _id: position.id })).not.toBeNull();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given overlapping settings saves, when a second save waits for the first, then preserve both sections and audit the latest state', async () => {
+    const fixture = await seedPublishedFixture();
+    const service = moduleRef.get(SettingsService, { strict: false });
+    const settings = model<SystemSetting>(SystemSetting.name);
+    const initial = await settings.create({ key: 'GLOBAL', email: { smtpPassword: 'test-only-secret' } });
+    await service.reloadCache();
+    const internal = service as unknown as { readSettings(session?: ClientSession): Promise<unknown> };
+    const original = internal.readSettings.bind(service);
+    let ready!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { ready = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(internal, 'readSettings').mockImplementationOnce(async (session) => {
+      const value = await original(session); ready(); await gate; return value;
+    });
+    const context = requestContext(fixture.requester, ['WORKSPACE_MODULE.UPDATE'], 'PATCH', '/settings/system');
+    const security = service.updateSystemSettings(context, fixture.requester, ['WORKSPACE_MODULE.UPDATE'], { security: { minPasswordLength: 12 } });
+    const observedSecurity = Promise.allSettled([security]);
+    let observedGeneral: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await held;
+      observedGeneral = Promise.allSettled([service.updateSystemSettings(context, fixture.requester, ['WORKSPACE_MODULE.UPDATE'], { general: { companyName: 'Concurrent company' } })]);
+      release();
+      expect((await observedSecurity)[0].status).toBe('fulfilled');
+      expect((await observedGeneral)[0].status).toBe('fulfilled');
+      const saved = await settings.findById(initial._id).lean().exec();
+      expect(saved).toMatchObject({ revision: 2, security: { minPasswordLength: 12 }, general: { companyName: 'Concurrent company' } });
+      expect(service.getCached()).toMatchObject({ revision: 2, security: { minPasswordLength: 12 }, general: { companyName: 'Concurrent company' } });
+      const logs = await model<AuditLog>(AuditLog.name).find({ action: 'SYSTEM_SETTING.UPDATED' }).sort({ occurredAt: 1 }).lean().exec();
+      expect(logs).toHaveLength(2);
+      expect(JSON.stringify(logs)).not.toContain('test-only-secret');
+      expect(logs[0].changes).toMatchObject({ before: { security: { minPasswordLength: 8 } }, after: { security: { minPasswordLength: 12 } } });
+      expect(logs[1].changes).toMatchObject({ before: { security: { minPasswordLength: 12 } }, after: { general: { companyName: 'Concurrent company' } } });
+    } finally { release(); spy.mockRestore(); await observedSecurity; await observedGeneral; }
+  });
+
+  it('given settings audit persistence failure, when saving security, then roll back settings and leave the published cache unchanged', async () => {
+    const fixture = await seedPublishedFixture();
+    const service = moduleRef.get(SettingsService, { strict: false });
+    const settings = model<SystemSetting>(SystemSetting.name);
+    const initial = await settings.create({ key: 'GLOBAL', revision: 10 });
+    await service.reloadCache();
+    const before = service.getCached();
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable'));
+    try {
+      await expect(service.updateSystemSettings(requestContext(fixture.requester, [], 'PATCH', '/settings/system'), fixture.requester,
+        ['WORKSPACE_MODULE.UPDATE'], { security: { minPasswordLength: 14 } })).rejects.toThrow('Audit unavailable');
+      expect(await settings.findById(initial._id).lean().exec()).toMatchObject({ revision: 10, security: { minPasswordLength: 8 } });
+      expect(service.getCached()).toBe(before);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given two uploads to a field allowing one file, when both blobs finish together, then accept one and remove the rejected blob', async () => {
+    const fixture = await seedPublishedFixture();
+    const context = requestContext(fixture.requester, [], 'POST', '/files');
+    const draft = await requestsService.create(context, fixture.requesterUserId, { formDefinitionId: fixture.formId });
+    await model<Request>(Request.name).updateOne({ _id: draft.id }, { $set: { 'formSnapshot.fields.$[field].fileConfig.maxFiles': 1 } },
+      { arrayFilters: [{ 'field.key': 'attachment' }] });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let arrived = 0;
+    const original = storage.store.bind(storage);
+    const storeSpy = vi.spyOn(storage, 'store').mockImplementation(async (input) => {
+      const stored = await original(input); storedKeys.push(stored.storageKey);
+      if (++arrived === 2) release();
+      await gate; return stored;
+    });
+    const removeSpy = vi.spyOn(storage, 'remove');
+    try {
+      const upload = { originalname: 'test.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nReview upload content\n%%EOF') } as Express.Multer.File;
+      const results = await Promise.allSettled([filesService.uploadToRequest(context, draft.id, 'attachment', upload, fixture.requester),
+        filesService.uploadToRequest(context, draft.id, 'attachment', upload, fixture.requester)]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 400 } });
+      expect(await model<StoredFile>(StoredFile.name).countDocuments({ ownerId: draft.id })).toBe(1);
+      expect(removeSpy).toHaveBeenCalledOnce();
+      await expect(storage.open(removeSpy.mock.calls[0][0])).rejects.toBeDefined();
+      expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'FILE.UPLOADED' })).toBe(1);
+    } finally { release(); storeSpy.mockRestore(); removeSpy.mockRestore(); }
+  });
+
+  it.each(['closed', 'audit failure'] as const)('given an upload with %s after storing the blob, when metadata is saved, then reject and remove the orphan', async (failure) => {
+    const fixture = await seedPublishedFixture();
+    const context = requestContext(fixture.requester, [], 'POST', '/files');
+    const draft = await requestsService.create(context, fixture.requesterUserId, { formDefinitionId: fixture.formId });
+    const original = storage.store.bind(storage);
+    const storeSpy = vi.spyOn(storage, 'store').mockImplementationOnce(async (input) => {
+      const stored = await original(input); storedKeys.push(stored.storageKey);
+      if (failure === 'closed') await model<Request>(Request.name).updateOne({ _id: draft.id }, { $set: { status: 'IN_PROGRESS' } });
+      return stored;
+    });
+    const removeSpy = vi.spyOn(storage, 'remove');
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const auditSpy = failure === 'audit failure' ? vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable')) : undefined;
+    try {
+      const upload = { originalname: 'test.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nReview upload content\n%%EOF') } as Express.Multer.File;
+      const promise = filesService.uploadToRequest(context, draft.id, 'attachment', upload, fixture.requester);
+      if (failure === 'closed') await expect(promise).rejects.toMatchObject({ status: 403 });
+      else await expect(promise).rejects.toThrow('Audit unavailable');
+      expect(await model<StoredFile>(StoredFile.name).countDocuments({ ownerId: draft.id })).toBe(0);
+      expect(removeSpy).toHaveBeenCalledOnce();
+      await expect(storage.open(storedKeys[0])).rejects.toBeDefined();
+    } finally { storeSpy.mockRestore(); removeSpy.mockRestore(); auditSpy?.mockRestore(); }
+  });
+
+
+  it.each([
+    ['create', 'binding'], ['clone', 'binding'], ['relink', 'binding'],
+    ['create', 'deletion'], ['clone', 'deletion'], ['relink', 'deletion'],
+  ] as const)('given %s racing form deletion with %s first, when both finish, then preserve referential integrity', async (mode, winner) => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const sourceForm = await forms.findById(fixture.formId).lean().exec();
+    const target = await forms.create({ code: 'REFERENCE_TARGET', version: 1, name: 'Target', status: 'DRAFT',
+      fields: sourceForm!.fields, settings: sourceForm!.settings, createdBy: fixture.requesterUserId });
+    const initialUpdatedAt = target.updatedAt.getTime();
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const workflowService = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const context = requestContext(fixture.requester, [], 'POST', '/workflow-definitions');
+    const input = { code: 'REFERENCE_WORKFLOW', name: 'Reference workflow', formDefinitionId: target.id, bpmnXml: validBpmnXml() };
+    let relinkId = '';
+    let revision = 0;
+    if (mode === 'relink') {
+      const originalForm = await forms.create({ code: 'REFERENCE_ORIGINAL', version: 1, name: 'Original', status: 'DRAFT',
+        fields: sourceForm!.fields, settings: sourceForm!.settings, createdBy: fixture.requesterUserId });
+      const workflow = await workflowService.create(context, { ...input, formDefinitionId: originalForm.id });
+      relinkId = workflow.id;
+      revision = workflow.revision;
+    }
+    const bind = () => mode === 'create' ? workflowService.create(context, input)
+      : mode === 'clone' ? workflowService.clone(context, fixture.workflowId, { formDefinitionId: target.id })
+        : workflowService.update(context, relinkId, { formDefinitionId: target.id, expectedRevision: revision });
+    let ready!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { ready = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    if (winner === 'binding') {
+      const internal = workflowService as unknown as {
+        requireWorkflowForm(id: string, session?: ClientSession): Promise<unknown>;
+      };
+      const original = internal.requireWorkflowForm.bind(workflowService);
+      const bindingSpy = vi.spyOn(internal, 'requireWorkflowForm').mockImplementationOnce(async (...args) => {
+        const form = await original(...args); ready(); await released; return form;
+      });
+      const deleteSpy = vi.spyOn(forms, 'deleteOne');
+      const binding = bind();
+      const observedBinding = Promise.allSettled([binding]);
+      try {
+        await held;
+        const deletion = formService.remove(context, target.id);
+        const observedDeletion = Promise.allSettled([deletion]);
+        await vi.waitFor(() => expect(deleteSpy).toHaveBeenCalled());
+        release();
+        expect((await observedBinding)[0].status).toBe('fulfilled');
+        expect((await observedDeletion)[0]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+        const remaining = await forms.findById(target.id).select('+referenceRevision').lean().exec();
+        expect(remaining!.referenceRevision).toBe(1);
+        expect(remaining!.updatedAt.getTime()).toBe(initialUpdatedAt);
+        expect((remaining as unknown as { __v: number }).__v).toBe(0);
+        expect(await workflows.countDocuments({ formDefinitionId: target._id })).toBe(1);
+      } finally { release(); bindingSpy.mockRestore(); deleteSpy.mockRestore(); }
+    } else {
+      const original = forms.deleteOne.bind(forms);
+      const deletionSpy = vi.spyOn(forms, 'deleteOne').mockImplementationOnce((...args) => {
+        const query = original(...args);
+        const exec = query.exec.bind(query);
+        vi.spyOn(query, 'exec').mockImplementationOnce(async () => {
+          const result = await exec(); ready(); await released; return result;
+        });
+        return query;
+      });
+      const formWriteSpy = vi.spyOn(forms, 'findOneAndUpdate');
+      const deletion = formService.remove(context, target.id);
+      const observedDeletion = Promise.allSettled([deletion]);
+      try {
+        await held;
+        const binding = bind();
+        const observedBinding = Promise.allSettled([binding]);
+        await vi.waitFor(() => expect(formWriteSpy).toHaveBeenCalled());
+        release();
+        expect((await observedDeletion)[0].status).toBe('fulfilled');
+        expect((await observedBinding)[0]).toMatchObject({ status: 'rejected', reason: { status: 404 } });
+        expect(await forms.exists({ _id: target._id })).toBeNull();
+        expect(await workflows.countDocuments({ formDefinitionId: target._id })).toBe(0);
+      } finally { release(); deletionSpy.mockRestore(); formWriteSpy.mockRestore(); }
+    }
+  });
+
+  it('given workflow persistence fails after acquiring its form, when the transaction aborts, then roll back the form write and workflow', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const source = await forms.findById(fixture.formId).lean().exec();
+    const target = await forms.create({ code: 'REFERENCE_ROLLBACK', version: 1, name: 'Rollback', status: 'DRAFT',
+      fields: source!.fields, settings: source!.settings, createdBy: fixture.requesterUserId });
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const record = audit.record.bind(audit);
+    const spy = vi.spyOn(audit, 'record').mockImplementation(async (...args) => {
+      if (args[1].action === 'WORKFLOW.CREATED') throw new Error('Injected workflow audit failure');
+      return record(...args);
+    });
+    try {
+      await expect(moduleRef.get(WorkflowDefinitionsService, { strict: false }).create(
+        requestContext(fixture.requester, [], 'POST', '/workflow-definitions'),
+        { code: 'REFERENCE_ROLLBACK_WORKFLOW', name: 'Rollback', formDefinitionId: target.id, bpmnXml: validBpmnXml() },
+      )).rejects.toThrow('Injected workflow audit failure');
+      expect((await forms.findById(target.id).select('+referenceRevision').lean().exec())!.referenceRevision).toBe(0);
+      expect(await workflows.countDocuments({ formDefinitionId: target._id })).toBe(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given the group PATCH API, when fields are omitted, null, blank or descriptions change, then enforce the contract and retain description audit values', async () => {
+    const fixture = await seedPublishedFixture();
+    const service = moduleRef.get(FormGroupsService, { strict: false });
+    const group = await service.create(requestContext(fixture.requester, [], 'POST', '/form-groups'), {
+      code: 'PATCH_CONTRACT', name: 'Patch contract', description: 'Initial description',
+    });
+    const testModule = await Test.createTestingModule({ controllers: [FormGroupsController],
+      providers: [{ provide: FormGroupsService, useValue: service }] })
+      .overrideGuard(JwtAuthGuard).useValue({ canActivate: (ctx: { switchToHttp(): { getRequest(): RequestWithContext } }) => {
+        ctx.switchToHttp().getRequest().user = fixture.requester; return true;
+      } })
+      .overrideGuard(PermissionGuard).useValue({ canActivate: () => true }).compile();
+    const app = testModule.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.init();
+    try {
+      const endpoint = `/api/form-groups/${group.id}`;
+      for (const field of ['code', 'name', 'description', 'isActive', 'sortOrder']) {
+        const response = await httpRequest(app.getHttpServer()).patch(endpoint).send({ [field]: null }).expect(400);
+        expect(response.body.message).not.toMatch(/\b(?:must|should)\b/i);
+      }
+      for (const field of ['code', 'name']) {
+        for (const value of ['', '   ']) await httpRequest(app.getHttpServer()).patch(endpoint).send({ [field]: value }).expect(400);
+      }
+      await httpRequest(app.getHttpServer()).patch(endpoint).send({}).expect(200);
+      expect((await model<FormGroup>(FormGroup.name).findById(group.id).lean().exec())!.description).toBe('Initial description');
+      await httpRequest(app.getHttpServer()).patch(endpoint).send({ description: 'Updated description' }).expect(200);
+      let history = await httpRequest(app.getHttpServer()).get(`${endpoint}/activity`).expect(200);
+      expect(history.body.data[0].changes).toMatchObject({ before: { description: 'Initial description' }, after: { description: 'Updated description' } });
+      await httpRequest(app.getHttpServer()).patch(endpoint).send({ description: '' }).expect(200);
+      history = await httpRequest(app.getHttpServer()).get(`${endpoint}/activity`).expect(200);
+      expect(history.body.data[0].changes).toMatchObject({ before: { description: 'Updated description' }, after: { description: '' } });
+      expect((await model<FormGroup>(FormGroup.name).findById(group.id).lean().exec())!.description).toBe('');
+    } finally { await app.close(); }
+  });
+
+  it('given two concurrent manager assignments, when each employee would report to the other, then accept only one assignment and keep the hierarchy acyclic', async () => {
+    const fixture = await seedPublishedFixture();
+    await model<Role>(Role.name).updateOne({ key: 'REQUESTER' }, { $set: { permissionKeys: ['APPROVALS.HANDLE'] } });
+    await model<Role>(Role.name).updateOne({ key: 'APPROVER' }, { $set: { permissionKeys: ['APPROVALS.HANDLE', 'EMPLOYEE.VIEW_ALL'] } });
+    const users = model<User>(User.name);
+    const firstId = (await users.findById(fixture.requesterUserId).lean().exec())!.employeeId!.toString();
+    const secondId = (await users.findById(fixture.approverUserId).lean().exec())!.employeeId!.toString();
+    const employees = model<Employee>(Employee.name);
+    await employees.updateMany({ _id: { $in: [firstId, secondId] } }, { $unset: { managerId: 1 } });
+    const service = moduleRef.get(EmployeesService, { strict: false });
+    const access = service as unknown as { ensureEmployeeAccess: (actor: string, id: string) => Promise<void> };
+    const original = access.ensureEmployeeAccess.bind(service);
+    let entered = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((done) => { release = done; });
+    const spy = vi.spyOn(access, 'ensureEmployeeAccess').mockImplementation(async (...args) => {
+      await original(...args);
+      entered += 1;
+      if (entered === 2) release();
+      await barrier;
+    });
+    try {
+      const context = requestContext(fixture.approver, ['EMPLOYEE.VIEW_ALL'], 'PATCH', '/employees');
+      const results = await Promise.allSettled([
+        service.update(context, firstId, { managerId: secondId }),
+        service.update(context, secondId, { managerId: firstId }),
+      ]);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      const [first, second] = await Promise.all([employees.findById(firstId).lean().exec(), employees.findById(secondId).lean().exec()]);
+      expect(first?.managerId?.toString() === secondId && second?.managerId?.toString() === firstId).toBe(false);
+    } finally { release(); spy.mockRestore(); }
+  });
+
+  it('given an empty group being deleted, when another request creates its first form, then never persist a form pointing to a deleted group', async () => {
+    const fixture = await seedPublishedFixture();
+    const groups = model<FormGroup>(FormGroup.name);
+    const group = await groups.create({ code: 'DELETE_RACE', name: 'Group', nameNormalized: 'group', createdBy: fixture.requesterUserId });
+    const groupService = moduleRef.get(FormGroupsService, { strict: false });
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const checks = groupService as unknown as { ensureNoAssignedForms: (id: Parameters<typeof groupService.requireAssignable>[0] | { toString(): string }, session?: ClientSession) => Promise<void> };
+    const original = checks.ensureNoAssignedForms.bind(groupService);
+    let ready!: () => void;
+    let release!: () => void;
+    const checked = new Promise<void>((done) => { ready = done; });
+    const barrier = new Promise<void>((done) => { release = done; });
+    const spy = vi.spyOn(checks, 'ensureNoAssignedForms').mockImplementation(async (...args) => {
+      await original(...args); ready(); await barrier;
+    });
+    const context = requestContext(fixture.requester, [], 'DELETE', '/form-groups');
+    const deleting = groupService.remove(context, group.id);
+    try {
+      await checked;
+      const creating = formService.create(context, {
+        code: 'FIRST_IN_GROUP', name: 'First form', groupId: group.id,
+        fields: [{ key: 'reason', label: 'Reason', type: 'TEXT', required: true, order: 1 }],
+      });
+      const results = Promise.allSettled([deleting, creating]);
+      release();
+      const settled = await results;
+      expect(settled[0].status).toBe('fulfilled');
+      expect(settled[1].status).toBe('rejected');
+      expect(await groups.exists({ _id: group._id })).toBeNull();
+      expect(await model<FormDefinition>(FormDefinition.name).countDocuments({ groupId: group._id })).toBe(0);
+    } finally { release(); spy.mockRestore(); }
+  });
+
+  it('given multiple versions assigned to a group, when version synchronization fails during a move, then roll back the draft and its audit record', async () => {
+    const fixture = await seedPublishedFixture();
+    const [first, second] = await model<FormGroup>(FormGroup.name).create([
+      { code: 'BEFORE', name: 'Before', nameNormalized: 'before', createdBy: fixture.requesterUserId },
+      { code: 'AFTER', name: 'After', nameNormalized: 'after', createdBy: fixture.requesterUserId },
+    ]);
+    const draft = await createDraftDefinitionPair(fixture, validBpmnXml());
+    const forms = model<FormDefinition>(FormDefinition.name);
+    await forms.updateMany({ code: 'EQUIPMENT_REQUEST' }, { $set: { groupId: first._id } });
+    const query = { session: () => query, exec: async () => { throw new Error('Injected group sync failure'); } };
+    const spy = vi.spyOn(forms, 'updateMany').mockReturnValue(query as never);
+    try {
+      await expect(moduleRef.get(FormDefinitionsService, { strict: false }).update(
+        requestContext(fixture.requester, [], 'PATCH', '/form-definitions'), draft.formId, { groupId: second.id },
+      )).rejects.toThrow('Injected group sync failure');
+      expect((await forms.findById(draft.formId).lean().exec())?.groupId?.toString()).toBe(first.id);
+      expect((await forms.findById(fixture.formId).lean().exec())?.groupId?.toString()).toBe(first.id);
+      expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'FORM.UPDATED', 'resource.id': draft.formId })).toBe(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('given a batch module update, when persisting the second audit fails, then roll back every module and every audit in the batch', async () => {
+    const fixture = await seedPublishedFixture();
+    const modules = model<WorkspaceModule>(WorkspaceModule.name);
+    await modules.create({ moduleKey: 'EMPLOYEES', name: 'Employees', path: '/employees', icon: 'users', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 2, isEnabled: true, isCore: false });
+    const audit = moduleRef.get(AuditLogService, { strict: false });
+    const original = audit.record.bind(audit);
+    const spy = vi.spyOn(audit, 'record').mockImplementation(async (...args) => {
+      if (args[1].resource?.id === 'EMPLOYEES') throw new Error('Injected batch audit failure');
+      return original(...args);
+    });
+    const changes = [{ moduleKey: 'MY_REQUESTS', isEnabled: false }, { moduleKey: 'EMPLOYEES', isEnabled: false }];
+    const service = moduleRef.get(WorkspaceModulesService, { strict: false });
+    const context = requestContext(fixture.approver, ['WORKSPACE_MODULE.UPDATE'], 'PATCH', '/workspace-modules');
+    try {
+      await expect(service.updateBatch(context, changes)).rejects.toThrow('Injected batch audit failure');
+      expect(await modules.countDocuments({ moduleKey: { $in: ['MY_REQUESTS', 'EMPLOYEES'] }, isEnabled: false })).toBe(0);
+      expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'WORKSPACE_MODULE.UPDATED' })).toBe(0);
+    } finally { spy.mockRestore(); }
+    expect(await service.updateBatch(context, changes)).toHaveLength(2);
+    expect(await modules.countDocuments({ moduleKey: { $in: ['MY_REQUESTS', 'EMPLOYEES'] }, isEnabled: false })).toBe(2);
+  });
+
+  it('given resource histories and private audit context, when reading group and job-title histories, then return only the selected resource without private context', async () => {
+    const fixture = await seedPublishedFixture();
+    const groupService = moduleRef.get(FormGroupsService, { strict: false });
+    const context = requestContext(fixture.requester, ['FORM_BUILDER.VIEW'], 'POST', '/form-groups');
+    const group = await groupService.create(context, { code: 'HISTORY_A', name: 'History A' });
+    await groupService.create(context, { code: 'HISTORY_B', name: 'History B' });
+    const position = await model<Position>(Position.name).findOne({ code: 'STAFF' }).lean().exec();
+    await model<AuditLog>(AuditLog.name).create({
+      occurredAt: new Date(), action: 'POSITION.UPDATED', description: 'Update position', outcome: 'SUCCESS', requestId: 'scoped-history',
+      actor: { userId: fixture.requesterUserId, fullName: 'Actor', email: 'private@example.test', rolesAtTime: ['REQUESTER'] },
+      resource: { type: 'POSITION', id: position!._id.toString() }, context: { ipAddress: '127.0.0.1' }, metadata: { privateValue: 'hidden' },
+    });
+    const groupHistory = await groupService.activity(group.id, new DefinitionActivityQueryDto());
+    expect(groupHistory.data).toHaveLength(1);
+    expect(groupHistory.data[0].resource?.id).toBe(group.id);
+    const jobHistory = await moduleRef.get(PositionsService, { strict: false }).activity(position!._id.toString(), new DefinitionActivityQueryDto());
+    expect(jobHistory.data).toHaveLength(1);
+    expect(jobHistory.data[0]).not.toHaveProperty('context');
+    expect(jobHistory.data[0].actor).not.toHaveProperty('email');
+    expect(jobHistory.data[0]).not.toHaveProperty('metadata.privateValue');
   });
 
   it('given an active requester and a published Form-Workflow package, when creating and updating a draft, then the draft keeps its owner and stores the new title and form data', async () => {
@@ -613,6 +1248,49 @@ describe('Workflow business integration', () => {
       expect(indexes.find((index) => index.name === (target === 'roles' ? 'key_1' : 'code_1'))?.unique).toBe(true);
       expect(await connection.collection(target).find({}).sort({ _id: 1 }).toArray()).toEqual(before.get(target));
     }
+  });
+
+  it('given a group with multiple versions and repeated form names, when listing its forms, then count each code once and paginate the newest versions within that group', async () => {
+    const fixture = await seedPublishedFixture();
+    const groups = moduleRef.get(FormGroupsService, { strict: false });
+    const group = await model<FormGroup>(FormGroup.name).create({
+      code: 'GROUP_FORMS', name: 'Group forms', nameNormalized: 'group forms', createdBy: fixture.requesterUserId,
+    });
+    const emptyGroup = await model<FormGroup>(FormGroup.name).create({
+      code: 'EMPTY', name: 'Empty group', nameNormalized: 'empty group', createdBy: fixture.requesterUserId,
+    });
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const create = (code: string, version: number, status: FormDefinition['status'], groupId = group._id) => forms.create({
+      code, version, status, groupId, name: 'Same form name',
+      fields: [{ key: 'reason', label: 'Reason', type: 'TEXT', required: true, order: 0 }], settings: {},
+      createdBy: fixture.requesterUserId, updatedBy: fixture.requesterUserId,
+      ...(status === 'PUBLISHED' ? { publishedBy: fixture.requesterUserId, publishedAt: new Date() } : {}),
+    });
+    await create('ALPHA', 1, 'ARCHIVED');
+    await create('ALPHA', 2, 'PUBLISHED');
+    const newest = await create('ALPHA', 3, 'DRAFT');
+    const inactive = await create('BETA', 1, 'INACTIVE');
+    const archived = await create('GAMMA', 1, 'ARCHIVED');
+    const outside = await create('OTHER_GROUP', 1, 'DRAFT', emptyGroup._id);
+
+    const first = await groups.findForms(group.id, { page: 1, limit: 2 });
+    const second = await groups.findForms(group.id, { page: 2, limit: 2 });
+    expect(first.pagination).toEqual({ page: 1, limit: 2, total: 3, totalPages: 2 });
+    expect(first.data).toEqual([
+      { id: newest.id, code: 'ALPHA', name: 'Same form name', version: 3, status: 'DRAFT' },
+      { id: inactive.id, code: 'BETA', name: 'Same form name', version: 1, status: 'INACTIVE' },
+    ]);
+    expect(second.data).toEqual([{ id: archived.id, code: 'GAMMA', name: 'Same form name', version: 1, status: 'ARCHIVED' }]);
+    expect((await groups.findOne(group.id)).formCount).toBe(first.pagination.total);
+    expect((await groups.findAll()).find((item) => item.id === group.id)?.formCount).toBe(first.pagination.total);
+    expect((await groups.findForms(group.id, { page: 10, limit: 2 })).data).toEqual([]);
+
+    await forms.deleteOne({ _id: outside._id });
+    expect(await groups.findForms(emptyGroup.id, { page: 1, limit: 10 })).toEqual({
+      data: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
+    });
+    await model<FormGroup>(FormGroup.name).deleteOne({ _id: emptyGroup._id });
+    await expect(groups.findForms(emptyGroup.id, { page: 1, limit: 10 })).rejects.toMatchObject({ status: 404 });
   });
 
   it('given different codes with repeated names, when creating and editing master data, then allow the names and reject repeated codes with field-specific conflicts', async () => {

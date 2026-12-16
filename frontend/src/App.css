@@ -1578,6 +1578,7 @@ td strong {
   line-height: 1;
 }
 .advanced-filter-panel {
+  --catalog-filter-width: 240px;
   max-height: 0;
   overflow: hidden;
   opacity: 0;
@@ -1602,8 +1603,12 @@ td strong {
 }
 .advanced-filter-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(0, min(100%, var(--catalog-filter-width))));
+  align-items: end;
   gap: 12px;
+}
+.advanced-filter-fields > label {
+  min-width: 0;
 }
 .advanced-filter-panel label {
   display: grid;
@@ -1848,6 +1853,24 @@ td strong {
   min-height: 34px;
   margin: 0;
   padding: 0 12px;
+}
+.advanced-filter-panel.is-single-field .advanced-filter-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.advanced-filter-panel.is-single-field .advanced-filter-fields {
+  flex: 0 1 var(--catalog-filter-width);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.advanced-filter-panel.is-single-field .advanced-filter-actions {
+  justify-content: flex-start;
+  margin-top: 0;
+}
+.advanced-filter-panel.is-single-field .advanced-filter-actions .secondary-button {
+  min-height: 36px;
 }
 .user-catalog-table {
   min-width: 850px;
@@ -3294,9 +3317,6 @@ td strong {
   }
   .advanced-filter-panel.open {
     max-height: 420px;
-  }
-  .advanced-filter-fields {
-    grid-template-columns: 1fr;
   }
   .pagination-bar {
     align-items: start;
@@ -5425,6 +5445,18 @@ td strong,
 .employee-activity-card {
   overflow: hidden;
 }
+.history-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px;
+  color: var(--erp-muted);
+}
+.history-feedback p {
+  margin: 0;
+}
 .activity-log-row small {
   display: block;
   margin-top: 5px;
@@ -5731,6 +5763,15 @@ td strong,
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   text-align: left;
+}
+
+.form-group-members-table tbody tr:not(.table-empty-row) {
+  cursor: pointer;
+}
+
+.form-group-members-table td:nth-child(2) {
+  min-width: 200px;
+  overflow-wrap: anywhere;
 }
 .master-code-link:hover,
 .master-code-link:focus-visible {
@@ -16957,10 +16998,6 @@ label.role-permission-button-item:hover {
   font-size: 12px;
   text-align: center;
 }
-.audit-log-filter-content .advanced-filter-fields,
-.employee-filter-content .advanced-filter-fields {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
 .audit-log-table {
   min-width: 1120px;
 }
@@ -17270,15 +17307,11 @@ label.role-permission-button-item:hover {
   font-size: 12px;
 }
 @media (max-width: 980px) {
-  .audit-log-filter-content .advanced-filter-fields,
-  .employee-filter-content .advanced-filter-fields,
   .audit-log-detail-meta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 680px) {
-  .audit-log-filter-content .advanced-filter-fields,
-  .employee-filter-content .advanced-filter-fields,
   .audit-log-detail-meta,
   .audit-log-business-item,
   .audit-log-change-item,

@@ -66,6 +66,7 @@ export type RequestDocument = HydratedDocument<Request>;
   optimisticConcurrency: true,
 })
 export class Request {
+  @Prop({ required: true, default: 0, min: 0, select: false }) fileMutationVersion: number;
   @Prop({
     required: true,
     unique: true,

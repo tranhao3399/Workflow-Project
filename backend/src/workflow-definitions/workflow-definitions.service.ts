@@ -13,6 +13,7 @@ import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activit
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { findApproverEligibleRoleIds, findApproverEligibleUserIds } from '../common/authorization/approver-eligibility.helper.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { createWithSession, queryWithSession } from '../common/database/serialized-transaction.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
@@ -140,8 +141,8 @@ export class WorkflowDefinitionsService {
   }
 
   /** Verifies that roles/users explicitly selected in APPROVAL steps are active and hold APPROVALS.HANDLE. ACTION steps are left unrestricted for CC notifications. */
-  async assertApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[]): Promise<void> {
-    const errors = await this.validateApprovalStepAssigneesAuthorized(steps);
+  async assertApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[], session?: ClientSession): Promise<void> {
+    const errors = await this.validateApprovalStepAssigneesAuthorized(steps, session);
     if (!errors.length) return;
     throw new BadRequestException({
       code: errors[0]!.code,
@@ -151,7 +152,7 @@ export class WorkflowDefinitionsService {
     });
   }
 
-  async validateApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[]): Promise<WorkflowGraphValidationError[]> {
+  async validateApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[], session?: ClientSession): Promise<WorkflowGraphValidationError[]> {
     const approvalSteps = steps.filter((step) => step.type === 'APPROVAL' && step.assigneeRule);
     if (!approvalSteps.length) return [];
 
@@ -168,12 +169,12 @@ export class WorkflowDefinitionsService {
 
     const errors: WorkflowGraphValidationError[] = [];
     if (roleIdsToCheck.size > 0 && typeof this.roles?.find === 'function') {
-      const eligibleRoles = await this.roles
+      const eligibleRoles = await queryWithSession(this.roles
         .find({
           _id: { $in: [...roleIdsToCheck].map((id) => new Types.ObjectId(id)) },
           isActive: true,
           permissionKeys: APPROVAL_HANDLE_PERMISSION,
-        })
+        }), session)
         .select({ _id: 1 })
         .lean()
         .exec();
@@ -194,12 +195,12 @@ export class WorkflowDefinitionsService {
     }
 
     if (userIdsToCheck.size > 0 && typeof this.users?.find === 'function' && typeof this.roles?.find === 'function') {
-      const eligibleRoleIds = new Set((await findApproverEligibleRoleIds(this.roles)).map((id) => id.toString()));
-      const users = await this.users
+      const eligibleRoleIds = new Set((await findApproverEligibleRoleIds(this.roles, session)).map((id) => id.toString()));
+      const users = await queryWithSession(this.users
         .find({
           _id: { $in: [...userIdsToCheck].map((id) => new Types.ObjectId(id)) },
           isActive: true,
-        })
+        }), session)
         .select({ _id: 1, roleIds: 1 })
         .lean()
         .exec();
@@ -227,139 +228,143 @@ export class WorkflowDefinitionsService {
   }
 
   async create(request: RequestWithContext, input: CreateWorkflowDefinitionDto) {
-    const form = await this.requireWorkflowForm(input.formDefinitionId);
-    const code = input.code.trim().toUpperCase();
-    const { version, previousVersionId } = await this.resolveCreateVersion(code, form);
-    if (await this.workflows.exists({ formDefinitionId: form._id, status: 'DRAFT' })) {
-      throw new ConflictException('Form này đã có một Workflow DRAFT đang được chỉnh sửa.');
-    }
-    const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
-    await this.assertApprovalStepAssigneesAuthorized(compiled.steps);
-    try {
-      const item = await this.workflows.create({
-        code,
-        version,
-        ...(previousVersionId ? { previousVersionId } : {}),
-        name: input.name.trim(),
-        description: input.description?.trim(),
-        formDefinitionId: form._id,
-        status: 'DRAFT',
-        bpmnXml: input.bpmnXml,
-        startStepKey: compiled.startStepKey,
-        steps: compiled.steps,
-        createdBy: this.actorId(request),
-        updatedBy: this.actorId(request),
-      });
-      await this.auditLogs.record(request, {
-        action: 'WORKFLOW.CREATED', description: 'Đã tạo Workflow nháp.', outcome: AuditOutcome.SUCCESS,
-        resource: { type: 'WORKFLOW_DEFINITION', id: item._id.toString(), code: item.code, name: item.name },
-        changes: { after: { code: item.code, name: item.name, version: item.version, status: item.status } },
-      });
-      return this.toResponse(item, new Map([[form._id.toString(), form as StoredForm]]));
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
-      throw error;
-    }
+    return this.inOptionalTransaction(async (session) => {
+      const form = await this.requireWorkflowForm(input.formDefinitionId, session);
+      const code = input.code.trim().toUpperCase();
+      const { version, previousVersionId } = await this.resolveCreateVersion(code, form, session);
+      if (await queryWithSession(this.workflows.exists({ formDefinitionId: form._id, status: 'DRAFT' }), session)) {
+        throw new ConflictException('Form này đã có một Workflow DRAFT đang được chỉnh sửa.');
+      }
+      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
+      await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
+      try {
+        const item = await createWithSession<WorkflowDefinition>(this.workflows, {
+          code,
+          version,
+          ...(previousVersionId ? { previousVersionId } : {}),
+          name: input.name.trim(),
+          description: input.description?.trim(),
+          formDefinitionId: form._id,
+          status: 'DRAFT',
+          bpmnXml: input.bpmnXml,
+          startStepKey: compiled.startStepKey,
+          steps: compiled.steps,
+          createdBy: this.actorId(request),
+          updatedBy: this.actorId(request),
+        }, session);
+        await this.auditLogs.record(request, {
+          action: 'WORKFLOW.CREATED', description: 'Đã tạo Workflow nháp.', outcome: AuditOutcome.SUCCESS,
+          resource: { type: 'WORKFLOW_DEFINITION', id: item._id.toString(), code: item.code, name: item.name },
+          changes: { after: { code: item.code, name: item.name, version: item.version, status: item.status } },
+        }, session);
+        return this.toResponse(item, new Map([[form._id.toString(), form as StoredForm]]));
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
+        throw error;
+      }
+    });
   }
 
   async update(request: RequestWithContext, id: string, input: UpdateWorkflowDefinitionDto) {
-    const current = await this.workflows.findById(id).exec();
-    if (!current) throw new NotFoundException('Không tìm thấy Workflow Definition.');
-    this.requireDraft(current);
-    const update: Record<string, unknown> = { updatedBy: this.actorId(request) };
-    const isFirstVersionDraft = current.version === 1 && !current.previousVersionId;
+    return this.inOptionalTransaction(async (session) => {
+      const current = await queryWithSession(this.workflows.findById(id), session).exec();
+      if (!current) throw new NotFoundException('Không tìm thấy Workflow Definition.');
+      this.requireDraft(current);
+      const update: Record<string, unknown> = { updatedBy: this.actorId(request) };
+      const isFirstVersionDraft = current.version === 1 && !current.previousVersionId;
 
-    const nextCode = input.code?.trim().toUpperCase() ?? current.code;
-    const codeChanged = nextCode !== current.code;
-    if (codeChanged) {
-      if (!isFirstVersionDraft) {
-        throw new ConflictException({
-          field: 'code',
-          message: 'Chỉ bản nháp phiên bản 1 mới được chỉnh sửa mã quy trình.',
-        });
+      const nextCode = input.code?.trim().toUpperCase() ?? current.code;
+      const codeChanged = nextCode !== current.code;
+      if (codeChanged) {
+        if (!isFirstVersionDraft) {
+          throw new ConflictException({
+            field: 'code',
+            message: 'Chỉ bản nháp phiên bản 1 mới được chỉnh sửa mã quy trình.',
+          });
+        }
+        if (await queryWithSession(this.workflows.exists({ code: nextCode, _id: { $ne: current._id } }), session)) {
+          throw new ConflictException({
+            field: 'code',
+            message: 'Mã quy trình đã tồn tại.',
+          });
+        }
+        update.code = nextCode;
       }
-      if (await this.workflows.exists({ code: nextCode, _id: { $ne: current._id } })) {
-        throw new ConflictException({
-          field: 'code',
-          message: 'Mã quy trình đã tồn tại.',
-        });
-      }
-      update.code = nextCode;
-    }
 
-    const nextFormIdStr = input.formDefinitionId ?? current.formDefinitionId.toString();
-    const formChanged = nextFormIdStr !== current.formDefinitionId.toString();
-    if (formChanged) {
-      if (!isFirstVersionDraft) {
-        throw new ConflictException({
-          field: 'formDefinitionId',
-          message: 'Chỉ bản nháp phiên bản 1 mới được đổi biểu mẫu liên kết.',
-        });
+      const nextFormIdStr = input.formDefinitionId ?? current.formDefinitionId.toString();
+      const formChanged = nextFormIdStr !== current.formDefinitionId.toString();
+      if (formChanged) {
+        if (!isFirstVersionDraft) {
+          throw new ConflictException({
+            field: 'formDefinitionId',
+            message: 'Chỉ bản nháp phiên bản 1 mới được đổi biểu mẫu liên kết.',
+          });
+        }
+        const targetForm = await this.requireWorkflowForm(nextFormIdStr, session);
+        if (
+          await queryWithSession(this.workflows.exists({
+            formDefinitionId: targetForm._id,
+            status: 'DRAFT',
+            _id: { $ne: current._id },
+          }), session)
+        ) {
+          throw new ConflictException({
+            field: 'formDefinitionId',
+            message: 'Biểu mẫu được chọn đã có một Quy trình DRAFT đang chỉnh sửa.',
+          });
+        }
+        update.formDefinitionId = targetForm._id;
       }
-      const targetForm = await this.requireWorkflowForm(nextFormIdStr);
-      if (
-        await this.workflows.exists({
-          formDefinitionId: targetForm._id,
-          status: 'DRAFT',
-          _id: { $ne: current._id },
-        })
-      ) {
-        throw new ConflictException({
-          field: 'formDefinitionId',
-          message: 'Biểu mẫu được chọn đã có một Quy trình DRAFT đang chỉnh sửa.',
-        });
+
+      if (input.name !== undefined) update.name = input.name.trim();
+      if (input.description !== undefined) update.description = input.description.trim();
+
+      const xmlToCompile = input.bpmnXml ?? (formChanged ? current.bpmnXml : undefined);
+      if (xmlToCompile !== undefined) {
+        const effectiveFormId = formChanged ? nextFormIdStr : current.formDefinitionId.toString();
+        const form = await queryWithSession(this.forms.findById(effectiveFormId), session).select({ fields: 1 }).lean().exec();
+        if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
+        const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, { mode: 'draft' });
+        await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
+        if (input.bpmnXml !== undefined) update.bpmnXml = input.bpmnXml;
+        update.startStepKey = compiled.startStepKey;
+        update.steps = compiled.steps;
       }
-      update.formDefinitionId = targetForm._id;
-    }
-
-    if (input.name !== undefined) update.name = input.name.trim();
-    if (input.description !== undefined) update.description = input.description.trim();
-
-    const xmlToCompile = input.bpmnXml ?? (formChanged ? current.bpmnXml : undefined);
-    if (xmlToCompile !== undefined) {
-      const effectiveFormId = formChanged ? nextFormIdStr : current.formDefinitionId.toString();
-      const form = await this.forms.findById(effectiveFormId).select({ fields: 1 }).lean().exec();
-      if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
-      const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, { mode: 'draft' });
-      await this.assertApprovalStepAssigneesAuthorized(compiled.steps);
-      if (input.bpmnXml !== undefined) update.bpmnXml = input.bpmnXml;
-      update.startStepKey = compiled.startStepKey;
-      update.steps = compiled.steps;
-    }
-    const item = await this.workflows.findOneAndUpdate(
-      { _id: current._id, status: 'DRAFT', __v: input.expectedRevision },
-      { $set: update, $inc: { __v: 1 } },
-      { returnDocument: 'after', runValidators: true },
-    ).exec();
-    if (!item) await this.throwConcurrentOrState(current._id);
-    const updated = item!;
-    await this.auditLogs.record(request, {
-      action: 'WORKFLOW.UPDATED', description: 'Đã cập nhật Workflow nháp.', outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'WORKFLOW_DEFINITION', id: updated._id.toString(), code: updated.code, name: updated.name },
-      changes: {
-        before: {
-          code: current.code,
-          name: current.name,
-          formDefinitionId: current.formDefinitionId.toString(),
-          version: current.version,
-          status: current.status,
+      const item = await this.workflows.findOneAndUpdate(
+        { _id: current._id, status: 'DRAFT', __v: input.expectedRevision },
+        { $set: update, $inc: { __v: 1 } },
+        { returnDocument: 'after', runValidators: true, session },
+      ).exec();
+      if (!item) await this.throwConcurrentOrState(current._id, 'DRAFT', session);
+      const updated = item!;
+      await this.auditLogs.record(request, {
+        action: 'WORKFLOW.UPDATED', description: 'Đã cập nhật Workflow nháp.', outcome: AuditOutcome.SUCCESS,
+        resource: { type: 'WORKFLOW_DEFINITION', id: updated._id.toString(), code: updated.code, name: updated.name },
+        changes: {
+          before: {
+            code: current.code,
+            name: current.name,
+            formDefinitionId: current.formDefinitionId.toString(),
+            version: current.version,
+            status: current.status,
+          },
+          after: {
+            code: updated.code,
+            name: updated.name,
+            formDefinitionId: updated.formDefinitionId.toString(),
+            version: updated.version,
+            status: updated.status,
+          },
         },
-        after: {
-          code: updated.code,
-          name: updated.name,
-          formDefinitionId: updated.formDefinitionId.toString(),
-          version: updated.version,
-          status: updated.status,
+        metadata: {
+          changedCode: codeChanged,
+          changedFormDefinition: formChanged,
+          changedGraph: input.bpmnXml !== undefined,
+          changedDescription: input.description !== undefined,
         },
-      },
-      metadata: {
-        changedCode: codeChanged,
-        changedFormDefinition: formChanged,
-        changedGraph: input.bpmnXml !== undefined,
-        changedDescription: input.description !== undefined,
-      },
+      }, session);
+      return this.toResponse(updated, await this.formMap([updated as StoredWorkflow], session));
     });
-    return this.toResponse(updated, await this.formMap([updated as StoredWorkflow]));
   }
 
   async revertToDraft(request: RequestWithContext, id: string) {
@@ -453,43 +458,45 @@ export class WorkflowDefinitionsService {
   }
 
   async clone(request: RequestWithContext, id: string, input: CloneWorkflowDefinitionDto) {
-    const source = await this.workflows.findById(id).exec();
-    if (!source) throw new NotFoundException('Không tìm thấy Workflow nguồn.');
-    if (await this.workflows.exists({ code: source.code, status: 'DRAFT' })) {
-      throw new ConflictException('Workflow này đã có một phiên bản DRAFT đang được chỉnh sửa.');
-    }
-    const targetForm = await this.requireWorkflowForm(input.formDefinitionId ?? source.formDefinitionId.toString());
-    if (await this.workflows.exists({ formDefinitionId: targetForm._id, status: 'DRAFT' })) {
-      throw new ConflictException('Form đích đã có một Workflow DRAFT.');
-    }
-    const latest = await this.workflows.findOne({ code: source.code }).sort({ version: -1 }).select({ version: 1 }).lean().exec();
-    const compiled = this.bpmnCompiler.compileOrThrow(source.bpmnXml ?? '', targetForm.fields, { mode: 'draft' });
-    try {
-      const cloned = await this.workflows.create({
-        code: source.code,
-        version: (latest?.version ?? source.version) + 1,
-        previousVersionId: source._id,
-        name: input.name?.trim() ?? source.name,
-        description: input.description === undefined ? source.description : input.description.trim(),
-        formDefinitionId: targetForm._id,
-        status: 'DRAFT',
-        bpmnXml: source.bpmnXml,
-        startStepKey: compiled.startStepKey,
-        steps: compiled.steps,
-        createdBy: this.actorId(request),
-        updatedBy: this.actorId(request),
-      });
-      await this.auditLogs.record(request, {
-        action: 'WORKFLOW.CLONED', description: 'Đã sao chép Workflow thành phiên bản nháp mới.', outcome: AuditOutcome.SUCCESS,
-        resource: { type: 'WORKFLOW_DEFINITION', id: cloned._id.toString(), code: cloned.code, name: cloned.name },
-        changes: { after: { code: cloned.code, name: cloned.name, version: cloned.version, status: cloned.status } },
-        metadata: { sourceWorkflowDefinitionId: source._id.toString(), targetFormDefinitionId: targetForm._id.toString() },
-      });
-      return this.toResponse(cloned, new Map([[targetForm._id.toString(), targetForm as StoredForm]]));
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
-      throw error;
-    }
+    return this.inOptionalTransaction(async (session) => {
+      const source = await queryWithSession(this.workflows.findById(id), session).exec();
+      if (!source) throw new NotFoundException('Không tìm thấy Workflow nguồn.');
+      if (await queryWithSession(this.workflows.exists({ code: source.code, status: 'DRAFT' }), session)) {
+        throw new ConflictException('Workflow này đã có một phiên bản DRAFT đang được chỉnh sửa.');
+      }
+      const targetForm = await this.requireWorkflowForm(input.formDefinitionId ?? source.formDefinitionId.toString(), session);
+      if (await queryWithSession(this.workflows.exists({ formDefinitionId: targetForm._id, status: 'DRAFT' }), session)) {
+        throw new ConflictException('Form đích đã có một Workflow DRAFT.');
+      }
+      const latest = await queryWithSession(this.workflows.findOne({ code: source.code }), session).sort({ version: -1 }).select({ version: 1 }).lean().exec();
+      const compiled = this.bpmnCompiler.compileOrThrow(source.bpmnXml ?? '', targetForm.fields, { mode: 'draft' });
+      try {
+        const cloned = await createWithSession<WorkflowDefinition>(this.workflows, {
+          code: source.code,
+          version: (latest?.version ?? source.version) + 1,
+          previousVersionId: source._id,
+          name: input.name?.trim() ?? source.name,
+          description: input.description === undefined ? source.description : input.description.trim(),
+          formDefinitionId: targetForm._id,
+          status: 'DRAFT',
+          bpmnXml: source.bpmnXml,
+          startStepKey: compiled.startStepKey,
+          steps: compiled.steps,
+          createdBy: this.actorId(request),
+          updatedBy: this.actorId(request),
+        }, session);
+        await this.auditLogs.record(request, {
+          action: 'WORKFLOW.CLONED', description: 'Đã sao chép Workflow thành phiên bản nháp mới.', outcome: AuditOutcome.SUCCESS,
+          resource: { type: 'WORKFLOW_DEFINITION', id: cloned._id.toString(), code: cloned.code, name: cloned.name },
+          changes: { after: { code: cloned.code, name: cloned.name, version: cloned.version, status: cloned.status } },
+          metadata: { sourceWorkflowDefinitionId: source._id.toString(), targetFormDefinitionId: targetForm._id.toString() },
+        }, session);
+        return this.toResponse(cloned, new Map([[targetForm._id.toString(), targetForm as StoredForm]]));
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateError();
+        throw error;
+      }
+    });
   }
 
   async validate(id: string, input: ValidateWorkflowDefinitionDto = {}) {
@@ -545,9 +552,10 @@ export class WorkflowDefinitionsService {
   private async resolveCreateVersion(
     code: string,
     form: StoredWorkflowForm,
+    session?: ClientSession,
   ): Promise<{ version: number; previousVersionId?: Types.ObjectId }> {
-    const existing = await this.workflows
-      .find({ code })
+    const existing = await queryWithSession(this.workflows
+      .find({ code }), session)
       .select({ _id: 1, version: 1, status: 1, formDefinitionId: 1 })
       .sort({ version: -1 })
       .lean()
@@ -557,8 +565,8 @@ export class WorkflowDefinitionsService {
       throw new ConflictException({ field: 'code', message: 'Mã Workflow này đang có một phiên bản DRAFT.' });
     }
     const linkedFormIds = [...new Set(existing.map((item) => item.formDefinitionId.toString()))];
-    const linkedForms = await this.forms
-      .find({ _id: { $in: linkedFormIds } })
+    const linkedForms = await queryWithSession(this.forms
+      .find({ _id: { $in: linkedFormIds } }), session)
       .select({ code: 1 })
       .lean()
       .exec();
@@ -572,8 +580,17 @@ export class WorkflowDefinitionsService {
     };
   }
 
-  private async requireWorkflowForm(id: string): Promise<StoredWorkflowForm> {
-    const form = await this.forms.findById(id).select({ code: 1, name: 1, version: 1, status: 1, fields: 1 }).lean().exec();
+  private async requireWorkflowForm(id: string, session?: ClientSession): Promise<StoredWorkflowForm> {
+    // This real write conflicts with deletion, even though the workflow is a different document.
+    // Keep it separate from __v/updatedAt so binding does not change the form editor revision.
+    const query = session
+      ? this.forms.findOneAndUpdate(
+          { _id: id },
+          { $inc: { referenceRevision: 1 } },
+          { session, returnDocument: 'after', timestamps: false },
+        )
+      : this.forms.findById(id);
+    const form = await query.select({ code: 1, name: 1, version: 1, status: 1, fields: 1 }).lean().exec();
     if (!form) throw new NotFoundException('Không tìm thấy Form Definition.');
     if (form.status !== 'DRAFT' && form.status !== 'PUBLISHED') {
       throw new ConflictException({
@@ -599,9 +616,9 @@ export class WorkflowDefinitionsService {
     throw new ConflictException({ code: 'CONCURRENT_MODIFICATION', message: 'Workflow vừa được cập nhật ở nơi khác. Vui lòng tải lại.' });
   }
 
-  private async formMap(items: readonly StoredWorkflow[]): Promise<Map<string, StoredForm>> {
+  private async formMap(items: readonly StoredWorkflow[], session?: ClientSession): Promise<Map<string, StoredForm>> {
     const ids = [...new Set(items.map((item) => item.formDefinitionId.toString()))];
-    const forms = ids.length ? await this.forms.find({ _id: { $in: ids } }).select({ code: 1, name: 1, version: 1, status: 1 }).lean().exec() : [];
+    const forms = ids.length ? await queryWithSession(this.forms.find({ _id: { $in: ids } }), session).select({ code: 1, name: 1, version: 1, status: 1 }).lean().exec() : [];
     return new Map(forms.map((form) => [form._id.toString(), form as StoredForm]));
   }
 

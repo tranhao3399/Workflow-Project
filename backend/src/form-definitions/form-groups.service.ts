@@ -1,11 +1,14 @@
-import { ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { ConflictException, Injectable, NotFoundException, UnauthorizedException, Optional } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, Types, type ClientSession, type Connection } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
-import { CreateFormGroupDto, UpdateFormGroupDto } from './dto/form-group.dto.js';
+import { createPaginationMetadata } from '../common/http/pagination.js';
+import { CreateFormGroupDto, ListFormGroupFormsDto, UpdateFormGroupDto } from './dto/form-group.dto.js';
 import { FormDefinition } from './schemas/form-definition.schema.js';
 import { FormGroup, type FormGroupDocument } from './schemas/form-group.schema.js';
 
@@ -17,6 +20,7 @@ export class FormGroupsService {
     @InjectModel(FormGroup.name) private readonly groups: Model<FormGroup>,
     @InjectModel(FormDefinition.name) private readonly forms: Model<FormDefinition>,
     private readonly auditLogs: AuditLogService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async findAll() {
@@ -37,6 +41,41 @@ export class FormGroupsService {
     if (!group) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
     const formCount = (await this.forms.distinct('code', { groupId: group._id })).length;
     return this.toResponse(group as StoredFormGroup, formCount);
+  }
+
+  async activity(id: string, query: DefinitionActivityQueryDto) {
+    if (!await this.groups.exists({ _id: id })) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
+    return this.auditLogs.findResourceActivity('FORM_GROUP', id, query);
+  }
+
+  async findForms(id: string, query: ListFormGroupFormsDto) {
+    if (!await this.groups.exists({ _id: id })) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
+    type FormSummary = Pick<FormDefinition, 'code' | 'name' | 'version' | 'status'> & { _id: Types.ObjectId };
+    const [result] = await this.forms.aggregate<{ items: FormSummary[]; counts: { total: number }[] }>([
+      { $match: { groupId: new Types.ObjectId(id) } },
+      // Select the newest version before pagination so a form is counted and shown once.
+      { $sort: { code: 1, version: -1, _id: -1 } },
+      { $group: {
+        _id: '$code',
+        formId: { $first: '$_id' },
+        name: { $first: '$name' },
+        version: { $first: '$version' },
+        status: { $first: '$status' },
+      } },
+      { $facet: {
+        items: [
+          { $sort: { _id: 1 } },
+          { $skip: (query.page - 1) * query.limit },
+          { $limit: query.limit },
+          { $project: { _id: '$formId', code: '$_id', name: 1, version: 1, status: 1 } },
+        ],
+        counts: [{ $count: 'total' }],
+      } },
+    ]).exec();
+    return {
+      data: (result?.items ?? []).map(({ _id, ...item }) => ({ id: _id.toString(), ...item })),
+      pagination: createPaginationMetadata(query.page, query.limit, result?.counts[0]?.total ?? 0),
+    };
   }
 
   async create(request: RequestWithContext, input: CreateFormGroupDto) {
@@ -62,46 +101,50 @@ export class FormGroupsService {
   }
 
   async update(request: RequestWithContext, id: string, input: UpdateFormGroupDto) {
-    const current = await this.groups.findById(id).exec();
-    if (!current) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
-    const before = this.auditView(current);
-    if (input.code !== undefined) current.code = input.code.trim().toUpperCase();
-    if (input.name !== undefined) {
-      current.name = input.name.trim();
-      current.nameNormalized = this.normalizeName(input.name);
-    }
-    if (input.description !== undefined) current.description = input.description.trim();
-    if (input.isActive !== undefined) current.isActive = input.isActive;
-    if (input.sortOrder !== undefined) current.sortOrder = input.sortOrder;
-    current.updatedBy = this.actorId(request);
-    try {
-      await current.save();
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
-      throw error;
-    }
-    const formCount = (await this.forms.distinct('code', { groupId: current._id })).length;
-    await this.record(request, 'FORM_GROUP.UPDATED', 'Đã cập nhật nhóm biểu mẫu.', current, before, this.auditView(current));
-    return this.toResponse(current, formCount);
+    return withSerializedTransaction(this.connection, 'FORM_CATALOG', async (session) => {
+      const current = await queryWithSession(this.groups.findById(id), session).exec();
+      if (!current) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
+      const before = this.auditView(current);
+      if (input.code !== undefined) current.code = input.code.trim().toUpperCase();
+      if (input.name !== undefined) {
+        current.name = input.name.trim();
+        current.nameNormalized = this.normalizeName(input.name);
+      }
+      if (input.description !== undefined) current.description = input.description.trim();
+      if (input.isActive !== undefined) current.isActive = input.isActive;
+      if (input.sortOrder !== undefined) current.sortOrder = input.sortOrder;
+      current.updatedBy = this.actorId(request);
+      try {
+        await current.save(session ? { session } : undefined);
+      } catch (error) {
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
+        throw error;
+      }
+      const formCount = (await queryWithSession(this.forms.distinct('code', { groupId: current._id }), session)).length;
+      await this.record(request, 'FORM_GROUP.UPDATED', 'Đã cập nhật nhóm biểu mẫu.', current, before, this.auditView(current), session);
+      return this.toResponse(current, formCount);
+        });
   }
 
   async remove(request: RequestWithContext, id: string): Promise<{ id: string }> {
-    const group = await this.groups.findById(id).exec();
-    if (!group) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
-    await this.ensureNoAssignedForms(group._id);
-    await this.groups.deleteOne({ _id: group._id }).exec();
-    await this.record(request, 'FORM_GROUP.DELETED', 'Đã xóa nhóm biểu mẫu.', group, this.auditView(group));
-    return { id };
+    return withSerializedTransaction(this.connection, 'FORM_CATALOG', async (session) => {
+      const group = await queryWithSession(this.groups.findById(id), session).exec();
+      if (!group) throw new NotFoundException('Không tìm thấy nhóm biểu mẫu.');
+      await this.ensureNoAssignedForms(group._id, session);
+      await queryWithSession(this.groups.deleteOne({ _id: group._id }), session).exec();
+      await this.record(request, 'FORM_GROUP.DELETED', 'Đã xóa nhóm biểu mẫu.', group, this.auditView(group), undefined, session);
+      return { id };
+        });
   }
 
-  private async ensureNoAssignedForms(groupId: Types.ObjectId): Promise<void> {
-    if (await this.forms.exists({ groupId })) {
+  private async ensureNoAssignedForms(groupId: Types.ObjectId, session?: ClientSession): Promise<void> {
+    if (await queryWithSession(this.forms.exists({ groupId }), session)) {
       throw new ConflictException('Không thể xóa nhóm đang có biểu mẫu.');
     }
   }
 
-  async requireAssignable(groupId: string): Promise<Types.ObjectId> {
-    const group = await this.groups.findOne({ _id: groupId, isActive: true }).select({ _id: 1 }).lean().exec();
+  async requireAssignable(groupId: string, session?: ClientSession): Promise<Types.ObjectId> {
+    const group = await queryWithSession(this.groups.findOne({ _id: groupId, isActive: true }), session).select({ _id: 1 }).lean().exec();
     if (!group) {
       throw new ConflictException({
         field: 'groupId',
@@ -156,6 +199,7 @@ export class FormGroupsService {
     group: FormGroupDocument,
     before?: Record<string, unknown>,
     after?: Record<string, unknown>,
+    session?: ClientSession,
   ): Promise<void> {
     await this.auditLogs.record(request, {
       action,
@@ -163,6 +207,6 @@ export class FormGroupsService {
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'FORM_GROUP', id: group._id.toString(), code: group.code, name: group.name },
       changes: before || after ? { before, after } : undefined,
-    });
+    }, session);
   }
 }

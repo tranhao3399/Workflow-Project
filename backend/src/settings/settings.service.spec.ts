@@ -15,6 +15,19 @@ function leanQuery<T>(value: T) {
 }
 
 describe('SettingsService', () => {
+  it('given an older cache reload finishing last, when publishing settings, then retain the newer committed revision', async () => {
+    let release!: (value: unknown) => void;
+    const older = new Promise((resolve) => { release = resolve; });
+    const findOne = vi.fn().mockReturnValueOnce(leanQuery(older))
+      .mockReturnValueOnce(leanQuery({ revision: 2, security: { minPasswordLength: 12 } }));
+    const service = new SettingsService({ findOne } as never, {} as never, {} as never, {} as never);
+    const pending = service.reloadCache();
+    await service.reloadCache();
+    release({ revision: 1, security: { minPasswordLength: 8 } });
+    await pending;
+    expect(service.getCached()).toMatchObject({ revision: 2, security: { minPasswordLength: 12 } });
+  });
+
   it('given an ADMIN role without WORKSPACE_MODULE.UPDATE, when checking update access, then deny access based on permissions', () => {
     const service = new SettingsService({} as never, {} as never, {} as never, {} as never);
     expect(service.canUpdateSystem({ role: 'ADMIN', roles: ['ADMIN'] } as never, [])).toBe(false);

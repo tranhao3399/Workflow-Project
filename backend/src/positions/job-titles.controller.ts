@@ -5,6 +5,7 @@ import { RequirePermissions } from '../common/authorization/require-permissions.
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { CreateJobTitleDto, ListPositionsDto, PositionIdParamDto, UpdateJobTitleDto, UpdateJobTitleStatusDto } from './dto/position.dto.js';
 import { PositionsService } from './positions.service.js';
+import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { dataResponse } from '../common/http/api-response.js';
 import { ApiBearerAuth, ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { ApiAuthenticationErrors, ApiDataResponseDto, ApiResourceConflict, ApiResourceNotFound, ApiValidationError } from '../common/http/swagger-response.dto.js';
@@ -16,6 +17,14 @@ import { ApiAuthenticationErrors, ApiDataResponseDto, ApiResourceConflict, ApiRe
 @ApiAuthenticationErrors()
 export class JobTitlesController {
   constructor(private readonly positions: PositionsService) {}
+
+  @Get(':id/activity')
+  @RequirePermissions('JOB_TITLE.VIEW')
+  @ApiOperation({ summary: 'Lịch sử thay đổi của chức danh' })
+  @ApiOkResponse({ description: 'Lịch sử giới hạn trong chức danh được chọn.' })
+  activity(@Param() params: PositionIdParamDto, @Query() query: DefinitionActivityQueryDto) {
+    return this.positions.activity(params.id, query);
+  }
 
   @Get()
   @RequirePermissions('JOB_TITLE.VIEW')

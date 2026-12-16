@@ -1,6 +1,8 @@
 import { ArrowUpRight, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getActiveUserRoles, getUserActivity, getUserById, getUserEmployeeOptions, linkUserEmployee, unlinkUserEmployee, updateUser, type UserEmployeeOption, type UserRoleOption } from '../services/administration.service'
+import { useAuditHistory } from '../hooks/useAuditHistory'
+import { AuditHistoryFeedback } from './ui/AuditHistoryFeedback'
+import { getActiveUserRoles, getUserActivity, getUserById, getUserEmployeeOptions, updateUser, type UserEmployeeOption, type UserRoleOption } from '../services/administration.service'
 import { resolveApiAssetUrl } from '../services/api-client'
 import type { User, UserActivityLog, UserFormValues } from '../types/administration'
 import { auditChangeDetails, auditValue, formatAuditSentence } from '../utils/audit-display'
@@ -45,6 +47,7 @@ function emailValidationMessage(email: string): string {
 function userChangeDetails(log: UserActivityLog, roleNameByKey: ReadonlyMap<string, string>): string[] {
   const details = auditChangeDetails(log.changes, [
     { key: 'email', label: 'Email' },
+    { key: 'employeeCode', label: 'Mã nhân viên' },
     { key: 'isActive', label: 'Trạng thái', format: (value) => value === true ? 'Hoạt động' : value === false ? 'Ngưng hoạt động' : auditValue(value) },
     { key: 'roles', label: 'Vai trò', format: (value) => auditListValue(value, roleNameByKey) },
   ])
@@ -92,7 +95,7 @@ export function UserDetailPage({
   const [user, setUser] = useState<User | null>(null)
   const [employees, setEmployees] = useState<UserEmployeeOption[]>([])
   const [roles, setRoles] = useState<UserRoleOption[]>([])
-  const [activity, setActivity] = useState<UserActivityLog[]>([])
+  const { logs: activity, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(canViewAuditLogs ? userId : undefined, getUserActivity)
   const [visibleLogs, setVisibleLogs] = useState(5)
   const [form, setForm] = useState<UserFormValues | null>(null)
   const [avatarFailed, setAvatarFailed] = useState(false)
@@ -115,15 +118,13 @@ export function UserDetailPage({
     setIsLoading(true)
     try {
       const account = await getUserById(userId)
-      const [employeeItems, activeRoles, auditLogs] = await Promise.all([
+      const [employeeItems, activeRoles] = await Promise.all([
         canUpdateUser ? getUserEmployeeOptions().catch(() => []) : Promise.resolve([]),
         canViewRoles ? getActiveUserRoles().catch(() => []) : Promise.resolve([]),
-        canViewAuditLogs ? getUserActivity(userId).catch(() => []) : Promise.resolve([]),
       ])
       setUser(account)
       setEmployees(employeeItems)
       setRoles(activeRoles)
-      setActivity(auditLogs)
       setVisibleLogs(5)
       setForm(account ? toForm(account) : null)
       setEmailError('')
@@ -228,22 +229,22 @@ export function UserDetailPage({
         || (user.roleIds ?? []).some((roleId, index) => roleId !== form.roleIds[index])
       const hasAccountChanges = user.email !== form.email || user.isActive !== form.isActive || hasRoleChanges
       const { roleIds, ...accountValues } = form
-      let updated = hasAccountChanges ? await updateUser(user.id, { ...accountValues, ...(hasRoleChanges ? { roleIds } : {}) }) : user
       const currentEmployeeId = user.employeeId ?? ''
-      if (form.employeeId !== currentEmployeeId) {
-        updated = form.employeeId ? await linkUserEmployee(user.id, form.employeeId) : await unlinkUserEmployee(user.id)
-      }
+      const hasEmployeeChange = form.employeeId !== currentEmployeeId
+      const updated = hasAccountChanges || hasEmployeeChange ? await updateUser(user.id, { ...accountValues,
+        ...(hasRoleChanges ? { roleIds } : {}),
+        employeeId: hasEmployeeChange ? form.employeeId || null : undefined,
+      }) : user
       setUser(updated)
       setForm(toForm(updated))
       setIsEditing(false)
       setPendingConfirmation(null)
       setToast({ message: 'Đã lưu thay đổi tài khoản.', isError: false })
-      const [employeeItems, auditLogs] = await Promise.all([
+      const [employeeItems] = await Promise.all([
         canUpdateUser ? getUserEmployeeOptions().catch(() => employees) : Promise.resolve(employees),
-        canViewAuditLogs ? getUserActivity(user.id).catch(() => activity) : Promise.resolve(activity),
+        reloadAudit(),
       ])
       setEmployees(employeeItems)
-      setActivity(auditLogs)
       setVisibleLogs(5)
     } catch (error) {
       setToast({ message: error instanceof Error ? error.message : 'Không thể lưu thay đổi tài khoản.', isError: true })
@@ -291,10 +292,8 @@ export function UserDetailPage({
     setForm(toForm(updated))
     setIsPasswordDialogOpen(false)
     setToast({ message: 'Đã đặt lại mật khẩu tài khoản.', isError: false })
-    void getUserActivity(updated.id).then((logs) => {
-      setActivity(logs)
-      setVisibleLogs(5)
-    }).catch(() => undefined)
+    void reloadAudit()
+    setVisibleLogs(5)
   }
 
   if (isLoading) return <LoadingState />
@@ -455,7 +454,7 @@ export function UserDetailPage({
 
     <SurfaceCard className="user-detail-section user-audit-card employee-activity-card">
       <div className="user-section-heading user-audit-heading"><h2>Lịch sử thay đổi</h2></div>
-      {activity.length ? (
+      {auditLoading || auditError || !canViewAuditLogs ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError || 'Bạn không có quyền xem lịch sử này.'} onRetry={() => void reloadAudit()} /> : activity.length ? (
         <>
           <div className="employee-activity-list">
             {activity.slice(0, visibleLogs).map((log) => {

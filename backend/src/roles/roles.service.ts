@@ -1,6 +1,9 @@
-import { ConflictException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { ConflictException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, Types, type ClientSession, type Connection } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { requireNoPendingApprovals } from '../common/authorization/approval-work-guard.js';
+import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -79,6 +82,8 @@ export class RolesService implements OnModuleInit {
     @InjectModel(Role.name) private readonly model: Model<Role>,
     @InjectModel(User.name) private readonly users: Model<User>,
     private readonly audit: AuditLogService,
+    @Optional() @InjectModel(ApprovalTask.name) private readonly tasks?: Model<ApprovalTask>,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -228,7 +233,11 @@ export class RolesService implements OnModuleInit {
   }
 
   async update(request: RequestWithContext, id: string, input: UpdateRoleDto) {
-    const current = await this.model.findById(id).exec();
+    return withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', (session) => this.updateInTransaction(request, id, input, session));
+  }
+
+  private async updateInTransaction(request: RequestWithContext, id: string, input: UpdateRoleDto, session?: ClientSession) {
+    const current = await queryWithSession(this.model.findById(id), session).exec();
     if (!current) throw new NotFoundException('Không tìm thấy vai trò.');
 
     const nextKey = input.key === undefined ? current.key : input.key.trim().toUpperCase();
@@ -240,6 +249,17 @@ export class RolesService implements OnModuleInit {
         ? this.currentPermissionKeys(current)
         : this.normalizePermissionKeys(input.permissionKeys);
     const nextIsActive = input.isActive === undefined ? current.isActive : input.isActive;
+
+    if (current.isActive && current.permissionKeys.includes(APPROVAL_HANDLE_PERMISSION)
+      && (!nextIsActive || !nextPermissionKeys.includes(APPROVAL_HANDLE_PERMISSION)) && this.tasks) {
+      const affected = await queryWithSession(this.users.find({ roleIds: current._id }), session).select({ _id: 1, roleIds: 1 }).lean().exec();
+      for (const user of affected) {
+        const alternative = await queryWithSession(this.model.exists({
+          _id: { $in: user.roleIds, $ne: current._id }, isActive: true, permissionKeys: APPROVAL_HANDLE_PERMISSION,
+        }), session).exec();
+        if (!alternative) await requireNoPendingApprovals(this.tasks, user._id, session);
+      }
+    }
 
     if (input.key !== undefined) {
       if (current.key === UserRole.ADMIN) throw new ConflictException({ message: 'Không thể đổi mã vai trò ADMIN.', field: 'key' });
@@ -271,7 +291,7 @@ export class RolesService implements OnModuleInit {
           updatedBy: request.user?.id,
         },
       },
-      { returnDocument: 'after', runValidators: true },
+      { returnDocument: 'after', runValidators: true, session },
     ).exec());
     if (!item) throw new NotFoundException('Không tìm thấy vai trò.');
 
@@ -280,7 +300,7 @@ export class RolesService implements OnModuleInit {
       : hasStatusChange && !hasKeyChange && !hasNameChange && !hasDescriptionChange && !hasPermissionChange
         ? 'ROLE.STATUS_CHANGED'
         : 'ROLE.UPDATED';
-    await this.record(request, action, item, this.snapshot(current), this.snapshot(item));
+    await this.record(request, action, item, this.snapshot(current), this.snapshot(item), session);
     return { ...this.toResponse(item.toObject() as StoredRole), assignedUserCount: await this.assignedUserCount(item as StoredRole) };
   }
 
@@ -391,12 +411,13 @@ export class RolesService implements OnModuleInit {
     item: RoleDocument,
     before?: Record<string, unknown>,
     after?: Record<string, unknown>,
+    session?: ClientSession,
   ): Promise<void> {
     await this.audit.record(request, {
       action,
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'ROLE', id: item._id.toString(), code: item.key, name: item.name },
       changes: { ...(before ? { before } : {}), ...(after ? { after } : {}) },
-    });
+    }, session);
   }
 }

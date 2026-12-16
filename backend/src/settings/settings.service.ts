@@ -8,8 +8,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { normalizeSenderEmail } from '../mail/sender-address.js';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { Model, Types, type ClientSession, type Connection } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { UserSession } from '../auth/schemas/user-session.schema.js';
@@ -31,6 +32,7 @@ import {
 } from './schemas/system-setting.schema.js';
 
 export interface CachedSystemSettings {
+  revision: number;
   general: GeneralSystemSettings;
   email: EmailSystemSettings;
   security: SecuritySystemSettings;
@@ -89,6 +91,7 @@ export function normalizeUserPreferences(raw?: UserPreferences | null): Normaliz
 @Injectable()
 export class SettingsService implements OnModuleInit {
   private cache: CachedSystemSettings = {
+    revision: 0,
     general: { ...DEFAULT_GENERAL_SETTINGS },
     email: { ...DEFAULT_EMAIL_SETTINGS, events: { ...DEFAULT_EMAIL_SETTINGS.events } },
     security: { ...DEFAULT_SECURITY_SETTINGS },
@@ -100,6 +103,7 @@ export class SettingsService implements OnModuleInit {
     @InjectModel(UserSession.name) private readonly sessionModel: Model<UserSession>,
     private readonly auditLogs: AuditLogService,
     @Optional() private readonly configService?: ConfigService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -115,7 +119,13 @@ export class SettingsService implements OnModuleInit {
   }
 
   async reloadCache(): Promise<CachedSystemSettings> {
-    let doc = await this.settingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const loaded = await this.readSettings();
+    if (loaded.revision >= this.cache.revision) this.cache = loaded;
+    return this.cache;
+  }
+
+  private async readSettings(session?: ClientSession): Promise<CachedSystemSettings> {
+    let doc = await queryWithSession(this.settingsModel.findOne({ key: 'GLOBAL' }), session).lean().exec();
     if (!doc) {
       const envHost = this.configService?.get<string>('MAIL_HOST')?.trim() ?? '';
       const envPort = Number(this.configService?.get<string>('MAIL_PORT', '587'));
@@ -137,12 +147,11 @@ export class SettingsService implements OnModuleInit {
             security: DEFAULT_SECURITY_SETTINGS,
           },
         },
-        { upsert: true, returnDocument: 'after' },
+        { upsert: true, returnDocument: 'after', session },
       ).lean().exec();
       doc = created;
     }
-    this.cache = this.normalizeSystemSettings(doc);
-    return this.cache;
+    return this.normalizeSystemSettings(doc);
   }
 
   getPublicSettings() {
@@ -324,107 +333,112 @@ export class SettingsService implements OnModuleInit {
       throw new ForbiddenException('Bạn không có quyền thay đổi cài đặt hệ thống.');
     }
 
-    const current = await this.reloadCache();
-    const beforeSafe = this.toSafeSystemResponse(current);
-    const changedSections: string[] = [];
+    const saved = await withSerializedTransaction(this.connection, 'SYSTEM_SETTINGS', async (session) => {
+      const current = await this.readSettings(session);
+      const beforeSafe = this.toSafeSystemResponse(current);
+      const changedSections: string[] = [];
 
-    const nextGeneral: GeneralSystemSettings = dto.general
-      ? {
-          ...current.general,
-          ...(dto.general.companyName !== undefined ? { companyName: dto.general.companyName.trim() || 'NexaSport' } : {}),
-          ...(dto.general.systemName !== undefined ? { systemName: dto.general.systemName.trim() || 'Workflow' } : {}),
-          ...(dto.general.companyTagline !== undefined ? { companyTagline: dto.general.companyTagline.trim() } : {}),
-          ...(dto.general.supportEmail !== undefined ? { supportEmail: dto.general.supportEmail.trim() } : {}),
-          ...(dto.general.dateFormat !== undefined ? { dateFormat: dto.general.dateFormat } : {}),
-        }
-      : current.general;
-    if (dto.general) changedSections.push('Thông tin chung');
+      const nextGeneral: GeneralSystemSettings = dto.general
+        ? {
+            ...current.general,
+            ...(dto.general.companyName !== undefined ? { companyName: dto.general.companyName.trim() || 'NexaSport' } : {}),
+            ...(dto.general.systemName !== undefined ? { systemName: dto.general.systemName.trim() || 'Workflow' } : {}),
+            ...(dto.general.companyTagline !== undefined ? { companyTagline: dto.general.companyTagline.trim() } : {}),
+            ...(dto.general.supportEmail !== undefined ? { supportEmail: dto.general.supportEmail.trim() } : {}),
+            ...(dto.general.dateFormat !== undefined ? { dateFormat: dto.general.dateFormat } : {}),
+          }
+        : current.general;
+      if (dto.general) changedSections.push('Thông tin chung');
 
-    if (
-      dto.email?.fromEmail !== undefined &&
-      beforeSafe.email.deliveryChannel === 'WEBHOOK' &&
-      normalizeSenderEmail(dto.email.fromEmail) !== current.email.fromEmail
-    ) {
-      throw new BadRequestException('Địa chỉ gửi cố định theo tài khoản Google Apps Script. Chỉ có thể thay đổi tên hiển thị.');
-    }
+      if (
+        dto.email?.fromEmail !== undefined &&
+        beforeSafe.email.deliveryChannel === 'WEBHOOK' &&
+        normalizeSenderEmail(dto.email.fromEmail) !== current.email.fromEmail
+      ) {
+        throw new BadRequestException('Địa chỉ gửi cố định theo tài khoản Google Apps Script. Chỉ có thể thay đổi tên hiển thị.');
+      }
 
-    let nextSmtpPassword = current.email.smtpPassword ?? '';
-    if (dto.email?.clearSmtpPassword) {
-      nextSmtpPassword = '';
-    } else if (dto.email?.smtpPassword !== undefined && dto.email.smtpPassword.trim().length > 0) {
-      nextSmtpPassword = dto.email.smtpPassword.trim();
-    }
+      let nextSmtpPassword = current.email.smtpPassword ?? '';
+      if (dto.email?.clearSmtpPassword) {
+        nextSmtpPassword = '';
+      } else if (dto.email?.smtpPassword !== undefined && dto.email.smtpPassword.trim().length > 0) {
+        nextSmtpPassword = dto.email.smtpPassword.trim();
+      }
 
-    const nextEmail: EmailSystemSettings = dto.email
-      ? {
-          ...current.email,
-          ...(dto.email.enabled !== undefined ? { enabled: dto.email.enabled } : {}),
-          ...(dto.email.smtpHost !== undefined ? { smtpHost: dto.email.smtpHost.trim() } : {}),
-          ...(dto.email.smtpPort !== undefined ? { smtpPort: dto.email.smtpPort } : {}),
-          ...(dto.email.smtpSecure !== undefined ? { smtpSecure: dto.email.smtpSecure } : {}),
-          ...(dto.email.smtpUser !== undefined ? { smtpUser: dto.email.smtpUser.trim() } : {}),
-          smtpPassword: nextSmtpPassword,
-          ...(dto.email.fromEmail !== undefined ? { fromEmail: normalizeSenderEmail(dto.email.fromEmail) } : {}),
-          ...(dto.email.fromName !== undefined ? { fromName: dto.email.fromName.trim() || 'NexaSport Workflow' } : {}),
-          events: {
-            ...current.email.events,
-            ...dto.email.events,
+      const nextEmail: EmailSystemSettings = dto.email
+        ? {
+            ...current.email,
+            ...(dto.email.enabled !== undefined ? { enabled: dto.email.enabled } : {}),
+            ...(dto.email.smtpHost !== undefined ? { smtpHost: dto.email.smtpHost.trim() } : {}),
+            ...(dto.email.smtpPort !== undefined ? { smtpPort: dto.email.smtpPort } : {}),
+            ...(dto.email.smtpSecure !== undefined ? { smtpSecure: dto.email.smtpSecure } : {}),
+            ...(dto.email.smtpUser !== undefined ? { smtpUser: dto.email.smtpUser.trim() } : {}),
+            smtpPassword: nextSmtpPassword,
+            ...(dto.email.fromEmail !== undefined ? { fromEmail: normalizeSenderEmail(dto.email.fromEmail) } : {}),
+            ...(dto.email.fromName !== undefined ? { fromName: dto.email.fromName.trim() || 'NexaSport Workflow' } : {}),
+            events: {
+              ...current.email.events,
+              ...dto.email.events,
+            },
+          }
+        : current.email;
+      if (dto.email) changedSections.push('Email & Thông báo');
+
+      const nextSecurity: SecuritySystemSettings = dto.security
+        ? {
+            ...current.security,
+            ...(dto.security.minPasswordLength !== undefined ? { minPasswordLength: dto.security.minPasswordLength } : {}),
+            ...(dto.security.requireUppercase !== undefined ? { requireUppercase: dto.security.requireUppercase } : {}),
+            ...(dto.security.requireNumber !== undefined ? { requireNumber: dto.security.requireNumber } : {}),
+            requireSpecialChar: false,
+            ...(dto.security.maxFailedLoginAttempts !== undefined ? { maxFailedLoginAttempts: dto.security.maxFailedLoginAttempts } : {}),
+            ...(dto.security.lockoutDurationMinutes !== undefined ? { lockoutDurationMinutes: dto.security.lockoutDurationMinutes } : {}),
+            ...(dto.security.sessionTtlHours !== undefined ? { sessionTtlHours: dto.security.sessionTtlHours } : {}),
+          }
+        : current.security;
+      if (dto.security) changedSections.push('Bảo mật');
+
+      const updated = await this.settingsModel.findOneAndUpdate(
+        { key: 'GLOBAL' },
+        {
+          $set: {
+            general: nextGeneral,
+            email: nextEmail,
+            security: nextSecurity,
+            updatedBy: new Types.ObjectId(user.id),
           },
-        }
-      : current.email;
-    if (dto.email) changedSections.push('Email & Thông báo');
-
-    const nextSecurity: SecuritySystemSettings = dto.security
-      ? {
-          ...current.security,
-          ...(dto.security.minPasswordLength !== undefined ? { minPasswordLength: dto.security.minPasswordLength } : {}),
-          ...(dto.security.requireUppercase !== undefined ? { requireUppercase: dto.security.requireUppercase } : {}),
-          ...(dto.security.requireNumber !== undefined ? { requireNumber: dto.security.requireNumber } : {}),
-          requireSpecialChar: false,
-          ...(dto.security.maxFailedLoginAttempts !== undefined ? { maxFailedLoginAttempts: dto.security.maxFailedLoginAttempts } : {}),
-          ...(dto.security.lockoutDurationMinutes !== undefined ? { lockoutDurationMinutes: dto.security.lockoutDurationMinutes } : {}),
-          ...(dto.security.sessionTtlHours !== undefined ? { sessionTtlHours: dto.security.sessionTtlHours } : {}),
-        }
-      : current.security;
-    if (dto.security) changedSections.push('Bảo mật');
-
-    const updated = await this.settingsModel.findOneAndUpdate(
-      { key: 'GLOBAL' },
-      {
-        $set: {
-          general: nextGeneral,
-          email: nextEmail,
-          security: nextSecurity,
-          updatedBy: new Types.ObjectId(user.id),
+          $inc: { revision: 1 },
         },
-      },
-      { upsert: true, returnDocument: 'after' },
-    ).lean().exec();
+        { upsert: true, returnDocument: 'after', session },
+      ).lean().exec();
 
-    this.cache = this.normalizeSystemSettings(updated);
-    const afterSafe = this.toSafeSystemResponse(this.cache);
-    const sectionLabel = changedSections.length ? changedSections.join(', ') : 'Cài đặt hệ thống';
+      const cached = this.normalizeSystemSettings(updated);
+      const afterSafe = this.toSafeSystemResponse(cached);
+      const sectionLabel = changedSections.length ? changedSections.join(', ') : 'Cài đặt hệ thống';
 
-    await this.auditLogs.record(request, {
-      action: 'SYSTEM_SETTING.UPDATED',
-      description: `Đã cập nhật cài đặt hệ thống (${sectionLabel}).`,
-      outcome: AuditOutcome.SUCCESS,
-      resource: {
-        type: 'WORKSPACE_MODULE',
-        id: 'SYSTEM_SETTINGS',
-        code: 'SYSTEM_SETTINGS',
-        name: sectionLabel,
-      },
-      changes: {
-        before: beforeSafe as unknown as Record<string, unknown>,
-        after: afterSafe as unknown as Record<string, unknown>,
-      },
-      metadata: {
-        sections: changedSections,
-      },
+      await this.auditLogs.record(request, {
+        action: 'SYSTEM_SETTING.UPDATED',
+        description: `Đã cập nhật cài đặt hệ thống (${sectionLabel}).`,
+        outcome: AuditOutcome.SUCCESS,
+        resource: {
+          type: 'WORKSPACE_MODULE',
+          id: 'SYSTEM_SETTINGS',
+          code: 'SYSTEM_SETTINGS',
+          name: sectionLabel,
+        },
+        changes: {
+          before: beforeSafe as unknown as Record<string, unknown>,
+          after: afterSafe as unknown as Record<string, unknown>,
+        },
+        metadata: {
+          sections: changedSections,
+        },
+      }, session);
+
+      return { cached, afterSafe };
     });
-
-    return afterSafe;
+    if (saved.cached.revision >= this.cache.revision) this.cache = saved.cached;
+    return saved.afterSafe;
   }
 
   toSafeSystemResponse(settings: CachedSystemSettings) {
@@ -466,6 +480,7 @@ export class SettingsService implements OnModuleInit {
     const security = (doc?.security ?? {}) as Partial<SecuritySystemSettings>;
 
     return {
+      revision: doc?.revision ?? 0,
       general: {
         companyName: general.companyName?.trim() || DEFAULT_GENERAL_SETTINGS.companyName,
         systemName: general.systemName?.trim() || DEFAULT_GENERAL_SETTINGS.systemName,

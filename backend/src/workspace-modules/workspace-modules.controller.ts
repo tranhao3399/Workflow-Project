@@ -5,6 +5,7 @@ import { PermissionGuard } from '../common/authorization/permission.guard.js';
 import { RequirePermissions } from '../common/authorization/require-permissions.decorator.js';
 import { ModuleKeyParamDto } from './dto/module-key-param.dto.js';
 import { UpdateWorkspaceModuleDto } from './dto/update-workspace-module.dto.js';
+import { BatchUpdateWorkspaceModulesDto } from './dto/batch-update-workspace-modules.dto.js';
 import { WorkspaceModulesService } from './workspace-modules.service.js';
 import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { ApiAuthenticationErrors, ApiResourceNotFound, ApiValidationError } from '../common/http/swagger-response.dto.js';
@@ -41,6 +42,19 @@ export class WorkspaceModulesController {
   @ApiOkResponse({ description: 'Danh sách cấu hình module.', type: [Object] })
   findAll() {
     return this.workspaceModulesService.findAll();
+  }
+
+  @Patch()
+  @RequirePermissions('WORKSPACE_MODULE.UPDATE')
+  @ApiBearerAuth('access-token')
+  @ApiAuthenticationErrors()
+  @ApiOperation({ summary: 'Lưu đồng thời cấu hình các phân hệ' })
+  @ApiBody({ type: BatchUpdateWorkspaceModulesDto })
+  @ApiOkResponse({ description: 'Các phân hệ đã được cập nhật trong cùng giao dịch.', type: [Object] })
+  @ApiValidationError()
+  @ApiResourceNotFound()
+  updateBatch(@Req() request: RequestWithContext, @Body() input: BatchUpdateWorkspaceModulesDto) {
+    return this.workspaceModulesService.updateBatch(request, input.items);
   }
 
   @Patch(':moduleKey')

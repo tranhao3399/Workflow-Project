@@ -79,6 +79,8 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySystemSettings = {
 
 @Schema({ collection: 'system_settings', timestamps: true })
 export class SystemSetting {
+  @Prop({ required: true, default: 0, min: 0 })
+  revision: number;
   @Prop({ required: true, unique: true, default: 'GLOBAL', trim: true })
   key: string;
 

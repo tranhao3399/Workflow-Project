@@ -443,12 +443,18 @@ export class AuthService {
     const ipAddress = this.getIpAddress(request);
     const email = loginDto.email.trim().toLowerCase();
     if (await this.consumeRateLimit('LOGIN_IP', ipAddress, LOGIN_IP_LIMIT, LOGIN_IP_WINDOW_MS, now)) {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
+        action: 'USER.LOGIN_FAILED', outcome: AuditOutcome.FAILED,
+        resource: { type: 'AUTH_SESSION', code: email },
+        metadata: { attemptedEmail: email, failureReason: 'Vượt quá số lần đăng nhập cho phép từ địa chỉ IP này. Vui lòng thử lại sau.' },
+      });
       throw this.tooManyLoginAttempts();
     }
     const user = await this.usersService.findByEmailForAuth(email);
     const authenticatedPasswordVersion = user?.passwordVersion ?? 0;
     if (!user || !user.isActive) {
-      await this.recordFailedLogin(request, undefined, email, ipAddress, now);
+      await this.recordFailedLogin(request, undefined, email, ipAddress, now,
+        user ? 'Tài khoản đã ngưng hoạt động.' : 'Email chưa được đăng ký tài khoản.');
       throw this.invalidCredentials();
     }
     if (user.loginLockedUntil && user.loginLockedUntil > now) {
@@ -456,7 +462,7 @@ export class AuthService {
       throw new UnauthorizedException('Không thể đăng nhập. Vui lòng thử lại sau ít phút.');
     }
     if (!await bcrypt.compare(loginDto.password, user.passwordHash)) {
-      await this.recordFailedLogin(request, await this.usersService.toSafeUser(user), email, ipAddress, now);
+      await this.recordFailedLogin(request, await this.usersService.toSafeUser(user), email, ipAddress, now, 'Mật khẩu không chính xác.');
       throw this.invalidCredentials();
     }
 
@@ -572,7 +578,7 @@ export class AuthService {
     });
   }
 
-  private async recordFailedLogin(request: RequestWithContext, actor: SafeUser | undefined, email: string, ipAddress: string, now: Date): Promise<void> {
+  private async recordFailedLogin(request: RequestWithContext, actor: SafeUser | undefined, email: string, ipAddress: string, now: Date, failureReason = 'Thông tin đăng nhập không chính xác.'): Promise<void> {
     const security = this.settingsService?.getCached().security;
     const failedLoginLimit = security?.maxFailedLoginAttempts ?? FAILED_LOGIN_LIMIT;
     const accountLockMs = security?.lockoutDurationMinutes
@@ -599,6 +605,7 @@ export class AuthService {
         ...(email ? { code: email } : {}),
       },
       metadata: {
+        failureReason,
         ...(email ? { attemptedEmail: email } : {}),
         ...(ipAddress ? { ipAddress } : {}),
       },
@@ -608,7 +615,11 @@ export class AuthService {
   }
 
   private async recordLoginLocked(request: RequestWithContext, actor: SafeUser): Promise<void> {
-    await this.auditLogService.recordForResolvedActor(request, actor, { action: 'USER.LOGIN_LOCKED', outcome: AuditOutcome.FAILED, resource: { type: 'USER', id: actor.id, code: actor.email } });
+    await this.auditLogService.recordForResolvedActor(request, actor, {
+      action: 'USER.LOGIN_LOCKED', outcome: AuditOutcome.FAILED,
+      resource: { type: 'USER', id: actor.id, code: actor.email },
+      metadata: { failureReason: 'Tài khoản đang bị khóa tạm thời do đăng nhập sai quá số lần cho phép.' },
+    });
   }
 
   private async consumeRateLimit(action: AuthRateLimitAction, subject: string, limit: number, windowMs: number, now: Date): Promise<boolean> {

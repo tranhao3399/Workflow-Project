@@ -4,8 +4,50 @@ import type { AuditChangeSet } from './schemas/audit-log.schema.js';
 import { AuditLogService } from './audit-log.service.js';
 
 type AuditSanitizer = {
-  sanitizeChanges(changes?: AuditChangeSet): AuditChangeSet | undefined;
+  sanitizeChanges(changes?: AuditChangeSet, resourceType?: string, resourceId?: string): AuditChangeSet | undefined;
 };
+
+describe('AuditLogService system settings changes', () => {
+  it('given nested settings with credentials, when recording changes, then retain policy values and safe fields only', () => {
+    const service = new AuditLogService({} as never) as unknown as AuditSanitizer;
+    const changes = {
+      before: { security: { minPasswordLength: 8 } },
+      after: {
+        general: { companyName: 'Updated company', apiToken: 'secret' },
+        security: { minPasswordLength: 12, requireUppercase: true, passwordHash: 'secret' },
+        email: { fromName: 'Updated sender', smtpPassword: 'secret', events: { slaOverdue: false, token: 'secret' } },
+        token: 'secret',
+      },
+    };
+    expect(service.sanitizeChanges(changes, 'WORKSPACE_MODULE', 'SYSTEM_SETTINGS')).toEqual({
+      before: { security: { minPasswordLength: 8 } },
+      after: {
+        general: { companyName: 'Updated company' },
+        security: { minPasswordLength: 12, requireUppercase: true },
+        email: { fromName: 'Updated sender', events: { slaOverdue: false } },
+      },
+    });
+    const policy = { after: { general: changes.after.general, security: changes.after.security } };
+    expect(service.sanitizeChanges(policy, 'WORKSPACE_MODULE', 'EMPLOYEES')).toBeUndefined();
+    expect(service.sanitizeChanges(policy, 'USER', 'SYSTEM_SETTINGS')).toBeUndefined();
+  });
+});
+
+describe('AuditLogService form group descriptions', () => {
+  it.each(['Updated description', ''])('given a group description changed to %j, when sanitizing snapshots, then retain both values', (description) => {
+    const service = new AuditLogService({} as never) as unknown as AuditSanitizer;
+    expect(service.sanitizeChanges({ before: { description: 'Old description' }, after: { description } }, 'FORM_GROUP')).toEqual({
+      before: { description: 'Old description' }, after: { description },
+    });
+  });
+
+  it('given unrelated resources and sensitive fields, when sanitizing changes, then keep the scoped and credential restrictions', () => {
+    const service = new AuditLogService({} as never) as unknown as AuditSanitizer;
+    expect(service.sanitizeChanges({ after: { description: 'Not allowed here' } }, 'USER')).toBeUndefined();
+    expect(service.sanitizeChanges({ after: { description: '', passwordHash: 'secret', resetToken: 'secret' } }, 'FORM_GROUP'))
+      .toEqual({ after: { description: '' } });
+  });
+});
 
 describe('AuditLogService employee change snapshots', () => {
   it('keeps every employee profile field needed to explain an update', () => {

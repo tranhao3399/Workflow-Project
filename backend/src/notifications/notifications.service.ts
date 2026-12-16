@@ -1,7 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model, Types } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
+import { createHash, randomUUID } from 'node:crypto';
+import { ClientSession, Model, Types, type Connection } from 'mongoose';
+import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
@@ -74,6 +76,7 @@ export class NotificationsService {
     @Optional() @InjectModel(Request.name) private readonly requests?: Model<Request>,
     @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
     @Optional() private readonly organizationScope?: OrganizationScopeService,
+    @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
   async findAll(user: SafeUser, query: ListNotificationsDto) {
@@ -220,67 +223,41 @@ export class NotificationsService {
       }
     }
 
-    if (targetUserIds.length > 1) {
-      const createdItems = await Promise.all(
-        targetUserIds.map((uid) =>
-          this.notifications.create({
-            targetType: 'PERSONAL',
-            recipientUserId: new Types.ObjectId(uid),
-            type: manualType,
-            title: input.title,
-            message: input.description,
-            isRead: false,
-            createdByUserId: request.user?.id,
-          }),
-        ),
-      );
-      const firstItem = createdItems[0]!;
-      await this.auditLogs.record(request, {
-        action: 'NOTIFICATION.CREATED',
-        outcome: AuditOutcome.SUCCESS,
-        resource: { type: 'NOTIFICATION', id: firstItem.id, code: firstItem.title },
-        changes: {
-          after: {
-            userIds: targetUserIds,
-            recipientCount: targetUserIds.length,
-            type: firstItem.type,
-            title: firstItem.title,
-            description: firstItem.message,
-          },
-        },
-      });
-      return this.toResponse(firstItem.toObject(), false);
-    }
-
-    const resolvedUserId = targetUserIds[0];
-    const targetType: NotificationTargetType = resolvedUserId ? 'PERSONAL' : 'BROADCAST';
-    const recipientUserId = resolvedUserId ? new Types.ObjectId(resolvedUserId) : undefined;
-    const dedupeKey = input.dedupeKey?.trim();
-    let item;
-    try {
-      item = await this.notifications.create({
-        targetType,
-        ...(recipientUserId ? { recipientUserId } : {}),
-        type: manualType,
-        title: input.title,
-        message: input.description,
-        isRead: false,
-        createdByUserId: request.user?.id,
-        ...(dedupeKey ? { dedupeKey } : {}),
-      });
-    } catch (error) {
-      if (!dedupeKey || !this.isDedupeConflict(error)) throw error;
-      const existing = await this.findByDedupeKey(dedupeKey, targetType, recipientUserId);
-      if (!existing) throw error;
-      return this.toResponse(existing, existing.targetType === 'PERSONAL' ? existing.isRead : false);
-    }
-    await this.auditLogs.record(request, {
-      action: 'NOTIFICATION.CREATED',
-      outcome: AuditOutcome.SUCCESS,
-      resource: { type: 'NOTIFICATION', id: item.id, code: item.title },
-      changes: { after: { userId: item.recipientUserId?.toString(), type: item.type, title: item.title, description: item.message } },
+    const operationKey = input.dedupeKey?.trim() || randomUUID();
+    const batchKey = 'MANUAL:' + createHash('sha256').update((request.user?.id ?? '') + ':' + operationKey).digest('hex');
+    const recipients = [...targetUserIds].sort();
+    const signature = createHash('sha256').update(JSON.stringify({ recipients, title: input.title, description: input.description })).digest('hex');
+    return withSerializedTransaction(this.connection, 'NOTIFICATION:' + batchKey, async (session) => {
+      if (input.dedupeKey) {
+        const previous = await queryWithSession(this.notifications.find({ dedupeKey: batchKey }), session).sort({ _id: 1 }).lean().exec();
+        if (previous.length) {
+          if (previous.length !== Math.max(1, recipients.length) || previous.some((item) => item.data?.manualSignature !== signature)) {
+            throw new ConflictException('Nội dung lượt gửi đã thay đổi. Vui lòng tạo lượt gửi mới.');
+          }
+          return this.toResponse(previous[0], previous[0].isRead);
+        }
+      }
+      let first: NotificationResult | undefined;
+      for (const uid of recipients.length ? recipients : [undefined]) {
+        const document = {
+          targetType: uid ? 'PERSONAL' as const : 'BROADCAST' as const,
+          ...(uid ? { recipientUserId: new Types.ObjectId(uid) } : {}),
+          type: manualType, title: input.title, message: input.description, isRead: false,
+          createdByUserId: request.user?.id, dedupeKey: batchKey, data: { manualSignature: signature },
+        };
+        const item = session ? (await this.notifications.create([document], { session }))[0] : await this.notifications.create(document);
+        first ??= item.toObject() as NotificationResult;
+      }
+      const item = first!;
+      const event = {
+        action: 'NOTIFICATION.CREATED', outcome: AuditOutcome.SUCCESS,
+        resource: { type: 'NOTIFICATION', id: item._id.toString(), code: item.title },
+        changes: { after: { userIds: recipients, recipientCount: recipients.length, type: item.type, title: item.title } },
+      };
+      if (session) await this.auditLogs.record(request, event, session);
+      else await this.auditLogs.record(request, event);
+      return this.toResponse(item, false);
     });
-    return this.toResponse(item.toObject(), false);
   }
 
   async createPersonal(

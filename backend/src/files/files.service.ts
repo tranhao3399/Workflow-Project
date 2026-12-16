@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -13,6 +14,7 @@ import { basename, extname } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileTypeFromBuffer } from 'file-type';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
+import { queryWithSession } from '../common/database/serialized-transaction.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
@@ -84,6 +86,7 @@ export interface RequestFileValidationSource {
 
 @Injectable()
 export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
   constructor(
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(StoredFile.name) private readonly files: Model<StoredFile>,
@@ -140,69 +143,80 @@ export class FilesService {
       throw new BadRequestException('Phần mở rộng của tệp không khớp với nội dung thực tế.');
     }
 
-    const pendingFiles = await this.files.find({
-      ownerType: 'REQUEST',
-      ownerId: request._id,
-      fieldKey,
-      status: 'TEMPORARY',
-      expiresAt: { $gt: new Date() },
-    }).select({ _id: 1 }).lean().exec();
-    const currentFileIds = new Set([
-      ...this.fileIdsFromValue(fullRequest.formData?.[fieldKey]),
-      ...pendingFiles.map((file) => file._id.toString()),
-    ]);
-    const currentFileCount = currentFileIds.size;
-    if (currentFileCount >= policy.maxFiles) {
-      throw new BadRequestException(`Trường ${fieldKey} chỉ cho phép tối đa ${policy.maxFiles} tệp.`);
-    }
+    await this.assertUploadSlot(fullRequest, fieldKey, policy.maxFiles);
 
     const stored = await this.storage.store({ buffer: upload.buffer, extension: detectedType.ext });
-    let metadataCreated = false;
     try {
-      const item = await this.files.create({
-        storageProvider: stored.storageProvider,
-        ...(stored.bucket ? { bucket: stored.bucket } : {}),
-        storageKey: stored.storageKey,
-        originalName,
-        detectedMimeType,
-        extension: `.${detectedType.ext}`,
-        sizeBytes: stored.sizeBytes,
-        sha256: createHash('sha256').update(upload.buffer).digest('hex'),
-        uploadedByUserId: new Types.ObjectId(user.id),
-        ownerType: 'REQUEST',
-        ownerId: request._id,
-        fieldKey,
-        status: 'TEMPORARY',
-        scanStatus: 'SKIPPED',
-        expiresAt: new Date(Date.now() + TEMPORARY_FILE_LIFETIME_MS),
-      });
-      metadataCreated = true;
-      await this.auditLogs.record(context, {
-        action: 'FILE.UPLOADED',
-        description: 'Đã tải tệp đính kèm lên phiếu yêu cầu.',
-        outcome: AuditOutcome.SUCCESS,
-        resource: {
-          type: 'FILE',
-          id: item._id.toString(),
-          code: item.originalName,
-          name: item.originalName,
-        },
-        changes: {
-          after: {
-            fileName: item.originalName,
-            mimeType: item.detectedMimeType,
-            sizeBytes: item.sizeBytes,
-            status: item.status,
-          },
-        },
-        metadata: {
-          requestId: request._id.toString(),
+      const item = await this.inTransaction(async (session) => {
+        // Serialize uploads and conflict with submit/delete on the same request.
+        const current = await this.requests.findOneAndUpdate({
+          _id: request._id,
+          requesterUserId: user.id,
+          status: { $in: ['DRAFT', 'REVISION_REQUESTED'] },
+        }, { $inc: { fileMutationVersion: 1 } }, {
+          session, returnDocument: 'after', timestamps: false,
+        }).lean().exec();
+        if (!current) {
+          if (!await this.requests.exists({ _id: request._id }).session(session)) {
+            throw new NotFoundException('Phiếu yêu cầu không còn tồn tại.');
+          }
+          throw new ForbiddenException('Phiếu yêu cầu hiện không cho phép tải tệp đính kèm.');
+        }
+        const latestPolicy = await this.resolveUploadPolicy(current, fieldKey, session);
+        if (upload.buffer.length > latestPolicy.maxFileSizeBytes || !latestPolicy.allowedMimeTypes.includes(detectedMimeType)) {
+          throw new BadRequestException('Tệp không đáp ứng cấu hình hiện tại của trường đính kèm.');
+        }
+        await this.assertUploadSlot(current, fieldKey, latestPolicy.maxFiles, session);
+        const [created] = await this.files.create([{
+          storageProvider: stored.storageProvider,
+          ...(stored.bucket ? { bucket: stored.bucket } : {}),
+          storageKey: stored.storageKey,
+          originalName,
+          detectedMimeType,
+          extension: `.${detectedType.ext}`,
+          sizeBytes: stored.sizeBytes,
+          sha256: createHash('sha256').update(upload.buffer).digest('hex'),
+          uploadedByUserId: new Types.ObjectId(user.id),
+          ownerType: 'REQUEST',
+          ownerId: request._id,
           fieldKey,
-        },
+          status: 'TEMPORARY',
+          scanStatus: 'SKIPPED',
+          expiresAt: new Date(Date.now() + TEMPORARY_FILE_LIFETIME_MS),
+        }], { session });
+        await this.auditLogs.record(context, {
+          action: 'FILE.UPLOADED',
+          description: 'Đã tải tệp đính kèm lên phiếu yêu cầu.',
+          outcome: AuditOutcome.SUCCESS,
+          resource: {
+            type: 'FILE',
+            id: created._id.toString(),
+            code: created.originalName,
+            name: created.originalName,
+          },
+          changes: {
+            after: {
+              fileName: created.originalName,
+              mimeType: created.detectedMimeType,
+              sizeBytes: created.sizeBytes,
+              status: created.status,
+            },
+          },
+          metadata: {
+            requestId: request._id.toString(),
+            fieldKey,
+          },
+        }, session);
+        return created;
       });
       return this.toResponse(item);
     } catch (error) {
-      if (!metadataCreated) await this.storage.remove(stored.storageKey);
+      try {
+        // Never remove a committed blob if the client saw an ambiguous commit error.
+        if (!await this.files.exists({ storageKey: stored.storageKey })) await this.storage.remove(stored.storageKey);
+      } catch {
+        this.logger.error('Không thể dọn tệp sau khi tải lên thất bại. Cần kiểm tra kho lưu trữ.');
+      }
       throw error;
     }
   }
@@ -428,12 +442,13 @@ export class FilesService {
   private async resolveUploadPolicy(
     request: Pick<Request, 'formDefinitionId' | 'formVersion' | 'formSnapshot'>,
     fieldKey: string,
+    session?: ClientSession,
   ): Promise<UploadPolicy> {
     let fields: unknown[];
     if (request.formSnapshot) {
       fields = this.readSnapshotFields(request.formSnapshot);
     } else {
-      const form = await this.formDefinitions.findOne({ _id: request.formDefinitionId, version: request.formVersion })
+      const form = await queryWithSession(this.formDefinitions.findOne({ _id: request.formDefinitionId, version: request.formVersion }), session)
         .select({ fields: 1 }).lean().exec();
       if (!form) throw new NotFoundException('Không tìm thấy định nghĩa biểu mẫu của phiếu yêu cầu.');
       fields = form.fields;
@@ -444,6 +459,20 @@ export class FilesService {
     if (field.type !== 'FILE') throw new BadRequestException(`Trường ${fieldKey} không phải trường tệp đính kèm.`);
 
     return this.policyFromField(field);
+  }
+
+  private async assertUploadSlot(
+    request: Pick<Request, 'formData'> & { _id: Types.ObjectId },
+    fieldKey: string,
+    maxFiles: number,
+    session?: ClientSession,
+  ): Promise<void> {
+    const pending = await queryWithSession(this.files.find({
+      ownerType: 'REQUEST', ownerId: request._id, fieldKey,
+      status: 'TEMPORARY', expiresAt: { $gt: new Date() },
+    }), session).select({ _id: 1 }).lean().exec();
+    const ids = new Set([...this.fileIdsFromValue(request.formData?.[fieldKey]), ...pending.map((file) => file._id.toString())]);
+    if (ids.size >= maxFiles) throw new BadRequestException(`Trường ${fieldKey} chỉ cho phép tối đa ${maxFiles} tệp.`);
   }
 
   private policyFromField(field: Record<string, unknown>): UploadPolicy {

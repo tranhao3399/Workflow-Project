@@ -30,8 +30,14 @@ try {
   for (const scenario of [
     { view: 'form', size: '1440,2600', output },
     { view: 'workflow', size: '1440,1800', output: join(dirname(output), 'definition-history-workflow.png') },
+    { view: 'group', size: '1440,1600', output: join(dirname(output), 'form-group-detail.png') },
+    { view: 'review-fixes', size: '1440,1200', output: join(dirname(output), 'review-fixes.png') },
+    { view: 'notification-audit', size: '1440,1200', output: join(dirname(output), 'notification-audit.png') },
+    { view: 'master-data-safety', size: '1440,1200', output: join(dirname(output), 'master-data-safety.png') },
+    { view: 'account-save-safety', size: '1440,1200', output: join(dirname(output), 'account-save-safety.png') },
   ]) {
-    const url = `http://127.0.0.1:${address.port}/tests/definition-history.html?view=${scenario.view}&width=${scenario.size.split(',')[0]}`
+    const entry = scenario.view === 'group' ? 'form-group' : ['review-fixes', 'notification-audit', 'master-data-safety', 'account-save-safety'].includes(scenario.view) ? scenario.view : 'definition-history'
+    const url = `http://127.0.0.1:${address.port}/tests/${entry}.html?view=${scenario.view}&width=${scenario.size.split(',')[0]}`
     const { stdout } = await promisify(execFile)(browser, [
       '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
       `--user-data-dir=${profile}`, '--dump-dom', '--virtual-time-budget=15000', `--window-size=${scenario.size}`, `--screenshot=${scenario.output}`, url,
