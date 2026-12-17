@@ -376,13 +376,14 @@ export class CreateFormDefinitionDto {
 
 export class UpdateFormDefinitionDto {
   @ApiPropertyOptional({ example: 'LEAVE_REQUEST', pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 80 })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
   @IsString() @IsNotEmpty() @MaxLength(80) @Matches(/^[A-Z][A-Z0-9_]*$/)
   code?: string;
 
   @ApiPropertyOptional({ example: 'Phiếu xin nghỉ', maxLength: 160 })
-  @IsOptional() @Transform(trim) @IsString() @IsNotEmpty() @MaxLength(160)
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trim) @IsString({ message: 'Tên biểu mẫu phải là chuỗi ký tự.' }) @IsNotEmpty({ message: 'Tên biểu mẫu không được để trống.' }) @MaxLength(160)
   name?: string;
 
   @ApiPropertyOptional({ description: 'Nhóm biểu mẫu được gán.' })
@@ -397,15 +398,18 @@ export class UpdateFormDefinitionDto {
   category?: FormCategory | null;
 
   @ApiPropertyOptional({ maxLength: 2000 })
-  @IsOptional() @Transform(trim) @IsString() @MaxLength(2000)
+  @ValidateIf((_, value) => value !== undefined)
+  @Transform(trim) @IsString({ message: 'Mô tả phải là chuỗi ký tự.' }) @MaxLength(2000)
   description?: string;
 
   @ApiPropertyOptional({ type: [FormFieldDto] })
-  @IsOptional() @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => FormFieldDto)
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => FormFieldDto)
   fields?: FormFieldDto[];
 
   @ApiPropertyOptional({ type: FormSettingsDto })
-  @IsOptional() @ValidateNested() @Type(() => FormSettingsDto)
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject() @ValidateNested() @Type(() => FormSettingsDto)
   settings?: FormSettingsDto;
 }
 

@@ -18,6 +18,7 @@ import { AuthService } from '../src/auth/auth.service.js';
 import { PermissionGuard } from '../src/common/authorization/permission.guard.js';
 import { HttpExceptionFilter } from '../src/common/http/http-exception.filter.js';
 import { FormGroupsController } from '../src/form-definitions/form-groups.controller.js';
+import { FormDefinitionsController } from '../src/form-definitions/form-definitions.controller.js';
 import httpRequest from 'supertest';
 import { WorkspaceModulesService } from '../src/workspace-modules/workspace-modules.service.js';
 import { AssigneeResolverService } from '../src/workflow-runtime/assignee-resolver.service.js';
@@ -126,7 +127,7 @@ describe('Workflow business integration', () => {
     await model<User>(User.name).updateOne({ _id: userId }, { $addToSet: { roleIds: role._id } });
   }
 
-  async function reviewHttp(controller: typeof RolesController | typeof ApprovalsController, provider: typeof RolesService | typeof ApprovalsService, actorId: string) {
+  async function reviewHttp(controller: typeof RolesController | typeof ApprovalsController | typeof FormDefinitionsController, provider: typeof RolesService | typeof ApprovalsService | typeof FormDefinitionsService, actorId: string) {
     const guard = new PermissionGuard(new Reflector(), connection);
     const ref = await Test.createTestingModule({ controllers: [controller], providers: [{ provide: provider, useValue: moduleRef.get(provider, { strict: false }) }] })
       .overrideGuard(JwtAuthGuard).useValue({ canActivate(context: ExecutionContext) { context.switchToHttp().getRequest().user = { id: actorId }; return true; } })
@@ -137,6 +138,34 @@ describe('Workflow business integration', () => {
     await app.init();
     return app;
   }
+
+  it.each(['code', 'name', 'description', 'fields', 'settings'])('given form PATCH %s null, when calling the protected endpoint, then return 400 without changing the form', async (field) => {
+    const fixture = await seedPublishedFixture();
+    await model<FormDefinition>(FormDefinition.name).updateOne({ _id: fixture.formId }, { $set: { status: 'DRAFT' } });
+    const before = await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).lean();
+    await reviewPermissions(fixture.requesterUserId, ['FORM_BUILDER.UPDATE']);
+    const app = await reviewHttp(FormDefinitionsController, FormDefinitionsService, fixture.requesterUserId);
+    try {
+      const response = await httpRequest(app.getHttpServer()).patch(`/form-definitions/${fixture.formId}`).send({ [field]: null });
+      expect(response.status).toBe(400);
+      expect(await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).lean()).toEqual(before);
+    } finally { await app.close(); }
+  });
+
+  it('given a form description, when PATCH clears it and keeps nullable legacy category, then preserve omitted fields', async () => {
+    const fixture = await seedPublishedFixture();
+    await model<FormDefinition>(FormDefinition.name).updateOne({ _id: fixture.formId }, { $set: { status: 'DRAFT', description: 'Old description', category: 'HR' } });
+    const before = await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).lean();
+    await reviewPermissions(fixture.requesterUserId, ['FORM_BUILDER.UPDATE']);
+    const app = await reviewHttp(FormDefinitionsController, FormDefinitionsService, fixture.requesterUserId);
+    try {
+      const response = await httpRequest(app.getHttpServer()).patch(`/form-definitions/${fixture.formId}`).send({ description: '', category: null });
+      expect(response.status).toBe(200);
+      const saved = await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).lean();
+      expect(saved).toMatchObject({ name: before!.name, code: before!.code, description: '' });
+      expect(saved).not.toHaveProperty('category');
+    } finally { await app.close(); }
+  });
 
   it.each(['key', 'name', 'description', 'permissionKeys'])('given role PATCH %s null, when calling the protected endpoint, then return 400', async (field) => {
     const fixture = await seedPublishedFixture();

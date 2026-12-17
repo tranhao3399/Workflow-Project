@@ -330,7 +330,10 @@ select:focus {
 .sidebar {
   position: sticky;
   top: 0;
+  align-self: start;
   height: 100vh;
+  height: 100dvh;
+  min-height: 0;
   padding: 24px 14px 18px;
   display: flex;
   flex-direction: column;
@@ -340,6 +343,7 @@ select:focus {
 }
 .sidebar-brand {
   min-height: 68px;
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 28px;
   align-items: center;
@@ -399,8 +403,47 @@ select:focus {
   font-size: 14px;
 }
 .sidebar nav {
+  --sidebar-scrollbar-thumb: transparent;
+  flex: 1;
+  min-height: 0;
   display: grid;
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 3px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable both-edges;
+}
+.sidebar nav:is(:hover, .is-scrolling) {
+  --sidebar-scrollbar-thumb: var(--erp-subtle-text);
+}
+.sidebar nav::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.sidebar nav::-webkit-scrollbar-track,
+.sidebar nav::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.sidebar nav::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--sidebar-scrollbar-thumb);
+}
+.sidebar nav::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.sidebar .nav-item:focus-visible {
+  outline-offset: -2px;
+}
+/* Firefox uses the standard thin width; Chromium keeps the exact 4px above. */
+@supports not selector(::-webkit-scrollbar) {
+  .sidebar nav {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sidebar-scrollbar-thumb) transparent;
+  }
 }
 .nav-heading {
   max-height: 34px;
