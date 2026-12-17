@@ -3,8 +3,12 @@ import { UserRoundPlus } from "lucide-react";
 import { getUserById } from "../services/administration.service";
 import {
   getEmployeeAuditLogs,
+  getLinkedUserAuditLogs,
+  mergeEmployeeAuditLogs,
   type EmployeeAuditLog,
 } from "../services/employee-audit.service";
+import { useAuditHistory } from "../hooks/useAuditHistory";
+import { AuditHistoryFeedback } from "./ui/AuditHistoryFeedback";
 import {
   getActiveEmployeeOptions,
   getEmployeeById,
@@ -286,7 +290,17 @@ export function EmployeeDetailPage({
   const [references, setReferences] = useState<ReferenceData | null>(null);
   const [account, setAccount] =
     useState<Awaited<ReturnType<typeof getUserById>>>(null);
-  const [logs, setLogs] = useState<EmployeeAuditLog[]>([]);
+  const employeeAudit = useAuditHistory(employee?.id, getEmployeeAuditLogs);
+  const accountAudit = useAuditHistory(employee?.userId, getLinkedUserAuditLogs);
+  const logs = useMemo(() => mergeEmployeeAuditLogs(
+    employeeAudit.logs.filter((log) => log.resource.id === employee?.id),
+    accountAudit.logs.filter((log) => log.resource.id === employee?.userId),
+  ), [employeeAudit.logs, accountAudit.logs, employee?.id, employee?.userId]);
+  const auditLoading = employeeAudit.isLoading || Boolean(employee?.userId && accountAudit.isLoading);
+  const auditError = [
+    employeeAudit.error && `Lịch sử nhân viên: ${employeeAudit.error}`,
+    employee?.userId && accountAudit.error && `Lịch sử tài khoản liên kết: ${accountAudit.error}`,
+  ].filter(Boolean).join(" ");
   const [tab, setTab] = useState<Tab>(initialTab);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -335,9 +349,6 @@ export function EmployeeDetailPage({
       setManagerOptions(eligibleManagers);
       setReferences(referenceResult.data);
       setAccount(linked);
-      setLogs(
-        current ? await getEmployeeAuditLogs(current.id, current.userId) : [],
-      );
       setFailed(false);
     } catch {
       setFailed(true);
@@ -606,8 +617,8 @@ export function EmployeeDetailPage({
         message: "Đã lưu cập nhật hồ sơ nhân viên.",
         tone: "success",
       });
-      if (!employee.id.startsWith("emp-"))
-        setLogs(await getEmployeeAuditLogs(employee.id, employee.userId));
+      void employeeAudit.reload();
+      void accountAudit.reload();
     } catch (error) {
       if (updatedEmployee !== employee) {
         setEmployee(updatedEmployee);
@@ -1276,6 +1287,12 @@ export function EmployeeDetailPage({
         </div>
         <SurfaceCard className="employee-activity-card">
           <div className="employee-activity-list">
+            {(auditLoading || auditError) && (
+              <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => {
+                if (employeeAudit.error) void employeeAudit.reload();
+                if (accountAudit.error) void accountAudit.reload();
+              }} />
+            )}
             {logs.slice(0, visibleLogs).map((log) => {
               const changes = employeeChangeDetails(log, references, people);
               return (
@@ -1300,7 +1317,7 @@ export function EmployeeDetailPage({
                 </article>
               );
             })}
-            {!logs.length && (
+            {!auditLoading && !auditError && !logs.length && (
               <p className="employee-activity-empty">
                 Chưa có lịch sử liên quan đến nhân viên hoặc tài khoản liên kết.
               </p>

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import type { SafeUserWithPermissions } from '../users/users.service.js';
@@ -88,7 +88,9 @@ export class AuthController {
     try {
       return dataResponse(this.setRefreshCookie(response, await this.authService.refresh(request, this.readCookie(request, this.authService.getRefreshCookieName()))));
     } catch (error) {
-      this.clearRefreshCookie(response);
+      if (error instanceof HttpException && error.getStatus() === HttpStatus.UNAUTHORIZED) {
+        this.clearRefreshCookie(response);
+      }
       throw error;
     }
   }

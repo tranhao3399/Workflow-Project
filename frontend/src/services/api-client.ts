@@ -46,28 +46,35 @@ export function resetSessionExpiryNotice(): void { sessionExpiryNotified = false
 
 export async function refreshAccessToken(): Promise<RefreshResponse> {
   if (!refreshPromise) {
-    refreshPromise = fetchWithVietnameseNetworkError(`${API_URL}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { Accept: 'application/json' },
-    }).then(async (response) => {
-      const payload = await readPayload(response)
-      if (!response.ok) {
-        const error = toApiError(payload, response.status)
-        expireSession()
-        throw error
-      }
-      const result = unwrapData<RefreshResponse>(payload)
-      if (!result.accessToken || !result.accessTokenExpiresAt || !result.sessionExpiresAt || !result.user) {
-        expireSession()
-        throw new ApiError('Phản hồi làm mới phiên không hợp lệ.', 401)
-      }
-      resetSessionExpiryNotice()
-      setAuthSession(result.accessToken, result.accessTokenExpiresAt, result.sessionExpiresAt)
-      return result
-    }).finally(() => { refreshPromise = null })
+    // Cookies are shared across tabs; the in-memory promise only protects this tab.
+    // Hold the origin-wide lock until the response (including Set-Cookie) is consumed.
+    const refresh = () => performRefresh()
+    refreshPromise = (typeof navigator !== 'undefined' && navigator.locks
+      ? navigator.locks.request('workflow-auth-refresh', refresh)
+      : refresh()).finally(() => { refreshPromise = null })
   }
   return refreshPromise
+}
+
+async function performRefresh(): Promise<RefreshResponse> {
+  const response = await fetchWithVietnameseNetworkError(`${API_URL}/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  })
+  const payload = await readPayload(response)
+  if (!response.ok) {
+    const error = toApiError(payload, response.status)
+    if (response.status === 401) expireSession()
+    throw error
+  }
+  const result = unwrapData<RefreshResponse | null>(payload)
+  if (!result?.accessToken || !result.accessTokenExpiresAt || !result.sessionExpiresAt || !result.user) {
+    throw new ApiError('Phản hồi làm mới phiên không hợp lệ. Vui lòng thử lại.', 502)
+  }
+  resetSessionExpiryNotice()
+  setAuthSession(result.accessToken, result.accessTokenExpiresAt, result.sessionExpiresAt)
+  return result
 }
 
 export async function apiClient<T>(path: string, options: RequestInit = {}): Promise<T> {

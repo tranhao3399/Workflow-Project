@@ -17,14 +17,25 @@ const relevantActions = new Set([
 
 interface AuditResponse { data: EmployeeAuditLog[] }
 
-export async function getEmployeeAuditLogs(employeeId: string, userId?: string): Promise<EmployeeAuditLog[]> {
-  const requests = [apiClient<AuditResponse>(`/audit-logs?resourceType=EMPLOYEE&resourceId=${encodeURIComponent(employeeId)}&page=1&limit=100`)]
-  if (userId) requests.push(apiClient<AuditResponse>(`/audit-logs?resourceType=USER&resourceId=${encodeURIComponent(userId)}&page=1&limit=100`))
-  try {
-    const responses = await Promise.all(requests)
-    const seen = new Set<string>()
-    return responses.flatMap((response) => response.data).filter((event) => relevantActions.has(event.action) && !seen.has(event._id ?? event.id ?? `${event.occurredAt}-${event.action}`) && Boolean(seen.add(event._id ?? event.id ?? `${event.occurredAt}-${event.action}`))).sort((left, right) => new Date(right.occurredAt).getTime() - new Date(left.occurredAt).getTime())
-  } catch {
-    return []
-  }
+export function getEmployeeAuditLogs(employeeId: string): Promise<EmployeeAuditLog[]> {
+  return getResourceAuditLogs('EMPLOYEE', employeeId)
+}
+
+export function getLinkedUserAuditLogs(userId: string): Promise<EmployeeAuditLog[]> {
+  return getResourceAuditLogs('USER', userId)
+}
+
+async function getResourceAuditLogs(type: 'EMPLOYEE' | 'USER', id: string): Promise<EmployeeAuditLog[]> {
+  const response = await apiClient<AuditResponse>(`/audit-logs?resourceType=${type}&resourceId=${encodeURIComponent(id)}&page=1&limit=100`)
+  return response.data.filter((event) => relevantActions.has(event.action))
+}
+
+export function mergeEmployeeAuditLogs(...sources: EmployeeAuditLog[][]): EmployeeAuditLog[] {
+  const seen = new Set<string>()
+  return sources.flat().filter((event) => {
+    const key = event._id ?? event.id ?? `${event.occurredAt}-${event.action}-${event.resource.type}-${event.resource.id}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).sort((left, right) => new Date(right.occurredAt).getTime() - new Date(left.occurredAt).getTime())
 }
