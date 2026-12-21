@@ -990,6 +990,11 @@ table {
   font-weight: 600;
   text-align: center;
 }
+/* Only alignment overrides screen-specific column styles. */
+.table-wrap > table > tbody > .table-empty-row > td {
+  text-align: center;
+  vertical-align: middle;
+}
 th,
 td {
   padding: 13px 20px;
