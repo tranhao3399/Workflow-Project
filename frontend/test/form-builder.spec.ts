@@ -5,11 +5,8 @@ import {
   computeFieldRows,
   createField,
   createPresetField,
-  defaultColumnSpanForType,
   formatFormCategory,
-  formCategorySelectOptions,
   insertFieldAtIndex,
-  moveFieldToSlot,
   normalizeFieldForType,
   readFieldColumnSpan,
   readFieldNewRow,
@@ -24,7 +21,7 @@ describe('form-builder layout helpers', () => {
     const textareaField = createField('TEXTAREA', [textField, dateField])
     const tableField = createField('TABLE', [textField, dateField, textareaField])
 
-    expect(defaultColumnSpanForType('SELECT')).toBe(12)
+    expect(readFieldColumnSpan(createField('SELECT', []))).toBe(12)
     expect(readFieldColumnSpan(textField)).toBe(12)
     expect(readFieldColumnSpan(dateField)).toBe(12)
     expect(readFieldColumnSpan(textareaField)).toBe(12)
@@ -105,18 +102,18 @@ describe('form-builder layout helpers', () => {
     expect(inserted.fields.map((item) => item.order)).toEqual([10, 20, 30, 40])
     expect(inserted.selectedIndex).toBe(1)
 
-    const noopSameSlot = moveFieldToSlot(inserted.fields, 1, 1)
+    const noopSameSlot = applyCanvasDrop(inserted.fields, { kind: 'FIELD', index: 1, placement: 'ROW_BEFORE' }, { kind: 'MOVE_FIELD', fromIndex: 1 })
     expect(noopSameSlot.changed).toBe(false)
-    const noopAdjacentSlot = moveFieldToSlot(inserted.fields, 1, 2)
+    const noopAdjacentSlot = applyCanvasDrop(inserted.fields, { kind: 'FIELD', index: 2, placement: 'ROW_BEFORE' }, { kind: 'MOVE_FIELD', fromIndex: 1 })
     expect(noopAdjacentSlot.changed).toBe(false)
 
-    const movedToEnd = moveFieldToSlot(inserted.fields, 0, 4)
+    const movedToEnd = applyCanvasDrop(inserted.fields, { kind: 'SHEET_END' }, { kind: 'MOVE_FIELD', fromIndex: 0 })
     expect(movedToEnd.changed).toBe(true)
     expect(movedToEnd.selectedIndex).toBe(3)
     expect(movedToEnd.fields.map((item) => item.key)).toEqual(['employee_full_name', 'f2', 'f3', 'f1'])
     expect(movedToEnd.fields.map((item) => item.order)).toEqual([10, 20, 30, 40])
 
-    const movedToStart = moveFieldToSlot(movedToEnd.fields, 2, 0)
+    const movedToStart = applyCanvasDrop(movedToEnd.fields, { kind: 'FIELD', index: 0, placement: 'ROW_BEFORE' }, { kind: 'MOVE_FIELD', fromIndex: 2 })
     expect(movedToStart.changed).toBe(true)
     expect(movedToStart.selectedIndex).toBe(0)
     expect(movedToStart.fields.map((item) => item.key)).toEqual(['f3', 'employee_full_name', 'f2', 'f1'])
@@ -211,19 +208,11 @@ describe('form-builder layout helpers', () => {
     ])
   })
 
-  it('provides optional standard form categories and formats category codes to Vietnamese labels', () => {
-    expect(formCategorySelectOptions[0]).toEqual({ value: '', label: 'Chưa phân nhóm' })
-    expect(formCategorySelectOptions.map((item) => item.value)).toEqual([
-      '',
-      'HR',
-      'ADMIN',
-      'FINANCE',
-      'PROCUREMENT',
-      'IT',
-      'OTHER',
-    ])
+  it('formats legacy form category codes while preserving unknown and empty values', () => {
     expect(formatFormCategory('HR')).toBe('Nhân sự')
     expect(formatFormCategory('FINANCE')).toBe('Tài chính')
+    expect(formatFormCategory('CUSTOM_LEGACY')).toBe('CUSTOM_LEGACY')
+    expect(formatFormCategory(null)).toBeUndefined()
     expect(formatFormCategory(undefined)).toBeUndefined()
   })
 })

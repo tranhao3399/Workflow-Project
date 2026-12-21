@@ -1,0 +1,199 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { OverviewDashboard } from '../src/components/Dashboard'
+import { AuditLogCatalogPage } from '../src/components/AuditLogCatalogPage'
+import type { DashboardData, NavigationItem } from '../src/types/erp'
+import '../src/index.css'
+import '../src/App.css'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const id = (value: number) => value.toString(16).padStart(24, '0')
+const check = (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
+const noop = () => undefined
+const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+const logs = Array.from({ length: 67 }, (_, index) => {
+  const value = 67 - index
+  return {
+    _id: id(value), occurredAt: '2026-12-18T04:00:00Z', requestId: `audit-navigation-${value}`,
+    actor: { fullName: `Người thực hiện ${value}` }, action: 'USER.LOGIN_FAILED',
+    resource: { type: 'USER', code: `review-${value}@example.test` }, outcome: value % 2 ? 'FAILED' : 'SUCCESS',
+    metadata: { failureReason: 'Mật khẩu không chính xác.' },
+  }
+})
+const data: DashboardData = {
+  profile: { fullName: 'Quản trị kiểm thử' }, activeView: 'SYSTEM',
+  hasPersonalSection: false, canCreateRequest: false, metrics: [],
+  recentRequests: [], approvalQueue: [], quickForms: [],
+  systemSummary: { canViewUsers: false, activeUsers: 0, canViewRoles: false, activeRoles: 0, canViewAudit: true, failedLogins24h: 34 },
+  recentAuditEvents: [{ id: id(17), action: 'USER.LOGIN_FAILED', actor: 'Hoạt động mục tiêu', resourceType: 'USER', resourceCode: 'review-17@example.test', description: 'Đăng nhập thất bại', outcome: 'FAILED', occurredAt: '2026-12-18T04:00:00Z' }],
+}
+const navigation: NavigationItem[] = [{ key: 'audit-logs', label: 'Nhật ký hệ thống', section: 'administration' }]
+const requests: URLSearchParams[] = []
+let deferFocus = false
+let finishFocus: (() => void) | undefined
+let deferSearch = false
+const searchCompletions = new Map<string, (fail?: boolean) => void>()
+window.fetch = async (input) => {
+  const url = new URL(String(input), location.origin)
+  if (!url.pathname.endsWith('/audit-logs')) throw new Error('Unexpected request: ' + url.pathname)
+  const params = new URLSearchParams(url.search)
+  requests.push(params)
+  const search = params.get('search') ?? ''
+  const matching = logs.filter((log) => (!params.get('outcome') || log.outcome === params.get('outcome'))
+    && (!search || log.resource.code.includes(search)))
+  const focusId = params.get('focusId')
+  const index = focusId ? matching.findIndex((log) => log._id === focusId) : -1
+  const limit = Number(params.get('limit'))
+  const page = focusId && index >= 0 ? Math.floor(index / limit) + 1 : Number(params.get('page'))
+  const response = () => json({
+    data: matching.slice((page - 1) * limit, page * limit),
+    pagination: { page, limit, total: matching.length, totalPages: Math.max(1, Math.ceil(matching.length / limit)) },
+    ...(focusId ? { focus: { id: focusId, found: index >= 0 } } : {}),
+  })
+  if (focusId && deferFocus) return new Promise<Response>((resolve) => { finishFocus = () => resolve(response()) })
+  if (search && deferSearch) return new Promise<Response>((resolve) => {
+    searchCompletions.set(search, (fail = false) => resolve(fail ? new Response('{}', { status: 500 }) : response()))
+  })
+  return response()
+}
+const root = createRoot(document.getElementById('root')!)
+const settle = (ms = 40) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
+async function waitFor(condition: () => boolean, message = 'Timed out') {
+  for (let attempt = 0; attempt < 100; attempt += 1) { if (condition()) return; await settle() }
+  check(condition(), message)
+}
+async function clickText(text: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
+  check(button, 'Missing button ' + text)
+  await act(async () => button!.click())
+}
+const currentPage = () => document.querySelector<HTMLInputElement>('.page-number-input')?.value
+const row = (value: number) => document.getElementById(`audit-log-${id(value)}`)
+async function focusLink(value: string) {
+  await act(async () => {
+    history.pushState(null, '', `/audit-logs?auditLogId=${value}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+}
+async function enterSearch(value: string) {
+  await act(async () => {
+    const input = document.querySelector<HTMLInputElement>('.catalog-search input')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+async function run() {
+  let navigationQuery: Record<string, string> | undefined
+  await act(async () => root.render(<OverviewDashboard data={data} navigationItems={navigation} onNavigate={(_, query) => {
+    navigationQuery = query
+    history.pushState(null, '', '/audit-logs?' + new URLSearchParams(query))
+    root.render(<AuditLogCatalogPage />)
+  }} onCreateRequest={noop} onOpenRequest={noop} onOpenApproval={noop} />))
+  const activity = [...document.querySelectorAll<HTMLButtonElement>('.dashboard-action-row')].find((button) => button.textContent?.includes('review-17@example.test'))
+  check(activity, 'Missing dashboard activity')
+  await act(async () => activity!.click())
+  await waitFor(() => Boolean(row(17)?.classList.contains('is-highlighted')))
+  check(navigationQuery?.auditLogId === id(17), 'Dashboard did not navigate with the audit ID')
+  check(currentPage() === '3', 'Target outside the first page did not select page three')
+  check(document.querySelectorAll('.audit-log-row').length === 20, 'Deep link reduced the list to one row')
+  check(document.querySelector('.pagination-summary')?.textContent?.includes('67'), 'Deep link changed the total count')
+  check(row(17)?.querySelector('button')?.getAttribute('aria-expanded') === 'true', 'Target details did not expand')
+  check(!document.querySelector('[role="dialog"]'), 'Deep link created an unwanted modal')
+  await waitFor(() => { const box = row(17)!.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight })
+  document.getElementById('result')!.dataset.phase = 'focused'
+  await settle(400)
+  check(requests.length === 1, 'Resolving a target caused redundant fetches or reset the page after the search debounce')
+  check(!requests[0].get('search') && !requests[0].get('resourceId'), 'Deep link must not filter by the audit ID')
+  await settle(2700)
+  check(!row(17)?.classList.contains('is-highlighted'), 'Highlight did not expire after 2–3 seconds')
+  check(row(17)?.querySelector('button')?.getAttribute('aria-expanded') === 'true', 'Highlight expiry closed the details')
+
+  await clickText('Trước')
+  await waitFor(() => currentPage() === '2')
+  check(!requests.at(-1)!.get('focusId') && document.querySelectorAll('.audit-log-row').length === 20, 'Manual pagination must return a normal full page')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Chọn số bản ghi hiển thị"]')!.click())
+  await waitFor(() => Boolean(document.querySelector('[role="option"]')))
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent?.trim() === '10')!.click())
+  await waitFor(() => document.querySelectorAll('.audit-log-row').length === 10 && currentPage() === '1')
+  await focusLink(id(5))
+  await waitFor(() => currentPage() === '7' && Boolean(row(5)?.classList.contains('is-expanded')))
+  check(requests.at(-1)!.get('limit') === '10', 'Following another ID reset the selected page size')
+
+  await clickText('Bộ lọc')
+  await waitFor(() => Boolean(document.querySelector('[aria-label="Lọc theo kết quả"]')))
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Lọc theo kết quả"]')!.click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent?.trim() === 'Thất bại')!.click())
+  await waitFor(() => currentPage() === '1' && requests.at(-1)!.get('outcome') === 'FAILED')
+  await focusLink(id(5))
+  await waitFor(() => currentPage() === '4' && Boolean(row(5)?.classList.contains('is-expanded')))
+  check(requests.at(-1)!.get('outcome') === 'FAILED' && document.querySelectorAll('.audit-log-row').length === 4, 'Locating a record discarded filters or neighboring rows')
+
+  await focusLink(id(6))
+  await waitFor(() => Boolean(document.querySelector('.toast-error')))
+  check(requests.at(-1)!.get('outcome') === 'FAILED' && document.querySelectorAll('.audit-log-row').length === 4, 'An excluded target reset filters or emptied the list')
+  await focusLink('invalid-id')
+  await waitFor(() => document.querySelector('.toast-error')?.textContent === 'Liên kết nhật ký không hợp lệ.')
+  check(!requests.at(-1)!.get('focusId'), 'Invalid URL ID was forwarded to the list API')
+
+  deferFocus = true
+  await focusLink(id(65))
+  await waitFor(() => Boolean(finishFocus))
+  await clickText('Trước')
+  await waitFor(() => currentPage() === '3')
+  await act(async () => finishFocus!())
+  await settle()
+  check(currentPage() === '3' && !document.querySelector('.audit-log-row.is-expanded') && !document.querySelector('.audit-log-row.is-highlighted'), 'A late focus response overrode manual navigation')
+  check(!document.querySelector('.catalog-refresh-button')?.textContent?.includes('Đang'), 'Cancelled navigation left the list refreshing forever')
+
+  deferFocus = false
+  deferSearch = true
+  const beforeSearch = requests.length
+  await enterSearch('review-17')
+  await waitFor(() => searchCompletions.has('review-17'))
+  await enterSearch('review-17 ')
+  await act(async () => searchCompletions.get('review-17')!())
+  await waitFor(() => document.querySelectorAll('.audit-log-row').length === 1 && Boolean(row(17)))
+  await settle(350)
+  check(requests.length === beforeSearch + 1 && currentPage() === '1', 'Whitespace cancelled the current search or triggered unnecessary API calls')
+
+  await enterSearch('review-19')
+  await waitFor(() => searchCompletions.has('review-19'))
+  await enterSearch('review-19x')
+  await enterSearch('review-19')
+  await act(async () => searchCompletions.get('review-19')!())
+  await waitFor(() => Boolean(row(19)))
+  await settle(350)
+  check(requests.at(-1)!.get('search') === 'review-19', 'Typing and reverting before debounce lost the pending result')
+
+  searchCompletions.clear()
+  await enterSearch('review-21')
+  await waitFor(() => searchCompletions.has('review-21'))
+  await enterSearch('review-23')
+  await waitFor(() => searchCompletions.has('review-23'))
+  await act(async () => searchCompletions.get('review-23')!())
+  await waitFor(() => Boolean(row(23)))
+  await act(async () => searchCompletions.get('review-21')!(true))
+  await settle()
+  check(Boolean(row(23)) && document.querySelectorAll('.audit-log-row').length === 1, 'A late failure replaced the latest successful search')
+
+  deferSearch = false
+  deferFocus = true
+  finishFocus = undefined
+  await focusLink(id(23))
+  await waitFor(() => Boolean(finishFocus))
+  const beforeCancel = requests.length
+  await enterSearch(' review-23 ')
+  await waitFor(() => requests.length === beforeCancel + 1 && !requests.at(-1)!.get('focusId'))
+  await act(async () => finishFocus!())
+  await settle(350)
+  check(Boolean(row(23)) && !row(23)?.classList.contains('is-expanded') && !row(23)?.classList.contains('is-highlighted'), 'Cancelling a deep link with an unchanged trimmed query did not reload the ordinary list')
+}
+void run().then(() => {
+  const result = document.getElementById('result')!
+  result.dataset.result = 'passed'
+  result.textContent = 'Passed: dashboard ID navigation, full page three, scroll/expand/2.5s highlight, retained pagination/filters/page size, invalid/missing targets, whitespace/reverted searches and stale list/focus responses.'
+}).catch((error: unknown) => {
+  const result = document.getElementById('result')!
+  result.dataset.result = 'failed'
+  result.textContent = String(error)
+})

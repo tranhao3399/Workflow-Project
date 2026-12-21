@@ -12,8 +12,6 @@ export function RequestStatusBadge({ status, label }: StatusBadgeProps) {
   return <WorkflowEntityStatusBadge status={status} label={displayLabel} />
 }
 
-export const StatusBadge = RequestStatusBadge
-
 function WorkflowEntityStatusBadge({ status, label }: { status: WorkflowEntityStatus; label?: string }) {
   const displayText = label ?? workflowStatusLabel(status)
   return <span className={`status-badge ${workflowStatusClass(status)}`} title={displayText}>{displayText}</span>
@@ -23,9 +21,12 @@ export function DefinitionStatusBadge({ status }: { status: DefinitionStatus }) 
   return <WorkflowEntityStatusBadge status={status} />
 }
 
-export function ApprovalTaskStatusBadge({ status }: { status: ApprovalTaskStatus }) {
+export function ApprovalTaskStatusBadge({ status, isOverdue = false, label }: { status: ApprovalTaskStatus; isOverdue?: boolean; label?: string }) {
+  if (status === 'PENDING' && isOverdue) {
+    return <span className="status-badge status-overdue" title="Quá hạn">Quá hạn</span>
+  }
   const normalizedStatus: WorkflowEntityStatus = status === 'PENDING' ? 'IN_PROGRESS' : status
-  return <WorkflowEntityStatusBadge status={normalizedStatus} />
+  return <WorkflowEntityStatusBadge status={normalizedStatus} label={label} />
 }
 
 export function ActivityStatusBadge({ isActive }: { isActive: boolean }) {

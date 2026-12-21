@@ -86,7 +86,7 @@ export class AssigneeResolverService {
       if (excludeSelf && request.requesterUserId && user._id.equals(request.requesterUserId)) {
         return false;
       }
-      if (user.employeeId && !employeesById.has(user.employeeId.toString()))
+      if (!user.employeeId || !employeesById.has(user.employeeId.toString()))
         return false;
       return (user.roleIds ?? []).some((roleId) =>
         approverRoleIds.has(roleId.toString()),

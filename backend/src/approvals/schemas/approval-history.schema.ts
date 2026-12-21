@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 export const approvalHistoryActions = [
   'CREATED',
@@ -28,8 +28,6 @@ export class ApprovalActorSnapshot {
   @Prop({ required: false, trim: true, maxlength: 160 }) positionName?: string;
 }
 export const ApprovalActorSnapshotSchema = SchemaFactory.createForClass(ApprovalActorSnapshot);
-
-export type ApprovalHistoryDocument = HydratedDocument<ApprovalHistory>;
 
 @Schema({ collection: 'approval_histories', timestamps: { createdAt: true, updatedAt: false } })
 export class ApprovalHistory {

@@ -1,7 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
-
-export type DepartmentPositionDocument = HydratedDocument<DepartmentPosition>;
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 @Schema({ timestamps: { createdAt: true, updatedAt: false }, collection: 'department_positions' })
 export class DepartmentPosition {

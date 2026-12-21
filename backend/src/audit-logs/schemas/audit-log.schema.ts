@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema } from 'mongoose';
+import { Schema as MongooseSchema } from 'mongoose';
 import { AuditOutcome } from '../enums/audit-outcome.enum.js';
 
 @Schema({ _id: false })
@@ -54,8 +54,6 @@ export interface AuditChangeSet {
   after?: Record<string, unknown>;
 }
 
-export type AuditLogDocument = HydratedDocument<AuditLog>;
-
 @Schema({ collection: 'audit_logs', timestamps: { createdAt: true, updatedAt: false } })
 export class AuditLog {
   @Prop({ required: true, default: Date.now, index: true })
@@ -93,6 +91,7 @@ export class AuditLog {
 
 export const AuditLogSchema = SchemaFactory.createForClass(AuditLog);
 
+AuditLogSchema.index({ occurredAt: -1, _id: -1 }, { name: 'idx_audit_time_id' });
 AuditLogSchema.index({ 'actor.userId': 1, occurredAt: -1 });
 AuditLogSchema.index({ 'resource.id': 1, occurredAt: -1 });
 AuditLogSchema.index({ action: 1, occurredAt: -1 });

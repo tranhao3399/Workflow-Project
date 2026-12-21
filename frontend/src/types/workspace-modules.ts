@@ -13,5 +13,3 @@ export interface WorkspaceModule {
   createdAt?: string
   updatedAt?: string
 }
-
-export type WorkspaceModuleUpdate = Pick<WorkspaceModule, 'isEnabled'>

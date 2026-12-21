@@ -10,13 +10,6 @@ export interface AuditLogActor {
   rolesAtTime?: string[]
 }
 
-export interface AuditActorOption {
-  id: string
-  fullName?: string
-  employeeCode?: string
-  email?: string
-}
-
 export interface AuditLogResource {
   type: string
   id?: string
@@ -47,6 +40,7 @@ export interface AuditLogRecord {
 }
 
 export interface AuditLogQuery {
+  focusId?: string
   search?: string
   actorId?: string
   actorType?: 'SYSTEM'
@@ -58,6 +52,12 @@ export interface AuditLogQuery {
   endDate?: string
   page?: number
   limit?: number
+}
+
+export interface AuditLogListResponse {
+  data: AuditLogRecord[]
+  pagination: AuditLogPagination
+  focus?: { id: string; found: boolean }
 }
 
 export interface AuditLogPagination {

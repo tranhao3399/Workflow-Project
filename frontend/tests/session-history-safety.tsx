@@ -41,7 +41,7 @@ if (new URLSearchParams(location.search).has('child')) {
     const onAuthEvent = () => { expired += 1 }
     window.addEventListener('workflow:auth-event', onAuthEvent)
     resetSessionExpiryNotice()
-    setAuthSession('valid-access', new Date(Date.now() + 60000).toISOString(), new Date(Date.now() + 3600000).toISOString())
+setAuthSession('valid-access', new Date(Date.now() + 3600000).toISOString())
     for (const status of [500, 503, 429]) {
       window.fetch = async () => json({ message: 'Temporary failure' }, status)
       await refreshAccessToken().then(() => { throw new Error('Refresh should fail') }, (error: unknown) => check(error instanceof ApiError && error.status === status, 'Incorrect transient status'))

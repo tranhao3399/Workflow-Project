@@ -12,7 +12,6 @@ import type { Request } from '../requests/schemas/request.schema.js';
 import type { User } from '../users/schemas/user.schema.js';
 import type { SafeUser } from '../users/users.service.js';
 import type { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
-import type { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
 import { DashboardService } from './dashboard.service.js';
 import { DashboardQueryDto } from './dto/dashboard-query.dto.js';
 import { plainToInstance } from 'class-transformer';
@@ -43,7 +42,6 @@ function createService() {
     emptyModel<FormDefinition>(),
     emptyModel<WorkflowDefinition>(),
     emptyModel<AuditLog>(),
-    emptyModel<WorkspaceModule>(),
     {} as OrganizationScopeService,
   );
 }
@@ -64,7 +62,7 @@ describe('DashboardService', () => {
       emptyModel<Employee>(), emptyModel<User>(),
       { find: vi.fn().mockReturnValue(query([{ _id: 'purchasing', name: 'Phòng Mua hàng' }])) } as unknown as Model<Department>,
       emptyModel<Position>(), { find: vi.fn().mockReturnValue(query([])) } as unknown as Model<Request>,
-      emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(), emptyModel<WorkflowDefinition>(), emptyModel<AuditLog>(), emptyModel<WorkspaceModule>(), scope as unknown as OrganizationScopeService,
+      emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(), emptyModel<WorkflowDefinition>(), emptyModel<AuditLog>(), scope as unknown as OrganizationScopeService,
     );
     const result = await service.getDashboard({ ...user, department: 'Phòng khác', hasManagedScope: true }, []);
     expect(result.workflowGovernance?.scopeLabel).toBe('Phòng Mua hàng');
@@ -76,11 +74,59 @@ describe('DashboardService', () => {
       .rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it.each(['MY_WORK', 'SYSTEM'] as const)('given a linked custom auditor opening %s, when loading the dashboard, then omit unused widget data and only prepare visible personal work', async (view) => {
+    const query = <T>(value: T) => ({
+      select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(), exec: vi.fn().mockResolvedValue(value),
+    });
+    const employees = {
+      findById: vi.fn().mockReturnValue(query({ departmentId: user.id, positionId: user.id })),
+      find: vi.fn(), countDocuments: vi.fn(),
+    };
+    const departments = { find: vi.fn() };
+    const positions = { findById: vi.fn().mockReturnValue(query({ code: 'REVIEW' })), find: vi.fn() };
+    const requests = { countDocuments: vi.fn().mockReturnValue(query(0)), aggregate: vi.fn().mockReturnValue(query([])) };
+    const workflows = { distinct: vi.fn().mockReturnValue(query([])) };
+    const audit = { countDocuments: vi.fn().mockReturnValue(query(0)), find: vi.fn().mockReturnValue(query([])) };
+    const service = new DashboardService(
+      employees as never, emptyModel<User>(), departments as never, positions as never,
+      requests as never, emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(), workflows as never,
+      audit as never, {} as OrganizationScopeService,
+    );
+    const result = await service.getDashboard({ ...user, role: 'CUSTOM', roles: ['CUSTOM'], employeeId: user.id }, ['AUDIT_LOG.VIEW'], view);
+
+    expect(result.activeView).toBe(view);
+    expect(result.hasPersonalSection).toBe(view !== 'SYSTEM');
+    expect(employees.find).not.toHaveBeenCalled();
+    expect(employees.countDocuments).not.toHaveBeenCalled();
+    expect(departments.find).not.toHaveBeenCalled();
+    expect(positions.find).not.toHaveBeenCalled();
+    for (const property of ['availableViews', 'scopeLabel', 'directReports', 'directReportsTotal', 'recentEmployees', 'workspaceModules', 'analytics']) {
+      expect(result).not.toHaveProperty(property);
+    }
+    if (view === 'SYSTEM') {
+      expect(employees.findById).not.toHaveBeenCalled();
+      expect(positions.findById).not.toHaveBeenCalled();
+      expect(requests.countDocuments).not.toHaveBeenCalled();
+      expect(requests.aggregate).not.toHaveBeenCalled();
+      expect(workflows.distinct).not.toHaveBeenCalled();
+      expect(result.metrics).toEqual([]);
+      expect(result.recentRequests).toEqual([]);
+      expect(result.approvalQueue).toEqual([]);
+      expect(result.quickForms).toEqual([]);
+    } else {
+      expect(employees.findById).toHaveBeenCalledOnce();
+      expect(requests.countDocuments).toHaveBeenCalledTimes(4);
+      expect(result.metrics).toHaveLength(4);
+    }
+    expect(result.systemSummary).toMatchObject({ canViewAudit: true, failedLogins24h: 0 });
+  });
+
   it('given an employee with no special permissions, when loading without a view, then return an empty personal workspace safely', async () => {
     const result = await createService().getDashboard(user, []);
 
     expect(result.activeView).toBe('MY_WORK');
-    expect(result.availableViews).toEqual(['MY_WORK']);
+    expect(result).not.toHaveProperty('availableViews');
     expect(result.metrics).toHaveLength(4);
     expect(result.recentRequests).toEqual([]);
     expect(result.canApprove).toBe(false);
@@ -119,7 +165,6 @@ describe('DashboardService', () => {
         countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
         find: auditFind,
       } as unknown as Model<AuditLog>,
-      emptyModel<WorkspaceModule>(),
       { employeeFilter: vi.fn().mockResolvedValue({}), resolve: vi.fn().mockResolvedValue({ fullAccess: true }) } as unknown as OrganizationScopeService,
     );
 
@@ -128,7 +173,7 @@ describe('DashboardService', () => {
       ['USER.VIEW', 'ROLE.VIEW', 'AUDIT_LOG.VIEW', 'WORKSPACE_MODULE.VIEW', 'EMPLOYEE.VIEW'],
     );
 
-    expect(result.availableViews).toEqual(['HR', 'SYSTEM']);
+    expect(result).not.toHaveProperty('availableViews');
     expect(result.activeView).toBe('SYSTEM');
     expect(result.hasPersonalSection).toBe(false);
     expect(result.canCreateRequest).toBe(false);
@@ -197,7 +242,6 @@ describe('DashboardService', () => {
           ]),
         ),
       } as unknown as Model<AuditLog>,
-      emptyModel<WorkspaceModule>(),
       {} as OrganizationScopeService,
     );
 
@@ -263,7 +307,6 @@ describe('DashboardService', () => {
           .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) }),
       } as unknown as Model<WorkflowDefinition>,
       emptyModel<AuditLog>(),
-      emptyModel<WorkspaceModule>(),
       { managedRequestFilter: vi.fn().mockResolvedValue({}) } as unknown as OrganizationScopeService,
     );
 
@@ -314,7 +357,6 @@ describe('DashboardService', () => {
       emptyModel<FormDefinition>(),
       { distinct: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }) } as unknown as Model<WorkflowDefinition>,
       emptyModel<AuditLog>(),
-      emptyModel<WorkspaceModule>(),
       {
         managedRequestFilter: vi.fn().mockResolvedValue({}),
         employeeFilter: vi.fn().mockResolvedValue({}),
@@ -378,7 +420,6 @@ describe('DashboardService', () => {
       emptyModel<FormDefinition>(),
       { distinct: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }) } as unknown as Model<WorkflowDefinition>,
       emptyModel<AuditLog>(),
-      emptyModel<WorkspaceModule>(),
       {
         employeeFilter: vi.fn().mockResolvedValue({}),
         resolve: vi.fn().mockResolvedValue({ fullAccess: true }),

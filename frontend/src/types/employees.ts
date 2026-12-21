@@ -1,4 +1,3 @@
-import type { UserRole } from "./auth";
 import type { RequestStatus } from "./erp";
 
 export interface DepartmentHierarchyItem {
@@ -118,12 +117,5 @@ export interface EmployeeFormValues {
   departmentHierarchy?: DepartmentHierarchyItem[];
   annualLeave?: EmployeeAnnualLeaveSummary;
   isCompanyLeader?: boolean;
-  isActive: boolean;
-}
-
-export interface AccountSummary {
-  id: string;
-  email: string;
-  roles: UserRole[];
   isActive: boolean;
 }

@@ -1,4 +1,4 @@
-import React, { act } from 'react'
+import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OverviewDashboard } from '../src/components/Dashboard'
 import { ApprovalInboxPage } from '../src/components/approvals/ApprovalInboxPage'
@@ -10,8 +10,7 @@ import '../src/App.css'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const longTitle = 'Đề nghị phê duyệt đơn đặt hàng nguyên vật liệu phục vụ kế hoạch sản xuất và bổ sung tồn kho quý tiếp theo'
 const data: DashboardData = {
-  profile: { fullName: 'Nguyễn Minh Anh', position: 'Trưởng phòng Mua hàng', department: 'Phòng Mua hàng', employeeCode: 'EMP0024' },
-  availableViews: ['MY_WORK', 'HR'], activeView: 'MY_WORK', hasPersonalSection: true, canCreateRequest: true, canApprove: true, scopeLabel: 'Dữ liệu cá nhân',
+  profile: { fullName: 'Nguyễn Minh Anh', position: 'Trưởng phòng Mua hàng', department: 'Phòng Mua hàng', employeeCode: 'EMP0024' }, activeView: 'MY_WORK', hasPersonalSection: true, canCreateRequest: true, canApprove: true,
   metrics: [
     { key: 'pending-approvals', label: 'Chờ tôi duyệt', value: 4, description: 'Công việc cần bạn quyết định.', tone: 'warning', target: 'approval-inbox' },
     { key: 'overdue-approvals', label: 'Quá hạn xử lý', value: 3, description: 'Công việc quá hạn.', tone: 'danger', target: 'approval-inbox', filter: { scope: 'pending', overdue: 'true' } },
@@ -30,15 +29,12 @@ const data: DashboardData = {
     { id: 'form-2', code: 'PAYMENT', name: 'Đề nghị thanh toán', groupName: 'Tài chính', description: 'Gửi hồ sơ thanh toán cho nhà cung cấp.' },
     { id: 'form-3', code: 'LEAVE', name: 'Đơn xin nghỉ phép', groupName: 'Nhân sự', description: '  đơn xin nghỉ phép  ' },
   ],
-  directReports: ['Trần Văn Nam', 'Lê Thu Hà', 'Phạm Quốc Huy', 'Nguyễn Hoàng Long'].map((fullName, index) => ({ id: `employee-${index}`, employeeCode: `EMP003${index}`, fullName, department: 'Phòng Mua hàng', position: 'Chuyên viên mua hàng' })),
-  directReportsTotal: 8, recentEmployees: [], workspaceModules: [], analytics: [],
   workflowGovernance: { scopeLabel: 'Phòng Mua hàng', scopeDescription: 'Bao gồm đơn vị trực thuộc và nhân viên thuộc tuyến quản lý theo phân quyền.', canViewRequests: true, runningRequests: 9, overdueSlaRequests: 6, canViewForms: false, publishedForms: 0, draftForms: 0, canViewWorkflows: false, publishedWorkflows: 0, draftWorkflows: 0 },
   hrSummary: { activeEmployees: 8, activeDepartments: 1, activePositions: 0 },
 }
 const employeeData: DashboardData = {
   ...data,
-  profile: { fullName: 'Lê Thu Hà', position: 'Chuyên viên mua hàng', department: 'Phòng Mua hàng', employeeCode: 'EMP0031' },
-  availableViews: ['MY_WORK'], canApprove: false, approvalQueue: [], directReports: [], directReportsTotal: 0,
+  profile: { fullName: 'Lê Thu Hà', position: 'Chuyên viên mua hàng', department: 'Phòng Mua hàng', employeeCode: 'EMP0031' }, canApprove: false, approvalQueue: [],
   workflowGovernance: undefined, hrSummary: undefined,
   metrics: [
     { key: 'attention-requests', label: 'Cần bổ sung', value: 1, description: 'Mô tả không cần lặp lại.', tone: 'warning', target: 'my-requests', filter: { status: 'REVISION_REQUESTED' } },
@@ -83,7 +79,9 @@ const navigationItems: NavigationItem[] = [
   { key: 'audit-logs', label: 'Nhật ký', section: 'administration' },
 ]
 const root = createRoot(document.getElementById('root')!)
-let navigation: { key: string; filter?: Record<string, string> } | undefined
+type DashboardNavigation = { key: string; filter?: Record<string, string> }
+let navigation: DashboardNavigation | undefined
+const readNavigation = (): DashboardNavigation | undefined => navigation
 let opened: string | undefined
 let created: string | undefined
 const apiQueries: URL[] = []
@@ -119,7 +117,23 @@ async function run() {
   const personalBounds = ownTab.getBoundingClientRect()
   const overdueBounds = document.querySelector('.dashboard-overdue-filter')!.getBoundingClientRect()
   assert(approvalBounds.top === personalBounds.top && approvalBounds.height === personalBounds.height, 'Both manager tabs must share a single line and height')
-  assert(approvalBounds.right <= overdueBounds.left && overdueBounds.right <= personalBounds.left, 'Place the overdue toggle directly next to the approval tab')
+  assert(document.querySelectorAll('[role="tablist"] [role="tab"]').length === 2, 'Keep exactly two work tabs')
+  assert(overdueBounds.top >= approvals.querySelector('.dashboard-section-heading')!.getBoundingClientRect().bottom, 'Place overdue filtering below the work tabs')
+  assert(document.querySelector('.dashboard-approval-filters .dashboard-overdue-filter') && !document.querySelector('[role="tablist"] .dashboard-overdue-filter'), 'Overdue must be a subordinate approval filter')
+  const badgeStyle = getComputedStyle(rows[0].querySelector('.status-badge')!)
+  const neutralColor = getComputedStyle(rows[3].querySelector('.dashboard-row-meta')!).color
+  for (const row of rows) {
+    const badge = row.querySelector<HTMLElement>('.status-badge')!
+    const style = getComputedStyle(badge)
+    assert(style.fontSize === badgeStyle.fontSize && style.fontWeight === badgeStyle.fontWeight && badge.getBoundingClientRect().height === 22, 'Pending and overdue badges must use shared typography and height')
+    assert(getComputedStyle(row.querySelector('.dashboard-row-meta svg')!).color === neutralColor, 'Overdue must not tint the navigation arrow')
+    const time = row.querySelector('time')
+    if (time) {
+      assert(getComputedStyle(time).color === neutralColor, 'Overdue must not tint deadline text')
+      assert(Math.abs(time.getBoundingClientRect().top - badge.getBoundingClientRect().bottom - 6) < 1, 'Keep a consistent gap between status and deadline')
+    }
+  }
+  assert(rows[0].querySelector('.status-badge.status-overdue')?.textContent === 'Quá hạn' && rows[3].querySelector('.status-badge.status-in_progress')?.textContent === 'Chờ duyệt', 'Use shared status components for both deadline states')
   const scope = document.querySelector('.dashboard-main-stack > .dashboard-scope-card')!
   assert(scope.querySelector('.dashboard-scope-name')?.textContent === data.workflowGovernance?.scopeLabel, 'Use the actual management scope')
   assert(scope.querySelector('.is-overdue strong')?.textContent === '6', 'Keep scoped overdue counts separate from assigned overdue counts')
@@ -134,7 +148,7 @@ async function run() {
     assert(createButton.getBoundingClientRect().height === 36 && getComputedStyle(createButton).paddingLeft === '12px', 'Preserve the compact create action')
     assert(Math.abs(createButton.getBoundingClientRect().right - document.querySelector('.dashboard-side-card')!.getBoundingClientRect().right) < 1, 'Align the create action with the side column')
     assert(scope.getBoundingClientRect().top >= approvals.getBoundingClientRect().bottom, 'Keep the operating summary directly below the queue')
-    const overdue = rows[0].querySelector('.dashboard-overdue-badge')!.getBoundingClientRect()
+    const overdue = rows[0].querySelector('.status-badge.status-overdue')!.getBoundingClientRect()
     const deadline = rows[0].querySelector('time')!.getBoundingClientRect()
     assert(overdue.bottom <= deadline.top && Math.abs(overdue.right - deadline.right) < 1, 'Align status above the deadline')
     const title = rows[0].querySelector<HTMLElement>('.dashboard-request-title')!
@@ -149,7 +163,7 @@ async function run() {
   assert(!navigation && approvals.querySelectorAll('.dashboard-action-row').length === 3, 'Filter overdue tasks in place')
   assert(document.querySelector('.dashboard-overdue-filter')?.getAttribute('aria-pressed') === 'true', 'Expose the overdue filter state')
   await act(async () => approvals.querySelector<HTMLButtonElement>('.dashboard-text-action')!.click())
-  assert(navigation?.key === 'approval-inbox' && navigation.filter?.overdue === 'true', 'Carry the overdue filter into the full inbox')
+  assert(readNavigation()?.key === 'approval-inbox' && readNavigation()?.filter?.overdue === 'true', 'Carry the overdue filter into the full inbox')
   window.history.replaceState(null, '', '/approval-inbox?scope=pending&overdue=true')
   await act(async () => root.render(<ApprovalInboxPage onOpenRequest={() => undefined} />))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
@@ -162,10 +176,13 @@ async function run() {
   await act(async () => managerFilters[2].click())
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)) })
   assert(document.querySelector('.dashboard-main-card .dashboard-request-title')?.textContent === data.recentRequests[0].title, 'Manager personal filters must query and render own requests')
+  assert(!document.querySelector('.dashboard-overdue-filter'), 'Do not show approval-only filtering on personal requests')
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="tab"]')!.click())
+  assert(document.querySelectorAll('.dashboard-main-card .dashboard-action-row').length === 4 && document.querySelector('.dashboard-overdue-filter')?.getAttribute('aria-pressed') === 'false', 'Returning to approvals must start with the full pending queue')
   await act(async () => document.querySelector<HTMLButtonElement>('.dashboard-overdue-filter')!.click())
-  assert(document.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true' && document.querySelectorAll('.dashboard-main-card .dashboard-action-row').length === 3, 'The overdue button must switch back from personal requests into the overdue approval queue')
+  assert(document.querySelectorAll('.dashboard-main-card .dashboard-action-row').length === 3, 'The subordinate overdue filter must still filter the approval list')
   await act(async () => document.querySelector<HTMLButtonElement>('.dashboard-scope-employees')!.click())
-  assert(navigation?.key === 'employees' && navigation.filter?.isActive === 'true', 'Open the active employee list in the existing actor scope')
+  assert(readNavigation()?.key === 'employees' && readNavigation()?.filter?.isActive === 'true', 'Open the active employee list in the existing actor scope')
   window.history.replaceState(null, '', '/employees?isActive=true')
   await act(async () => root.render(<EmployeeCatalogPage onOpenEmployee={() => undefined} onCreateEmployee={() => undefined} canCreateEmployee={false} />))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
@@ -207,11 +224,11 @@ async function run() {
   const attention = [...document.querySelectorAll('.dashboard-main-card')].find((card) => card.querySelector('h2')?.textContent === 'Hoạt động cần chú ý')!
   assert(attention && attention.querySelectorAll('.dashboard-action-row').length === 5, 'Show the five noteworthy events in the admin attention list')
   await act(async () => attention.querySelector<HTMLButtonElement>('.dashboard-text-action')!.click())
-  assert(navigation?.key === 'audit-logs' && !navigation.filter, 'Open the full audit log without the dashboard attention filter')
+  assert(readNavigation()?.key === 'audit-logs' && !readNavigation()?.filter, 'Open the full audit log without the dashboard attention filter')
   assert([...document.querySelectorAll('.dashboard-governance-stat-value strong')].filter((node) => node.textContent === '0').every((node) => node.classList.contains('tone-neutral')), 'Keep zero counts neutral')
   const userRow = [...document.querySelectorAll<HTMLButtonElement>('button.dashboard-governance-stat-row')].find((node) => node.textContent?.includes('T\u00e0i kho\u1ea3n ho\u1ea1t \u0111\u1ed9ng'))!
   await act(async () => userRow.click())
-  assert(navigation?.key === 'users' && navigation.filter?.isActive === 'true', 'Keep admin metric rows clickable with their original filters')
+  assert(readNavigation()?.key === 'users' && readNavigation()?.filter?.isActive === 'true', 'Keep admin metric rows clickable with their original filters')
   await act(async () => root.render(<div />))
   await act(async () => root.render(dashboard(screenshotView === 'admin' ? adminData : screenshotView === 'employee' ? employeeData : data)))
   if (screenshotView === 'manager-own') await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click())

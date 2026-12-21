@@ -168,6 +168,7 @@ describe('WorkflowDefinitionsService', () => {
     const employeeRoleId = new Types.ObjectId();
     const managerUserId = new Types.ObjectId();
     const employeeUserId = new Types.ObjectId();
+    const managerEmployeeId = new Types.ObjectId();
 
     const roles = {
       find: vi.fn().mockImplementation((filter: { permissionKeys?: string; _id?: unknown }) => {
@@ -183,10 +184,10 @@ describe('WorkflowDefinitionsService', () => {
     const users = {
       find: vi.fn().mockImplementation((filter: { roleIds?: unknown; _id?: unknown }) => {
         if (filter.roleIds) {
-          return query([{ _id: managerUserId }]);
+          return query([{ _id: managerUserId, employeeId: managerEmployeeId }]);
         }
         return query([
-          { _id: managerUserId, email: 'manager@nexasport.vn', displayName: 'Quản lý A', roleIds: [managerRoleId] },
+          { _id: managerUserId, email: 'manager@nexasport.vn', displayName: 'Quản lý A', roleIds: [managerRoleId], employeeId: managerEmployeeId },
           { _id: employeeUserId, email: 'staff@nexasport.vn', displayName: 'Nhân viên B', roleIds: [employeeRoleId] },
         ]);
       }),
@@ -199,7 +200,7 @@ describe('WorkflowDefinitionsService', () => {
       { find: vi.fn().mockReturnValue(query([])) } as never,
       users as never,
       { find: vi.fn().mockReturnValue(query([])) } as never,
-      { find: vi.fn().mockReturnValue(query([])) } as never,
+      { find: vi.fn().mockReturnValue(query([{ _id: managerEmployeeId, fullName: 'Quản lý A', employeeCode: 'NV-001' }])) } as never,
       { compile: vi.fn(), compileOrThrow: vi.fn() } as never,
       { record: vi.fn() } as never,
     );

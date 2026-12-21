@@ -64,7 +64,7 @@ export class MailService {
     return `${general.companyName} ${general.systemName}`.trim() || 'NexaSport Workflow';
   }
 
-  private isEventEmailEnabled(type: NotificationType): boolean {
+  isRequestNotificationEmailEnabled(type: NotificationType): boolean {
     const emailSettings = this.settingsService?.getCached().email;
     if (!emailSettings) return true;
     if (!emailSettings.enabled) return false;
@@ -202,7 +202,7 @@ export class MailService {
   }
 
   async sendRequestNotification(payload: RequestNotificationEmailPayload): Promise<boolean> {
-    if (!this.isEventEmailEnabled(payload.type)) {
+    if (!this.isRequestNotificationEmailEnabled(payload.type)) {
       return false;
     }
     const brand = this.brandTitle();

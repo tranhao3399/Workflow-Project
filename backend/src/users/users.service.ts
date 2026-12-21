@@ -74,15 +74,6 @@ export interface SafeUserWithPermissions extends SafeUser {
   permissionKeys: string[];
 }
 
-export interface CreateUserInput {
-  fullName: string;
-  email: string;
-  passwordHash: string;
-  role: UserRole;
-  employeeId?: string;
-  isActive?: boolean;
-}
-
 type UserProfile = {
   employeeId?: string;
   employeeCode?: string;
@@ -121,19 +112,6 @@ export class UsersService {
     @Optional() private readonly settingsService?: SettingsService,
     @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
-
-  async create(input: CreateUserInput): Promise<UserDocument> {
-    const role = await this.roleModel.findOne({ key: input.role, isActive: true }).select({ _id: 1 }).lean().exec();
-    if (!role) throw new BadRequestException('Vai trò mặc định không tồn tại hoặc đã ngưng hoạt động.');
-    return this.userModel.create({
-      displayName: input.fullName.trim(),
-      email: input.email,
-      passwordHash: input.passwordHash,
-      ...(input.employeeId ? { employeeId: input.employeeId } : {}),
-      isActive: input.isActive ?? true,
-      roleIds: [role._id],
-    });
-  }
 
   async findByEmailForAuth(email: string): Promise<UserDocument | null> {
     return this.userModel
@@ -419,7 +397,7 @@ export class UsersService {
     assertPasswordMeetsPolicy(input.temporaryPassword, this.settingsService?.getCached().security);
     const roleReferences = await this.resolveRoleReferences(input.roleIds);
     const employee = input.employeeId ? await this.employeeModel.findById(input.employeeId).exec() : null;
-    if (input.employeeId && !employee) throw new BadRequestException('Nhân viên không tồn tại.');
+    if (input.employeeId) this.assertEmployeeCanLink(employee);
     if (employee && await this.userModel.exists({ employeeId: employee._id })) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
     const email = input.email.toLowerCase();
     if (await this.findByEmailForAuth(email)) {
@@ -497,7 +475,7 @@ export class UsersService {
     const employee = employeeChanged && input.employeeId
       ? await queryWithSession(this.employeeModel.findById(input.employeeId), session).exec() : null;
     if (employeeChanged && input.employeeId) {
-      if (!employee?.isActive) throw new BadRequestException('Nhân viên không tồn tại hoặc đã ngưng hoạt động.');
+      this.assertEmployeeCanLink(employee);
       if (await queryWithSession(this.userModel.exists({ employeeId: employee._id, _id: { $ne: user._id } }), session).exec()) {
         throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
       }
@@ -505,7 +483,9 @@ export class UsersService {
     const losesApproval = input.roleIds !== undefined
       && currentRoles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'))
       && !roleReferences.roles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'));
-    if (losesApproval) await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+    if (losesApproval || (employeeChanged && input.employeeId === null)) {
+      await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+    }
     const passwordHash = input.newPassword ? await bcrypt.hash(input.newPassword, 12) : undefined;
     const update = {
       $set: {
@@ -586,7 +566,7 @@ export class UsersService {
   async linkManagedEmployee(request: RequestWithContext, userId: string, employeeId: string): Promise<SafeUser> {
     const [user, employee] = await Promise.all([this.findById(userId), this.employeeModel.findById(employeeId).exec()]);
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    if (!employee || !employee.isActive) throw new BadRequestException('Nhân viên không tồn tại hoặc đã ngưng hoạt động.');
+    this.assertEmployeeCanLink(employee);
     const linkedUser = await this.userModel.findOne({ employeeId: employee._id, _id: { $ne: user._id } }).select({ _id: 1 }).lean().exec();
     if (linkedUser) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
     const previousEmployeeId = user.employeeId?.toString();
@@ -597,15 +577,23 @@ export class UsersService {
     return this.toSafeUser(updated);
   }
 
+  private assertEmployeeCanLink(employee: Employee | null): asserts employee is Employee {
+    if (!employee?.isActive) throw new BadRequestException('Nhân viên không tồn tại hoặc đã ngưng hoạt động.');
+  }
+
   async unlinkManagedEmployee(request: RequestWithContext, userId: string): Promise<SafeUser> {
-    const user = await this.findById(userId);
-    if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    const employeeId = user.employeeId?.toString();
-    if (!employeeId) throw new BadRequestException('Tài khoản chưa được liên kết với nhân viên.');
-    const employee = await this.employeeModel.findById(employeeId).exec();
-    const updated = await this.userModel.findByIdAndUpdate(userId, { $unset: { employeeId: 1 }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }).exec();
-    if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_UNLINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId, employeeCode: employee?.employeeCode }, after: {} } });
+    const updated = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', async (session) => {
+      const user = await queryWithSession(this.userModel.findById(userId), session).exec();
+      if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
+      const employeeId = user.employeeId?.toString();
+      if (!employeeId) throw new BadRequestException('Tài khoản chưa được liên kết với nhân viên.');
+      await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+      const employee = await queryWithSession(this.employeeModel.findById(employeeId), session).exec();
+      const updated = await this.userModel.findByIdAndUpdate(userId, { $unset: { employeeId: 1 }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true, session }).exec();
+      if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
+      await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_UNLINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId, employeeCode: employee?.employeeCode }, after: {} } }, session);
+      return updated;
+    });
     return this.toSafeUser(updated);
   }
 

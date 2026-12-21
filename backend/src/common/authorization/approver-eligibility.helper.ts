@@ -2,6 +2,7 @@ import type { ClientSession, Model, Types } from 'mongoose';
 import type { Role } from '../../roles/schemas/role.schema.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../../roles/permission-registry.js';
 import type { User } from '../../users/schemas/user.schema.js';
+import type { Employee } from '../../employees/schemas/employee.schema.js';
 
 /** Returns IDs of active roles that have the approval handling permission. */
 export async function findApproverEligibleRoleIds(
@@ -16,20 +17,36 @@ export async function findApproverEligibleRoleIds(
   return docs.map((role) => role._id);
 }
 
-/** Returns IDs of active users holding at least one active role with APPROVALS.HANDLE. */
+/** Approval inbox access also requires an active linked employee. Notification recipients do not use this policy. */
 export async function findApproverEligibleUserIds(
   roles: Model<Role>,
   users: Model<User>,
+  employees: Model<Employee>,
   session?: ClientSession,
+  userIds?: readonly Types.ObjectId[],
 ): Promise<Types.ObjectId[]> {
   const roleIds = await findApproverEligibleRoleIds(roles, session);
   if (!roleIds.length) return [];
   const query = users
-    .find({ isActive: true, roleIds: { $in: roleIds } })
-    .select({ _id: 1 });
+    .find({
+      isActive: true,
+      roleIds: { $in: roleIds },
+      employeeId: { $exists: true, $ne: null },
+      ...(userIds ? { _id: { $in: userIds } } : {}),
+    })
+    .select({ _id: 1, employeeId: 1 });
   if (session) query.session(session);
   const docs = await query.lean().exec();
-  return docs.map((user) => user._id);
+  if (!docs.length) return [];
+  const employeeQuery = employees.find({
+    _id: { $in: docs.flatMap((user) => user.employeeId ? [user.employeeId] : []) },
+    isActive: true,
+  }).select({ _id: 1 });
+  if (session) employeeQuery.session(session);
+  const activeEmployees = new Set((await employeeQuery.lean().exec()).map((employee) => employee._id.toString()));
+  return docs
+    .filter((user) => user.employeeId && activeEmployees.has(user.employeeId.toString()))
+    .map((user) => user._id);
 }
 
 /** Returns employee IDs linked to active users holding an active APPROVALS.HANDLE role. */

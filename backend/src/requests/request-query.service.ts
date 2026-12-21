@@ -538,6 +538,12 @@ export class RequestQueryService {
     }
     if (query.status) andClauses.push({ status: query.status });
     if (query.statusGroup) andClauses.push({ status: { $in: REQUEST_STATUS_GROUPS[query.statusGroup] } });
+    if (query.overdue === true) {
+      const overdueRequestIds = this.approvalTasks
+        ? await this.approvalTasks.distinct('requestId', { status: 'PENDING', dueAt: { $lt: new Date() } }).exec()
+        : [];
+      andClauses.push({ status: 'IN_PROGRESS', _id: { $in: overdueRequestIds } });
+    }
     if (query.formDefinitionId) andClauses.push({ formDefinitionId: new Types.ObjectId(query.formDefinitionId) });
     if (query.search) {
       const search = new RegExp(escapeRegExp(query.search), 'i');

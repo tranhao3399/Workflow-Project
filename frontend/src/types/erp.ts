@@ -70,17 +70,6 @@ export interface DashboardSystemSummary {
   failedLogins24h: number
 }
 
-export interface DashboardEmployee {
-  id: string
-  employeeCode: string
-  fullName: string
-  department: string
-  position: string
-  employmentType?: string
-  isActive?: boolean
-  hiredAt?: string
-}
-
 export interface DashboardQuickForm {
   id: string
   code: string
@@ -104,19 +93,6 @@ export interface DashboardSecurityEvent {
   ipAddress?: string
 }
 
-export interface DashboardWorkspaceModule {
-  key: string
-  name: string
-  isEnabled: boolean
-  group: string
-}
-
-export interface DashboardAnalytics {
-  key: string
-  label: string
-  items: Array<{ key: string; label: string; value: number }>
-}
-
 export interface DashboardData {
   profile: {
     fullName: string
@@ -125,22 +101,15 @@ export interface DashboardData {
     employeeCode?: string
     annualLeaveDays?: number
   }
-  availableViews: DashboardView[]
   activeView: DashboardView
   hasPersonalSection?: boolean
   canCreateRequest: boolean
   canApprove?: boolean
-  scopeLabel: string
   metrics: DashboardMetric[]
   recentRequests: DashboardRequest[]
   approvalQueue: DashboardApprovalTask[]
   quickForms: DashboardQuickForm[]
-  directReports: DashboardEmployee[]
-  directReportsTotal?: number
-  recentEmployees: DashboardEmployee[]
   recentAuditEvents?: DashboardSecurityEvent[]
-  workspaceModules: DashboardWorkspaceModule[]
-  analytics: DashboardAnalytics[]
   workflowGovernance?: DashboardWorkflowGovernance
   hrSummary?: DashboardHrSummary
   systemSummary?: DashboardSystemSummary

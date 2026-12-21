@@ -12,3 +12,13 @@ export function formatRequestNotificationSummary(
   if (trimmedTitle) return trimmedTitle;
   return fullCode ? `Phiếu ${fullCode}` : 'Phiếu yêu cầu';
 }
+
+/** Automatic in-app copy must never prevent a valid workflow transition. */
+export function boundAutomaticNotificationText(value: string, limit: number): string {
+  const text = value.trim();
+  if (text.length <= limit) return text;
+  let end = Math.max(0, limit - 1);
+  // Do not split an emoji's UTF-16 surrogate pair at the truncation boundary.
+  if (end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}

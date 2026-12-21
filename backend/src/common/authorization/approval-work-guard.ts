@@ -7,7 +7,7 @@ export async function requireNoPendingApprovals(tasks: Model<ApprovalTask>, user
   if (await queryWithSession(tasks.exists({ assigneeUserId: userId, status: 'PENDING' }), session).exec()) {
     throw new ConflictException({
       code: 'USER_HAS_PENDING_APPROVALS',
-      message: 'Tài khoản còn công việc phê duyệt đang chờ. Vui lòng chuyển giao các công việc trước khi thu hồi quyền hoặc khóa tài khoản.',
+      message: 'Tài khoản còn công việc phê duyệt đang chờ. Vui lòng xử lý hoặc chuyển giao các công việc trước khi gỡ liên kết nhân viên, thu hồi quyền hoặc khóa tài khoản.',
     });
   }
 }

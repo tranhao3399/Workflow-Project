@@ -1,5 +1,4 @@
 let accessToken: string | null = null
-let accessTokenExpiresAt: string | null = null
 let sessionExpiresAt: string | null = null
 
 type AuthEventType = 'logout' | 'expired'
@@ -15,19 +14,16 @@ channel?.addEventListener('message', (event: MessageEvent<AuthEventType>) => {
   dispatch(event.data, true)
 })
 
-export function setAuthSession(nextToken: string, nextAccessTokenExpiresAt: string, nextSessionExpiresAt: string): void {
+export function setAuthSession(nextToken: string, nextSessionExpiresAt: string): void {
   accessToken = nextToken
-  accessTokenExpiresAt = nextAccessTokenExpiresAt
   sessionExpiresAt = nextSessionExpiresAt
 }
 
 export function getAccessToken(): string | null { return accessToken }
 export function getSessionExpiresAt(): string | null { return sessionExpiresAt }
-export function getAccessTokenExpiresAt(): string | null { return accessTokenExpiresAt }
 
 export function clearAuthSession(): void {
   accessToken = null
-  accessTokenExpiresAt = null
   sessionExpiresAt = null
 }
 

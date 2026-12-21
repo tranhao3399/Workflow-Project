@@ -645,7 +645,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         </div>
       </section>
 
-      <SurfaceCard className="request-detail-form-card request-preview-matched-sheet">
+      <SurfaceCard className="request-detail-form-card request-preview-matched-sheet" inert={Boolean(mutation)} aria-busy={Boolean(mutation)}>
         <header className="request-sheet-header">
           <div className="request-sheet-heading-copy">
             <h2>Nội dung phiếu</h2>
@@ -891,7 +891,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       </section>
     )}
 
-    <SurfaceCard className="request-detail-form-card request-preview-matched-sheet">
+    <SurfaceCard className="request-detail-form-card request-preview-matched-sheet" inert={Boolean(mutation)} aria-busy={Boolean(mutation)}>
       <header className="request-sheet-header">
         <div className="request-sheet-heading-copy">
           <h2>Nội dung phiếu</h2>

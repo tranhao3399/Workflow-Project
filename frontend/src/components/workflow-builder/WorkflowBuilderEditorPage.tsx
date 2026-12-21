@@ -147,11 +147,13 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   }, [isDirty])
 
   function changeDraft(patch: Partial<WorkflowDraft>) {
+    if (isSaving) return
     setDraft((current) => ({ ...current, ...patch }))
     clearValidation()
   }
 
   function selectFormDefinition(nextFormDefinitionId: string) {
+    if (isSaving) return
     const previousForm = forms.find((item) => item.id === draft.formDefinitionId)
     const nextForm = forms.find((item) => item.id === nextFormDefinitionId)
     setDraft((current) => {
@@ -168,6 +170,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   }
 
   function changeNode(patch: BpmnNodePatch) {
+    if (isSaving) return
     canvasRef.current?.updateSelected(patch)
     clearValidation()
   }
@@ -486,7 +489,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
 
     {generalError && <div className="form-builder-server-error" role="alert">{generalError}</div>}
 
-    <SurfaceCard className="form-builder-info-card workflow-builder-info-card">
+    <SurfaceCard className="form-builder-info-card workflow-builder-info-card" inert={isSaving} aria-busy={isSaving}>
       <div className={`form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}>
         <div className="form-builder-info-title"><h2>Thông tin quy trình</h2></div>
         <button className="form-builder-info-toggle" type="button" aria-expanded={!isInfoCollapsed} aria-controls="workflow-builder-general-information" onClick={() => setIsInfoCollapsed((current) => !current)}>
@@ -497,12 +500,12 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       {!isInfoCollapsed && <div id="workflow-builder-general-information" className="form-builder-info-grid">
         <label className="form-builder-top-field">
           <span className="required-field-label">Mã quy trình</span>
-          <UppercaseCodeInput data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!canEditIdentity} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onValueChange={(value) => changeDraft({ code: value })} onBlur={() => { if (canEditIdentity) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
+          <UppercaseCodeInput data-workflow-property="code" placeholder="VD: WF_DON_XIN_NGHI_PHEP" value={draft.code} disabled={!canEditIdentity || isSaving} maxLength={80} aria-invalid={Boolean(metadataIssue('code'))} onValueChange={(value) => changeDraft({ code: value })} onBlur={() => { if (canEditIdentity) setTouchedMetadata((current) => ({ ...current, code: true })) }} />
           {metadataIssue('code') && <small className="field-error">{metadataIssue('code')}</small>}
         </label>
         <label className="form-builder-top-field">
           <span className="required-field-label">Tên quy trình</span>
-          <input data-workflow-property="name" placeholder="VD: Quy trình duyệt nghỉ phép" value={draft.name} disabled={!isEditable} maxLength={160} aria-invalid={Boolean(metadataIssue('name'))} onChange={(event) => changeDraft({ name: event.target.value })} onBlur={() => setTouchedMetadata((current) => ({ ...current, name: true }))} />
+          <input data-workflow-property="name" placeholder="VD: Quy trình duyệt nghỉ phép" value={draft.name} disabled={!isEditable || isSaving} maxLength={160} aria-invalid={Boolean(metadataIssue('name'))} onChange={(event) => changeDraft({ name: event.target.value })} onBlur={() => setTouchedMetadata((current) => ({ ...current, name: true }))} />
           {metadataIssue('name') && <small className="field-error">{metadataIssue('name')}</small>}
         </label>
         <div
@@ -514,7 +517,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         >
           <span className="required-field-label">Biểu mẫu liên kết</span>
           <FilterSelect
-            disabled={!canEditIdentity}
+            disabled={!canEditIdentity || isSaving}
             invalid={Boolean(metadataIssue('formDefinitionId'))}
             menuPortal
             menuPlacement="auto"
@@ -532,12 +535,12 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         </div>
         <label className="form-builder-top-field form-builder-top-field-description">
           <span>Mô tả</span>
-          <textarea placeholder="Mục đích hoặc phạm vi áp dụng của quy trình" value={draft.description} disabled={!isEditable} rows={2} maxLength={2000} onChange={(event) => changeDraft({ description: event.target.value })} />
+          <textarea placeholder="Mục đích hoặc phạm vi áp dụng của quy trình" value={draft.description} disabled={!isEditable || isSaving} rows={2} maxLength={2000} onChange={(event) => changeDraft({ description: event.target.value })} />
         </label>
       </div>}
     </SurfaceCard>
 
-    <SurfaceCard className="workflow-builder-editor-card">
+    <SurfaceCard className="workflow-builder-editor-card" inert={isSaving} aria-busy={isSaving}>
       <div className="form-builder-editor-toolbar"><strong>Sơ đồ BPMN</strong>{bpmnIssues.length > 0 && <span>{`${bpmnIssues.length} lỗi cần xử lý`}</span>}</div>
       <div className="workflow-builder-editor-layout is-bpmn">
         <main className="workflow-builder-canvas-pane"><WorkflowGraphCanvas
@@ -596,7 +599,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
               selection={selection}
               issues={serverIssues}
               referenceData={referenceData}
-              disabled={!isEditable}
+              disabled={!isEditable || isSaving}
               onWorkflowChange={changeDraft}
               onNodeChange={changeNode}
             />

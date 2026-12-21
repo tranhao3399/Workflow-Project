@@ -1,7 +1,4 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument } from 'mongoose';
-
-export type AuthRateLimitDocument = HydratedDocument<AuthRateLimit>;
 
 export const authRateLimitActions = [
   'LOGIN_IP',

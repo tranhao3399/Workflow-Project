@@ -4,6 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test": "vitest run --config vitest.config.ts",
+    "test:builder-save-safety": "node scripts/test-builder-save-safety.mjs",
+    "test:request-save-safety": "node scripts/test-request-save-safety.mjs",
+    "test:audit-deep-link": "node scripts/test-audit-deep-link.mjs",
     "test:sidebar": "node scripts/test-sidebar-density.mjs",
     "test:session-history": "node scripts/test-session-history-safety.mjs",
     "test:dashboard": "node scripts/test-dashboard.mjs",
@@ -29,6 +33,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "oxlint": "^1.81.0",
     "typescript": "~6.0.2",
-    "vite": "^8.3.0"
+    "vite": "^8.3.0",
+    "vitest": "^4.1.12"
   }
 }

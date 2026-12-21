@@ -40,27 +40,3 @@ export interface UserActivityLog {
   actorEmployeeCode?: string
   changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> }
 }
-
-export const permissionModules = [
-  'OVERVIEW',
-  'REQUESTS',
-  'APPROVALS',
-  'FORM_BUILDER',
-  'WORKFLOW_BUILDER',
-  'USERS',
-  'AUDIT_LOGS',
-] as const
-
-export type PermissionModule = (typeof permissionModules)[number]
-
-export const permissionActions = ['VIEW', 'CREATE', 'EDIT', 'DELETE', 'PUBLISH', 'APPROVE', 'MANAGE'] as const
-
-export type PermissionAction = (typeof permissionActions)[number]
-
-export interface PermissionDefinition {
-  module: PermissionModule
-  action: PermissionAction
-  label: string
-}
-
-export type PermissionMatrix = Record<string, Record<UserRole, boolean>>

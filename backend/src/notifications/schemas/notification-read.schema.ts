@@ -1,7 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
-
-export type NotificationReadDocument = HydratedDocument<NotificationRead>;
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 @Schema({ collection: 'notification_reads', timestamps: { createdAt: true, updatedAt: false } })
 export class NotificationRead {

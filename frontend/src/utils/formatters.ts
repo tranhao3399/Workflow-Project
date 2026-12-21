@@ -67,18 +67,6 @@ export function normalizeSearchText(value: string): string {
     .toLocaleLowerCase('vi-VN')
 }
 
-export function formatRequestFormSubtitle(item: {
-  title?: string
-  form?: { code?: string; name?: string; version: number; groupName?: string }
-  formVersion?: number
-}): string {
-  if (!item.form) return ''
-  const formName = item.form.name?.trim() ?? ''
-  if (!formName) return ''
-  const matchesTitle = Boolean(item.title && item.title.trim() === formName)
-  return matchesTitle ? '' : formName
-}
-
 export function toFilterDateIso(value: string, boundary: 'start' | 'end'): string | undefined {
   if (!value) return undefined
   return new Date(`${value}${boundary === 'start' ? 'T00:00:00' : 'T23:59:59.999'}`).toISOString()

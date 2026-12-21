@@ -1,123 +1,105 @@
-# Backend
+# NexaSport Workflow — Backend
 
-NestJS API with MongoDB, JWT authentication, and the global `/api` prefix.
+NestJS API dùng MongoDB/Mongoose, JWT, phiên đăng nhập, phân quyền theo permission và workflow BPMN. Mọi endpoint nghiệp vụ có tiền tố `/api`.
 
-## Environment
+## Cấu hình và chạy
 
-Create `backend/.env` from `.env.example` and set these values:
+Chạy `npm install` tại thư mục gốc `workflow-project/`. Tạo `backend/.env` theo `.env.example` rồi cấu hình MongoDB, khóa JWT, frontend origin và các adapter lưu trữ/gửi thư cần dùng.
 
-```env
-PORT=3000
-FRONTEND_ORIGIN=http://localhost:5173
-MONGODB_URI=mongodb://127.0.0.1:27017/workflow_db
-JWT_ACCESS_SECRET=use-a-long-random-secret-here
-JWT_ACCESS_TTL=15m
-SESSION_ABSOLUTE_TTL_HOURS=24
-REFRESH_COOKIE_SECURE=false
+- MongoDB phải hỗ trợ transaction: replica set hoặc Atlas. Không dùng MongoDB standalone cho các luồng nghiệp vụ có giao dịch.
+- Cổng mặc định là 3000; `PORT` trong môi trường có thể thay đổi cổng này. Đồng bộ với `VITE_API_URL` của frontend.
+- `FRONTEND_ORIGIN` có thể chứa danh sách origin phân cách bằng dấu phẩy. Môi trường production cần origin HTTPS chính xác và cấu hình cookie phù hợp.
+- Không đưa `.env`, khóa riêng, mật khẩu hoặc nội dung storage vào Git.
+
+Các lệnh dưới đây chạy từ `workflow-project/`:
+
+```powershell
+npm run start:dev --workspace backend
+npm run build --workspace backend
+npm run start:prod --workspace backend
 ```
 
-`JWT_ACCESS_SECRET` must be a private random value and must never be committed. Set `REFRESH_COOKIE_SECURE=true` in production and use the exact HTTPS frontend URL for `FRONTEND_ORIGIN`.
+Hoặc `npm run dev` để chạy đồng thời frontend và backend.
 
-## Auth API
+Swagger được mở ở `/api/docs` và JSON ở `/api/docs-json` trong môi trường phát triển. Production chỉ mở khi `SWAGGER_ENABLED=true`. Swagger mô tả DTO và endpoint hiện hành.
 
-Register a user:
+## Xác thực và cấp tài khoản
 
-```http
-POST /api/auth/register
-Content-Type: application/json
+Hệ thống phục vụ doanh nghiệp; **không có đăng ký tài khoản công khai**. Tài khoản được cấp qua module Users, yêu cầu permission `USER.CREATE`.
 
-{
-  "fullName": "Nguyen Van A",
-  "email": "a@example.com",
-  "password": "password123",
-  "role": "EMPLOYEE",
-  "department": "Engineering"
-}
-```
-
-Log in:
+Các endpoint xác thực:
 
 ```http
 POST /api/auth/login
-Content-Type: application/json
-
-{
-  "email": "a@example.com",
-  "password": "password123"
-}
+GET  /api/auth/me
+POST /api/auth/refresh
+POST /api/auth/logout
+POST /api/auth/change-password
+POST /api/auth/forgot-password/request
+POST /api/auth/forgot-password/verify
+POST /api/auth/forgot-password/reset
 ```
 
-Use the returned `accessToken` with `Authorization: Bearer <accessToken>` for `GET /api/auth/me`.
+Đăng nhập nhận `email`, `password`. Access token dùng trong header `Authorization: Bearer <accessToken>`; refresh sử dụng cookie. Các luồng tạo, đổi và đặt lại mật khẩu tuân theo cấu hình bảo mật của hệ thống. Mật khẩu mới tối đa 72 byte UTF-8 theo giới hạn bcrypt.
 
-Public registration cannot assign the `ADMIN` role. Administrative account creation is performed through the protected `POST /api/users` endpoint.
+## Hồ sơ nhân viên, tài khoản và quyền
 
-## Employees and Accounts
+`Employee` là hồ sơ nhân sự; `User` là tài khoản đăng nhập. Một nhân viên có thể chưa có tài khoản, và liên kết giữa tài khoản với nhân viên là một-một.
 
-`Employee` is the HR profile and `User` is the login/RBAC account. An employee can exist without an account; one account can link to exactly one employee. Existing `User.fullName`, `department`, and single `role` fields remain temporarily for Auth compatibility, while new account creation derives the profile fields from the linked employee.
+- Nhân viên có `departmentId`, `workUnitId`, `positionId` tham chiếu cơ cấu tổ chức và chức danh; mã nhân viên do hệ thống sinh.
+- Tài khoản có `roleIds` chứa ObjectId của các vai trò. Quyền hiệu lực là hợp các permission từ những vai trò đang hoạt động.
+- Permission registry nằm ở `src/roles/permission-registry.ts`. API bảo vệ theo permission; custom role có thể được cấp quyền tương ứng.
 
-All endpoints below require an `ADMIN` access token:
-
-```http
-GET /api/employees?search=an&department=Engineering&employmentStatus=ACTIVE&page=1&limit=10
-POST /api/employees
-PATCH /api/employees/:id
-
-GET /api/users
-POST /api/users
-PATCH /api/users/:id
-Authorization: Bearer <admin-access-token>
-```
-
-Create an employee first:
+Ví dụ payload tạo tài khoản qua `POST /api/users`:
 
 ```json
 {
-  "employeeCode": "NV-0009",
-  "fullName": "Nguyen Van A",
-  "workEmail": "a@company.vn",
-  "department": "Engineering",
-  "position": "Software Engineer",
-  "employmentStatus": "PROBATION"
-}
-```
-
-Then create its account without duplicating employee profile fields:
-
-```json
-{
-  "employeeId": "<employee-object-id>",
-  "email": "a@company.vn",
-  "temporaryPassword": "temporary-password-123",
-  "roles": ["EMPLOYEE"],
+  "employeeId": "66d0f0b74d5b5d4e65e75123",
+  "email": "employee@example.test",
+  "temporaryPassword": "ExamplePassword123",
+  "roleIds": ["66d0f0b74d5b5d4e65e75124"],
   "isActive": true
 }
 ```
 
-`PATCH /api/users/:id` accepts only `email`, `roles`, and `isActive`. It refuses to deactivate or remove `ADMIN` from the final active ADMIN account. Employee changes write business audit events such as `EMPLOYEE.CREATED`, `EMPLOYEE.UPDATED`, and `EMPLOYEE.USER_LINKED`.
+ObjectId trong ví dụ phải được thay bằng bản ghi thực tế; `employeeId` là tùy chọn. Thay đổi thông tin dùng `PATCH /api/users/:id`; đặt lại mật khẩu quản trị có endpoint riêng `PATCH /api/users/:id/password` với quyền `USER.RESET_PASSWORD`.
 
-### Employee avatars
+Người nhận công việc phê duyệt phải có tài khoản, hồ sơ nhân viên đang hoạt động và quyền `APPROVALS.HANDLE`. Tài khoản còn công việc chờ không được gỡ liên kết nhân viên hoặc thu hồi khả năng xử lý các công việc đó.
 
-Employee avatars use local development storage at `backend/uploads/avatars`. The folder is created automatically on the first upload and is ignored by Git. MongoDB stores only `avatarKey` plus MIME type, size, and timestamp; it never stores the image binary or original filename.
+## Tệp và ảnh đại diện
 
-Both avatar endpoints require an `ADMIN` access token. Submit the image as multipart form field `file`; only genuine JPG/JPEG or PNG files up to 2 MB are accepted. The backend checks both declared MIME type and image signature before generating a UUID filename.
+Ảnh đại diện dùng `POST /api/employees/:id/avatar` và `DELETE /api/employees/:id/avatar`, được bảo vệ bằng permission tương ứng của module nhân viên. Upload nhận multipart field `file`, hỗ trợ JPEG/PNG tối đa 2 MB và kiểm tra chữ ký tệp.
 
-```http
-POST /api/employees/:id/avatar
-DELETE /api/employees/:id/avatar
-Authorization: Bearer <admin-access-token>
-```
+Adapter ảnh hỗ trợ lưu cục bộ hoặc Cloudinary theo cấu hình. MongoDB lưu metadata; frontend dùng `avatarUrl` do API trả về. Tệp đính kèm nghiệp vụ dùng storage riêng và được kiểm tra quyền theo phiếu. Phiếu `DRAFT` và tệp của nó chỉ cho người tạo truy cập.
 
-Uploaded files are served at the safe `avatarUrl` returned in the employee payload. `AvatarStorageAdapter` is the storage boundary to replace with S3, Cloudinary, or MinIO in deployment. Avatar changes record `EMPLOYEE.AVATAR_UPDATED` or `EMPLOYEE.AVATAR_REMOVED` audit events without file content.
+`uploads/` và `private-storage/` có thể chứa dữ liệu nghiệp vụ, không phải source hay dữ liệu tạm để xóa trong các đợt dọn mã.
 
-## Audit Logs
+## Nhật ký hệ thống
 
-The backend writes business and security events to the MongoDB `audit_logs` collection. The API never accepts a client-provided actor or occurrence time. Every response includes `X-Request-Id`, which links API requests with their audit records.
-
-Only an `ADMIN` access token can query logs:
+Audit log lưu trong `audit_logs`. Backend xác định người thực hiện và thời điểm; response có `X-Request-Id` để truy vết. Đọc nhật ký yêu cầu `AUDIT_LOG.VIEW`.
 
 ```http
-GET /api/audit-logs?page=1&limit=20&action=AUTH.LOGIN_SUCCESS
-Authorization: Bearer <admin-access-token>
+GET /api/audit-logs?page=1&limit=20&action=USER.LOGIN_FAILED
 ```
 
-Supported query filters are `actorId`, `action`, `resourceType`, `resourceId`, `startDate`, `endDate`, `page`, and `limit`. Dates must use ISO 8601 format, for example `startDate=2026-09-01T00:00:00.000Z`.
+Bộ lọc hiện hành, `focusId` và cấu trúc response được mô tả tại Swagger/DTO trong `src/audit-logs/dto/`. Lịch sử thay đổi tài khoản loại các sự kiện xác thực; Nhật ký hệ thống vẫn giữ các sự kiện đó.
+
+## Kiểm thử
+
+Chạy từ `workflow-project/`:
+
+```powershell
+npm test
+npm run lint
+npm run build
+npm run test:integration --workspace backend
+npm run test:e2e --workspace backend
+```
+
+`npm test` chạy unit test backend và frontend. Integration/E2E chạy riêng; chuẩn bị MongoDB replica set và cấu hình `MONGODB_TEST_URI` khi cần. Xem cấu hình từng bộ test trước khi chạy; các bộ kiểm thử tích hợp tạo database riêng và dọn sau khi hoàn tất.
+
+## Script dữ liệu
+
+Các lệnh `db:*` trong `package.json` phục vụ migration, seed và đồng bộ dữ liệu. Đọc script, chọn đúng môi trường và dùng chế độ dry-run nếu script hỗ trợ.
+
+`scripts/seed-core-workflows.mjs` là script thiết lập dữ liệu mẫu cũ, có gán vai trò và tham chiếu dữ liệu mẫu cụ thể. Nó không thuộc quy trình khởi động ứng dụng hoặc bộ seed tự động; không dùng thay cho migration của môi trường đang vận hành.

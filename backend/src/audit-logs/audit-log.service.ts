@@ -181,6 +181,31 @@ export class AuditLogService {
   }
 
   async findAll(query: ListAuditLogsDto) {
+    const filter = this.listFilter(query);
+    const result = query.focusId
+      ? await this.auditLogModel.db.transaction(async (session) => {
+          // Resolve position and read its full page from one snapshot so concurrent
+          // audit inserts cannot move the target out of the returned page.
+          const target = await this.auditLogModel.findOne({
+            $and: [filter, { _id: new Types.ObjectId(query.focusId) }],
+          }).select({ occurredAt: 1 }).session(session).lean().exec();
+          const before = target ? await this.auditLogModel.countDocuments({
+            $and: [filter, { $or: [
+              { occurredAt: { $gt: target.occurredAt } },
+              { occurredAt: target.occurredAt, _id: { $gt: target._id } },
+            ] }],
+          }).session(session).exec() : 0;
+          const page = target ? Math.floor(before / query.limit) + 1 : query.page;
+          return {
+            ...await this.readPage(filter, { ...query, page }, session),
+            focus: { id: query.focusId!, found: Boolean(target) },
+          };
+        }, { readConcern: { level: 'snapshot' } })
+      : await this.readPage(filter, query);
+    return { ...result, data: await this.enrichRequestMetadata(result.data) };
+  }
+
+  private listFilter(query: ListAuditLogsDto): QueryFilter<AuditLog> {
     const filter: QueryFilter<AuditLog> = {};
     filter.$nor = [{
       'context.method': 'POST',
@@ -225,22 +250,20 @@ export class AuditLogService {
     }
     if (conditions.length) filter.$and = conditions;
 
+    return filter;
+  }
+
+  private async readPage(filter: QueryFilter<AuditLog>, query: ListAuditLogsDto, session?: ClientSession) {
     const skip = (query.page - 1) * query.limit;
-    const [data, total] = await Promise.all([
-      this.auditLogModel
-        .find(filter)
-        .sort({ occurredAt: -1 })
-        .skip(skip)
-        .limit(query.limit)
-        .lean()
-        .exec(),
-      this.auditLogModel.countDocuments(filter).exec(),
-    ]);
-
-    const enriched = await this.enrichRequestMetadata(data);
-
+    const records = this.auditLogModel.find(filter).sort({ occurredAt: -1, _id: -1 })
+      .skip(skip).limit(query.limit).lean();
+    const count = this.auditLogModel.countDocuments(filter);
+    // Do not run parallel operations on a transaction session.
+    const [data, total] = session
+      ? [await records.session(session).exec(), await count.session(session).exec()] as const
+      : await Promise.all([records.exec(), count.exec()]);
     return {
-      data: enriched,
+      data,
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }

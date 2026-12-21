@@ -2,10 +2,11 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash, randomUUID } from 'node:crypto';
-import { ClientSession, Model, Types, type Connection } from 'mongoose';
+import { ClientSession, Model, Types, type Connection, type QueryFilter } from 'mongoose';
 import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
@@ -15,6 +16,7 @@ import { MailService } from '../mail/mail.service.js';
 import { Request, type RequestStatus } from '../requests/schemas/request.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import type { SafeUser } from '../users/users.service.js';
+import { boundAutomaticNotificationText } from './notification-request-format.helper.js';
 import { CreateNotificationDto, ListNotificationsDto } from './dto/notification.dto.js';
 import {
   Notification,
@@ -77,6 +79,7 @@ export class NotificationsService {
     @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
     @Optional() private readonly organizationScope?: OrganizationScopeService,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional() @InjectModel(ApprovalTask.name) private readonly approvalTasks?: Model<ApprovalTask>,
   ) {}
 
   async findAll(user: SafeUser, query: ListNotificationsDto) {
@@ -282,8 +285,8 @@ export class NotificationsService {
       targetType: 'PERSONAL' as const,
       recipientUserId,
       type: input.type,
-      title: input.title.trim(),
-      message: input.message.trim(),
+      title: boundAutomaticNotificationText(input.title, 160),
+      message: boundAutomaticNotificationText(input.message, 500),
       isRead: false,
       ...(input.link ? { link: input.link.trim() } : {}),
       ...(input.resource ? {
@@ -297,12 +300,13 @@ export class NotificationsService {
         createdByUserId: this.toObjectId(actorUserId),
       } : {}),
       dedupeKey,
+      ...(input.type === 'SLA' ? { emailDelivery: { status: 'PENDING' as const, attempts: 0, nextAttemptAt: new Date() } } : {}),
     };
 
     try {
       const created = await this.notifications.create([document], { session });
       const createdObject = created[0].toObject() as NotificationResult;
-      if (!this.isCommentNotification(input)) {
+      if (input.type !== 'SLA' && !this.isCommentNotification(input)) {
         this.scheduleRequestNotificationEmail(createdObject._id, input, session);
       }
       return createdObject;
@@ -484,8 +488,54 @@ export class NotificationsService {
   }
 
   private toResponse(item: NotificationResult, isRead: boolean) {
-    const { resolvedIsRead: _resolved, recipientUserId, message, ...rest } = item;
+    const { resolvedIsRead: _resolved, emailDelivery: _delivery, recipientUserId, message, ...rest } = item;
     return { ...rest, ...(recipientUserId ? { userId: recipientUserId } : {}), description: message, isRead };
+  }
+
+  /** Claims committed SLA emails independently of in-app reminder creation. */
+  async deliverPendingSlaEmails(): Promise<void> {
+    if (!this.mailService || !this.users || !this.approvalTasks) return;
+    const now = new Date();
+    const due: QueryFilter<Notification> = {
+      type: 'SLA',
+      $or: [
+        { 'emailDelivery.status': 'PENDING', 'emailDelivery.nextAttemptAt': { $lte: now } },
+        { 'emailDelivery.status': 'SENDING', 'emailDelivery.lockedUntil': { $lte: now } },
+      ],
+    };
+    const candidates = await this.notifications.find(due).sort({ createdAt: 1, _id: 1 }).limit(100).lean().exec();
+    for (const candidate of candidates) {
+      const attemptId = randomUUID();
+      const item = await this.notifications.findOneAndUpdate({ _id: candidate._id, ...due }, {
+        $set: { 'emailDelivery.status': 'SENDING', 'emailDelivery.attemptId': attemptId, 'emailDelivery.lockedUntil': new Date(Date.now() + 5 * 60_000) },
+        $inc: { 'emailDelivery.attempts': 1 },
+      }, { returnDocument: 'after' }).lean().exec();
+      if (!item) continue;
+      const claim = { _id: item._id, 'emailDelivery.attemptId': attemptId, 'emailDelivery.status': 'SENDING' as const };
+      try {
+        const activeTask = item.resource?.type === 'APPROVAL_TASK'
+          ? await this.approvalTasks.exists({ _id: item.resource.id, assigneeUserId: item.recipientUserId, status: 'PENDING', dueAt: { $lte: new Date() } }).exec()
+          : null;
+        const result = activeTask && item.recipientUserId
+          ? await this.dispatchRequestNotificationEmail(item._id, {
+              recipientUserId: item.recipientUserId, type: item.type, title: item.title, message: item.message,
+              link: item.link, resource: item.resource, data: item.data, dedupeKey: item.dedupeKey ?? '',
+            }, false)
+          : 'SKIPPED';
+        await this.notifications.updateOne(claim, {
+          $set: { 'emailDelivery.status': result, 'emailDelivery.completedAt': new Date() },
+          $unset: { 'emailDelivery.lockedUntil': 1, 'emailDelivery.attemptId': 1, 'emailDelivery.nextAttemptAt': 1 },
+        }).exec();
+      } catch {
+        // Mail transports may include credentials in their raw errors. Persist only retry state.
+        const delay = Math.min(60 * 60_000, 5 * 60_000 * 2 ** Math.min(4, Math.max(0, (item.emailDelivery?.attempts ?? 1) - 1)));
+        await this.notifications.updateOne(claim, {
+          $set: { 'emailDelivery.status': 'PENDING', 'emailDelivery.nextAttemptAt': new Date(Date.now() + delay) },
+          $unset: { 'emailDelivery.lockedUntil': 1, 'emailDelivery.attemptId': 1 },
+        }).exec();
+        this.logger.warn('Chưa gửi được email nhắc quá hạn; hệ thống sẽ tự động thử lại.');
+      }
+    }
   }
 
   private scheduleRequestNotificationEmail(
@@ -518,11 +568,11 @@ export class NotificationsService {
     notificationId: Types.ObjectId,
     input: CreatePersonalNotificationInput,
     verifyPersisted: boolean,
-  ): Promise<void> {
-    if (!this.mailService || !this.users) return;
+  ): Promise<'SENT' | 'SKIPPED'> {
+    if (!this.mailService || !this.users) return 'SKIPPED';
     if (verifyPersisted) {
       const persisted = await this.notifications.exists({ _id: notificationId }).exec();
-      if (!persisted) return;
+      if (!persisted) return 'SKIPPED';
     }
 
     const user = await this.users
@@ -530,10 +580,11 @@ export class NotificationsService {
       .select({ email: 1, displayName: 1, employeeId: 1, preferences: 1 })
       .lean()
       .exec();
-    if (!user?.email) return;
+    if (!user?.email) return 'SKIPPED';
     if (!this.isUserEmailPreferenceEnabled(user.preferences?.emailNotifications, input.type)) {
-      return;
+      return 'SKIPPED';
     }
+    if (this.mailService.isRequestNotificationEmailEnabled?.(input.type) === false) return 'SKIPPED';
 
     const requestId = this.resolveRequestId(input);
     const [employee, request] = await Promise.all([
@@ -577,7 +628,7 @@ export class NotificationsService {
         ? rawResult
         : undefined;
 
-    await this.mailService.sendRequestNotification({
+    const sent = await this.mailService.sendRequestNotification({
       toEmail: user.email,
       recipientName: employee?.fullName ?? user.displayName ?? user.email,
       type: input.type,
@@ -600,6 +651,8 @@ export class NotificationsService {
       dueAt,
       actionUrl: this.buildActionUrl(input, requestId),
     });
+    if (!sent) throw new Error('Không gửi được email thông báo phiếu.');
+    return 'SENT';
   }
 
   private dataDate(data: Record<string, unknown> | undefined, key: string): Date | undefined {

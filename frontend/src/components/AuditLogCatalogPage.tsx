@@ -355,7 +355,7 @@ function businessMetadataEntries(log: AuditLogRecord): Array<{ label: string; va
     items.push({ label: field.label, value: formatted })
   }
   if (log.outcome !== 'SUCCESS' && !log.metadata?.failureReason && !log.metadata?.errorMessage) {
-    items.push({ label: 'Lý do thất bại', value: 'Nhật ký này chưa ghi nhận lý do cụ thể.' })
+    items.push({ label: 'Lý do thất bại', value: 'Bản ghi này không lưu nguyên nhân thất bại.' })
   }
   return items
 }
@@ -395,31 +395,97 @@ export function AuditLogCatalogPage() {
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [highlightedId, setHighlightedId] = useState<string | null>(null)
+  const [scrollTargetId, setScrollTargetId] = useState<string | null>(null)
+  const [focusNotice, setFocusNotice] = useState('')
   const [copiedTechKey, setCopiedTechKey] = useState<string | null>(null)
   const [reloadVersion, setReloadVersion] = useState(0)
   const requestVersion = useRef(0)
+  const pendingFocusId = useRef(new URLSearchParams(window.location.search).get('auditLogId'))
+  const loadedRequestKey = useRef<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    if (searchInput.trim() === search) return
     const timer = window.setTimeout(() => { setSearch(searchInput.trim()); setPage(1) }, 300)
     return () => window.clearTimeout(timer)
-  }, [searchInput])
+  }, [searchInput, search])
+
+  useEffect(() => {
+    function locateFromHistory() {
+      pendingFocusId.current = new URLSearchParams(window.location.search).get('auditLogId')
+      loadedRequestKey.current = null
+      requestVersion.current += 1
+      setHighlightedId(null)
+      setScrollTargetId(null)
+      setExpandedId(null)
+      setFocusNotice('')
+      if (!pendingFocusId.current) { setIsRefreshing(false); return }
+      setIsRefreshing(true)
+      setReloadVersion((value) => value + 1)
+    }
+    window.addEventListener('popstate', locateFromHistory)
+    return () => window.removeEventListener('popstate', locateFromHistory)
+  }, [])
+
+  useEffect(() => {
+    if (!scrollTargetId || isLoading || hasError) return
+    const row = document.getElementById(`audit-log-${scrollTargetId}`)
+    if (!row) return
+    const frame = window.requestAnimationFrame(() => {
+      row.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+      setHighlightedId(scrollTargetId)
+      setScrollTargetId(null)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [scrollTargetId, isLoading, hasError, items])
+
+  useEffect(() => {
+    if (!highlightedId) return
+    const timer = window.setTimeout(() => setHighlightedId(null), 2500)
+    return () => window.clearTimeout(timer)
+  }, [highlightedId])
+
+  useEffect(() => {
+    if (!focusNotice) return
+    const timer = window.setTimeout(() => setFocusNotice(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [focusNotice])
 
   const load = useCallback(async () => {
+    const keyForPage = (value: number) => JSON.stringify([filters, search, value, pageSize, reloadVersion])
+    if (loadedRequestKey.current === keyForPage(page) && !pendingFocusId.current) return
     const currentRequest = ++requestVersion.current
-    void reloadVersion
+    const target = pendingFocusId.current
+    const focusId = target && /^[a-f\d]{24}$/i.test(target) ? target : undefined
+    if (target && !focusId) {
+      pendingFocusId.current = null
+      setFocusNotice('Liên kết nhật ký không hợp lệ.')
+    }
     try {
-      const result = await listAuditLogs({ ...filters, search, page, limit: pageSize })
+      const result = await listAuditLogs({ ...filters, search, page, limit: pageSize, focusId })
       if (currentRequest !== requestVersion.current) return
       const nextTotalPages = Math.max(1, result.pagination.totalPages)
-      if (page > nextTotalPages) {
+      const resolvedPage = result.pagination.page ?? page
+      if (resolvedPage > nextTotalPages) {
         setPage(nextTotalPages)
         return
       }
       setItems(result.data)
+      loadedRequestKey.current = keyForPage(resolvedPage)
+      setPage(resolvedPage)
       setTotal(result.pagination.total)
       setTotalPages(nextTotalPages)
       setHasError(false)
+      if (focusId) {
+        pendingFocusId.current = null
+        if (result.focus?.found && result.data.some((log) => log._id === focusId)) {
+          setExpandedId(focusId)
+          setScrollTargetId(focusId)
+        } else {
+          setFocusNotice('Không tìm thấy bản ghi nhật ký trong danh sách hiện tại.')
+        }
+      }
     } catch {
       if (currentRequest === requestVersion.current) setHasError(true)
     } finally {
@@ -432,20 +498,43 @@ export function AuditLogCatalogPage() {
 
   // Đồng bộ danh sách với tiêu chí tra cứu và phân trang đang áp dụng.
   // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load(); return () => { requestVersion.current += 1 } }, [load])
 
   const activeFilterCount = Number(Boolean(filters.module)) + Number(Boolean(filters.outcome))
     + Number(Boolean(filters.startDate)) + Number(Boolean(filters.endDate))
   const rangeStart = total ? (page - 1) * pageSize + 1 : 0
   const rangeEnd = Math.min(page * pageSize, total)
 
+  function cancelPendingFocus() {
+    const hadPendingFocus = Boolean(pendingFocusId.current)
+    pendingFocusId.current = null
+    loadedRequestKey.current = null
+    // Typing does not necessarily change the trimmed query. Keep its in-flight
+    // list response valid; only replace a pending deep-link request immediately.
+    if (hadPendingFocus) {
+      requestVersion.current += 1
+      setReloadVersion((value) => value + 1)
+    }
+    setIsRefreshing(false)
+    setHighlightedId(null)
+    setScrollTargetId(null)
+    setFocusNotice('')
+  }
+
+  function changePage(value: number) {
+    cancelPendingFocus()
+    setPage(value)
+  }
+
   function updateFilters(patch: Partial<AuditFilters>) {
+    cancelPendingFocus()
     setFilters((current) => ({ ...current, ...patch }))
     setPage(1)
     setExpandedId(null)
   }
 
   function resetFilters() {
+    cancelPendingFocus()
     setFilters(emptyFilters)
     setOpenSelect(null)
     setPage(1)
@@ -453,6 +542,7 @@ export function AuditLogCatalogPage() {
   }
 
   function refresh() {
+    cancelPendingFocus()
     setIsRefreshing(true)
     setOpenSelect(null)
     setCopiedTechKey(null)
@@ -476,7 +566,7 @@ export function AuditLogCatalogPage() {
     <SurfaceCard className="admin-section audit-log-catalog">
       <ListToolbar><div className="catalog-toolbar-main">
         <div className="catalog-search-row">
-          <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Người thực hiện, hành động hoặc đối tượng" />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa nội dung tìm kiếm" onClick={() => { setSearchInput(''); setSearch(''); setPage(1); searchRef.current?.focus() }}>×</button>}</span></label>
+          <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} onChange={(event) => { cancelPendingFocus(); setSearchInput(event.target.value) }} placeholder="Người thực hiện, hành động hoặc đối tượng" />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa nội dung tìm kiếm" onClick={() => { cancelPendingFocus(); setSearchInput(''); setSearch(''); setPage(1); searchRef.current?.focus() }}>×</button>}</span></label>
           <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}><svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg><span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}</button>
           <button className="secondary-button catalog-refresh-button" type="button" disabled={isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
         </div>
@@ -514,7 +604,7 @@ export function AuditLogCatalogPage() {
           const endpoint = log.context?.method && log.context.path ? `${log.context.method} ${log.context.path}` : 'Tác vụ nội bộ'
           const requestCopyKey = `${log._id}:requestId`
           const resourceCopyKey = `${log._id}:resourceId`
-          return <Fragment key={log._id}><tr className={isExpanded ? 'audit-log-row is-expanded' : 'audit-log-row'}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
+          return <Fragment key={log._id}><tr id={`audit-log-${log._id}`} className={`audit-log-row${isExpanded ? ' is-expanded' : ''}${highlightedId === log._id ? ' is-highlighted' : ''}`}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
             {isExpanded && <tr className="audit-log-detail-row"><td colSpan={5}><div className="audit-log-detail-panel">
               {hasBusinessSection && (
                 <div className="audit-log-change-list">
@@ -575,7 +665,8 @@ export function AuditLogCatalogPage() {
           </Fragment>
         })}
       </tbody></DataTable>
-      <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => setPage((value) => Math.max(1, value - 1))} onNext={() => setPage((value) => Math.min(totalPages, value + 1))} onPageChange={setPage} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} nhật ký`} pageSize={pageSize} pageSizes={pageSizes} onPageSizeChange={(value) => { setPageSize(value as PageSize); setPage(1) }} />
+      <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => changePage(Math.max(1, page - 1))} onNext={() => changePage(Math.min(totalPages, page + 1))} onPageChange={changePage} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} nhật ký`} pageSize={pageSize} pageSizes={pageSizes} onPageSizeChange={(value) => { cancelPendingFocus(); setPageSize(value as PageSize); setPage(1) }} />
     </SurfaceCard>
+    {focusNotice && <div className="toast-message toast-error" role="alert">{focusNotice}</div>}
   </>
 }

@@ -109,7 +109,7 @@ export class WorkflowDefinitionsService {
       this.departments.find({ isActive: true }).select({ code: 1, name: 1, unitType: 1 }).sort({ sortOrder: 1, name: 1 }).lean().exec(),
       this.employees.find({ isActive: true }).select({ fullName: 1, employeeCode: 1 }).sort({ employeeCode: 1, fullName: 1 }).lean().exec(),
       findApproverEligibleRoleIds(this.roles),
-      findApproverEligibleUserIds(this.roles, this.users),
+      findApproverEligibleUserIds(this.roles, this.users, this.employees),
     ]);
     const employeeMap = new Map(activeEmployees.map((employee) => [employee._id.toString(), employee]));
     const approverRoleIdSet = new Set(approverRoleIds.map((id) => id.toString()));
@@ -195,20 +195,10 @@ export class WorkflowDefinitionsService {
     }
 
     if (userIdsToCheck.size > 0 && typeof this.users?.find === 'function' && typeof this.roles?.find === 'function') {
-      const eligibleRoleIds = new Set((await findApproverEligibleRoleIds(this.roles, session)).map((id) => id.toString()));
-      const users = await queryWithSession(this.users
-        .find({
-          _id: { $in: [...userIdsToCheck].map((id) => new Types.ObjectId(id)) },
-          isActive: true,
-        }), session)
-        .select({ _id: 1, roleIds: 1 })
-        .lean()
-        .exec();
-      const eligibleUserSet = new Set(
-        users
-          .filter((user) => (user.roleIds ?? []).some((roleId) => eligibleRoleIds.has(roleId.toString())))
-          .map((user) => user._id.toString()),
-      );
+      const eligibleUserSet = new Set((await findApproverEligibleUserIds(
+        this.roles, this.users, this.employees, session,
+        [...userIdsToCheck].map((id) => new Types.ObjectId(id)),
+      )).map((id) => id.toString()));
       for (const step of approvalSteps) {
         const rule = step.assigneeRule!;
         if (rule.type !== 'SPECIFIC_USER') continue;
@@ -218,7 +208,7 @@ export class WorkflowDefinitionsService {
             code: 'APPROVER_USER_MISSING_PERMISSION',
             path: `steps.${step.stepKey}.assigneeRule.userIds`,
             stepKey: step.stepKey,
-            message: `Người dùng được gán tại bước "${step.name}" phải đang hoạt động và có vai trò được cấp quyền Phê duyệt phiếu (${APPROVAL_HANDLE_PERMISSION}).`,
+            message: `Người dùng được gán tại bước "${step.name}" phải có tài khoản và hồ sơ nhân viên đang hoạt động, đồng thời có quyền Phê duyệt phiếu (${APPROVAL_HANDLE_PERMISSION}).`,
           });
         }
       }
@@ -696,7 +686,6 @@ export class WorkflowDefinitionsService {
   }
 
   private duplicateError(): ConflictException { return new ConflictException('Mã/version Workflow đã tồn tại hoặc Form đã có Workflow DRAFT.'); }
-  private isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null; }
 
   private stableSerialize(value: unknown): string {
     if (value === null || value === undefined) return String(value);

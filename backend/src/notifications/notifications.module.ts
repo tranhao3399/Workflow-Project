@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuditLogModule } from '../audit-logs/audit-log.module.js';
+import { ApprovalTask, ApprovalTaskSchema } from '../approvals/schemas/approval-task.schema.js';
 import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
 import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Employee, EmployeeSchema } from '../employees/schemas/employee.schema.js';
@@ -22,6 +23,7 @@ import { NotificationRead, NotificationReadSchema } from './schemas/notification
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
       { name: NotificationRead.name, schema: NotificationReadSchema },
+      { name: ApprovalTask.name, schema: ApprovalTaskSchema },
       { name: User.name, schema: UserSchema },
       { name: Employee.name, schema: EmployeeSchema },
       { name: Request.name, schema: RequestSchema },

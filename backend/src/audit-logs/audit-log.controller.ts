@@ -31,6 +31,7 @@ export class AuditLogController {
   @Get()
   @RequirePermissions('AUDIT_LOG.VIEW')
   @ApiOperation({ summary: 'Tra cứu nhật ký hệ thống', description: 'Yêu cầu quyền: AUDIT_LOG.VIEW. API chỉ phục vụ tra cứu và không trả dữ liệu nhạy cảm.' })
+  @ApiQuery({ name: 'focusId', required: false, description: 'ID nhật ký cần định vị; trả về đầy đủ trang chứa bản ghi theo cùng bộ lọc.' })
   @ApiQuery({ name: 'search', required: false, description: 'Tìm theo người thực hiện, hành động hoặc đối tượng.' })
   @ApiQuery({ name: 'actorId', required: false })
   @ApiQuery({ name: 'actorType', required: false, enum: ['SYSTEM'] })

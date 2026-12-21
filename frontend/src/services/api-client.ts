@@ -73,7 +73,7 @@ async function performRefresh(): Promise<RefreshResponse> {
     throw new ApiError('Phản hồi làm mới phiên không hợp lệ. Vui lòng thử lại.', 502)
   }
   resetSessionExpiryNotice()
-  setAuthSession(result.accessToken, result.accessTokenExpiresAt, result.sessionExpiresAt)
+  setAuthSession(result.accessToken, result.sessionExpiresAt)
   return result
 }
 

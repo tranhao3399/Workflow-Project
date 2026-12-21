@@ -1,10 +1,7 @@
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef } from 'react'
 
-interface SurfaceCardProps {
-  children: ReactNode
-  className?: string
-}
+type SurfaceCardProps = ComponentPropsWithoutRef<'section'>
 
-export function SurfaceCard({ children, className = '' }: SurfaceCardProps) {
-  return <section className={`content-section surface-card ${className}`.trim()}>{children}</section>
+export function SurfaceCard({ children, className = '', ...props }: SurfaceCardProps) {
+  return <section {...props} className={`content-section surface-card ${className}`.trim()}>{children}</section>
 }

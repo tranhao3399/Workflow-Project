@@ -3,10 +3,7 @@ import {
   buildOrganizationTree,
   filterOrganizationTree,
   getDescendantDepartmentIds,
-  getOrganizationAncestryPath,
   getOrganizationSearchExpandedIds,
-  getOrganizationSearchMatches,
-  isEligibleOrganizationManager,
   isOrganizationParentAllowed,
   isOrganizationParentRequired,
 } from "../src/utils/organization-tree";
@@ -115,22 +112,13 @@ describe("organization tree", () => {
     ]);
   });
 
-  it("keeps a deep search match visible, opens its ancestors and marks the matching unit", () => {
+  it("keeps a known deep search match visible and opens its ancestors", () => {
     const { companyRoots } = buildOrganizationTree([
       unit("company", "COMPANY"),
       unit("hanoi", "REGION", "company"),
       unit("store-hn", "STORE", "hanoi"),
     ]);
-    const departments = [
-      unit("company", "COMPANY"),
-      unit("hanoi", "REGION", "company"),
-      unit("store-hn", "STORE", "hanoi"),
-    ];
-    const matches = getOrganizationSearchMatches(
-      departments,
-      "store-hn",
-      (value) => value.toLowerCase(),
-    );
+    const matches = new Set(["store-hn"]);
     const visible = filterOrganizationTree(companyRoots, matches);
     const expanded = getOrganizationSearchExpandedIds(visible, matches);
 
@@ -139,7 +127,7 @@ describe("organization tree", () => {
     expect(matches).toEqual(new Set(["store-hn"]));
   });
 
-  it("computes descendant ids and ancestry paths safely even when cycles exist", () => {
+  it("computes descendant ids safely even when cycles exist", () => {
     const departments = [
       unit("nexasport", "COMPANY"),
       unit("hq", "HEADQUARTERS", "nexasport"),
@@ -155,36 +143,17 @@ describe("organization tree", () => {
     expect(getDescendantDepartmentIds(departments, "cycle-a")).toEqual(
       new Set(["cycle-b"]),
     );
-    expect(
-      getOrganizationAncestryPath(departments, "tax-team").map((item) => item.id),
-    ).toEqual(["nexasport", "hq", "finance", "tax-team"]);
-    expect(
-      getOrganizationAncestryPath(departments, "cycle-a").map((item) => item.id),
-    ).toEqual(["cycle-b", "cycle-a"]);
+    expect(getDescendantDepartmentIds(departments, "missing")).toEqual(new Set());
   });
 
-  it("validates parent unit rules and matrix manager eligibility", () => {
+  it("validates parent unit rules for company, store and functional departments", () => {
     expect(isOrganizationParentRequired("COMPANY")).toBe(false);
     expect(isOrganizationParentRequired("STORE")).toBe(true);
     expect(isOrganizationParentAllowed("STORE", "REGION")).toBe(true);
     expect(isOrganizationParentAllowed("STORE", "COMPANY")).toBe(false);
     expect(isOrganizationParentAllowed("DEPARTMENT", "HEADQUARTERS")).toBe(true);
 
-    const regionalManager = {
-      id: "emp-1",
-      employeeCode: "NV001",
-      fullName: "Quản lý Khu vực",
-      departmentId: "dept-ops",
-      workUnitId: "region-hcm",
-    };
-    expect(
-      isEligibleOrganizationManager(regionalManager, undefined, "region-hcm"),
-    ).toBe(true);
-    expect(
-      isEligibleOrganizationManager(regionalManager, "dept-ops", "nexasport"),
-    ).toBe(true);
-    expect(
-      isEligibleOrganizationManager(regionalManager, "store-hn", "region-hn"),
-    ).toBe(false);
+    expect(isOrganizationParentAllowed("DEPARTMENT", "STORE")).toBe(false);
+    expect(isOrganizationParentRequired("UNCLASSIFIED")).toBe(false);
   });
 });

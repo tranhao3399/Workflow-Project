@@ -1,7 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
-
-export type SystemSettingDocument = HydratedDocument<SystemSetting>;
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 export interface GeneralSystemSettings {
   companyName: string;

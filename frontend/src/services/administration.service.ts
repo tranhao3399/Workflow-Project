@@ -101,14 +101,6 @@ export async function resetUserPassword(userId: string, newPassword: string): Pr
   }).then((response) => response.data)
 }
 
-export async function linkUserEmployee(userId: string, employeeId: string): Promise<User> {
-  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}/employee`, { method: 'PATCH', body: JSON.stringify({ employeeId }) }).then((response) => response.data)
-}
-
-export async function unlinkUserEmployee(userId: string): Promise<User> {
-  return apiClient<ApiDataResponse<User>>(`/users/${encodeURIComponent(userId)}/employee`, { method: 'DELETE' }).then((response) => response.data)
-}
-
 export async function getActiveUserRoles(): Promise<UserRoleOption[]> {
   const roles = await apiClient<Array<{ id: string; _id?: string; key: UserRole; name: string; isActive: boolean }>>('/roles?active=true')
   return roles.map((role) => ({ id: role.id ?? role._id ?? '', key: role.key, name: role.name, isActive: role.isActive }))

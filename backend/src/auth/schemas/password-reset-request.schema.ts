@@ -1,7 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
-
-export type PasswordResetRequestDocument = HydratedDocument<PasswordResetRequest>;
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 export const passwordResetStatuses = ['PENDING', 'VERIFIED', 'USED', 'INVALIDATED'] as const;
 export type PasswordResetStatus = (typeof passwordResetStatuses)[number];

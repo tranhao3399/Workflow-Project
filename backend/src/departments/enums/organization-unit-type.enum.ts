@@ -8,5 +8,3 @@ export enum OrganizationUnitType {
   FUNCTIONAL = 'FUNCTIONAL',
   UNCLASSIFIED = 'UNCLASSIFIED',
 }
-
-export const ORGANIZATION_UNIT_TYPES = Object.values(OrganizationUnitType);

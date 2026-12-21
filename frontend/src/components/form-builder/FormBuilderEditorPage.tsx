@@ -795,6 +795,7 @@ export function FormBuilderEditorPage({
   }, [isMoreMenuOpen]);
 
   function changeDraft(patch: Partial<FormDraft>) {
+    if (isSaving) return;
     setDraft((current) => ({ ...current, ...patch }));
     setServerIssues([]);
     setGeneralError('');
@@ -914,7 +915,7 @@ export function FormBuilderEditorPage({
   }
 
   function beginDrag(event: DragEvent<HTMLElement>, source: DragSource) {
-    if (!isEditable) return;
+    if (!isEditable || isSaving) return;
     dragSourceRef.current = source;
     if (dragFrameRef.current !== null) {
       window.cancelAnimationFrame(dragFrameRef.current);
@@ -944,7 +945,7 @@ export function FormBuilderEditorPage({
   }
 
   function commitDrop(event: DragEvent<HTMLElement>, target: CanvasDropTarget) {
-    if (!isEditable) return;
+    if (!isEditable || isSaving) return;
     event.preventDefault();
     event.stopPropagation();
     const resolved =
@@ -1471,7 +1472,7 @@ export function FormBuilderEditorPage({
         </p>
       )}
 
-      <SurfaceCard className="form-builder-info-card">
+      <SurfaceCard className="form-builder-info-card" inert={isSaving} aria-busy={isSaving}>
         <div
           className={`form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}
         >
@@ -1510,7 +1511,7 @@ export function FormBuilderEditorPage({
                 data-form-property="code"
                 placeholder="VD: DON_NGHI_PHEP"
                 value={draft.code}
-                disabled={!isEditable}
+                disabled={!isEditable || isSaving}
                 maxLength={80}
                 aria-invalid={Boolean(codeError)}
                 onValueChange={(value) => changeDraft({ code: value })}
@@ -1527,7 +1528,7 @@ export function FormBuilderEditorPage({
                 data-form-property="name"
                 placeholder="VD: Đơn xin nghỉ phép"
                 value={draft.name}
-                disabled={!isEditable}
+                disabled={!isEditable || isSaving}
                 maxLength={160}
                 aria-invalid={Boolean(nameError)}
                 onChange={(event) => changeDraft({ name: event.target.value })}
@@ -1559,7 +1560,7 @@ export function FormBuilderEditorPage({
               <FilterSelect
                 ariaLabel="Nhóm biểu mẫu"
                 placeholder="Chọn nhóm biểu mẫu"
-                disabled={!isEditable}
+                disabled={!isEditable || isSaving}
                 invalid={Boolean(groupError)}
                 menuPortal
                 menuPlacement="auto"
@@ -1583,7 +1584,7 @@ export function FormBuilderEditorPage({
                 ref={descriptionTextareaRef}
                 placeholder="Mục đích hoặc phạm vi áp dụng của biểu mẫu"
                 value={draft.description}
-                disabled={!isEditable}
+                disabled={!isEditable || isSaving}
                 rows={2}
                 maxLength={2000}
                 onChange={(event) =>
@@ -1595,7 +1596,7 @@ export function FormBuilderEditorPage({
         )}
       </SurfaceCard>
 
-      <SurfaceCard className="form-builder-scope-card">
+      <SurfaceCard className="form-builder-scope-card" inert={isSaving} aria-busy={isSaving}>
         <div
           className="form-builder-access-section"
           data-form-property="settings.accessScope"
@@ -1635,7 +1636,7 @@ export function FormBuilderEditorPage({
                   type="button"
                   role="radio"
                   aria-checked={isAllScope}
-                  disabled={!isEditable}
+                  disabled={!isEditable || isSaving}
                   className={`form-builder-access-mode-btn${isAllScope ? ' is-active' : ''}`}
                   onClick={() => setAccessScopeMode('ALL')}
                 >
@@ -1645,7 +1646,7 @@ export function FormBuilderEditorPage({
                   type="button"
                   role="radio"
                   aria-checked={!isAllScope}
-                  disabled={!isEditable}
+                  disabled={!isEditable || isSaving}
                   className={`form-builder-access-mode-btn${!isAllScope ? ' is-active' : ''}`}
                   onClick={() => setAccessScopeMode('RESTRICTED')}
                 >
@@ -1701,7 +1702,7 @@ export function FormBuilderEditorPage({
                     <input
                       type="text"
                       value={deptSearch}
-                      disabled={!isEditable}
+                      disabled={!isEditable || isSaving}
                       placeholder="Tìm phòng ban, đơn vị..."
                       aria-label="Tìm phòng ban hoặc đơn vị"
                       onChange={(event) => setDeptSearch(event.target.value)}
@@ -1793,7 +1794,7 @@ export function FormBuilderEditorPage({
                               <ScopeTreeCheckbox
                                 checked={checkState.checked}
                                 indeterminate={checkState.indeterminate}
-                                disabled={!isEditable}
+                                disabled={!isEditable || isSaving}
                                 onChange={() =>
                                   toggleAllowedDepartmentId(department.id)
                                 }
@@ -1901,7 +1902,7 @@ export function FormBuilderEditorPage({
                             <input
                               type="checkbox"
                               checked={checked}
-                              disabled={!isEditable}
+                              disabled={!isEditable || isSaving}
                               onChange={() => toggleAllowedPositionCode(position.code)}
                             />
                             <span className="form-builder-access-option-label">
@@ -1927,7 +1928,7 @@ export function FormBuilderEditorPage({
         </div>
       </SurfaceCard>
 
-      <SurfaceCard className="form-builder-editor-card">
+      <SurfaceCard className="form-builder-editor-card" inert={isSaving} aria-busy={isSaving}>
         <div className="form-builder-editor-toolbar">
           <div
             className="form-builder-view-switch"
@@ -1987,7 +1988,7 @@ export function FormBuilderEditorPage({
                           <button
                             type="button"
                             key={type}
-                            disabled={!isEditable}
+                            disabled={!isEditable || isSaving}
                             draggable={isEditable}
                             title="Bấm để thêm hoặc kéo thả vào vị trí trên phiếu"
                             onDragStart={(event) =>
@@ -2021,7 +2022,7 @@ export function FormBuilderEditorPage({
                         <button
                           type="button"
                           key={preset.presetKey}
-                          disabled={!isEditable}
+                          disabled={!isEditable || isSaving}
                           draggable={isEditable}
                           title="Bấm để thêm hoặc kéo thả trường tự động điền vào phiếu"
                           onDragStart={(event) =>
@@ -2110,7 +2111,7 @@ export function FormBuilderEditorPage({
                           : ''
                       }`}
                       type="button"
-                      disabled={!isEditable}
+                      disabled={!isEditable || isSaving}
                       onClick={() => addField('TEXT')}
                     >
                       {dropIndicator?.kind === 'SHEET_END'
@@ -2525,7 +2526,7 @@ export function FormBuilderEditorPage({
                     fieldIndex={selectedIndex}
                     allFields={draft.fields}
                     issues={propertyIssues}
-                    disabled={!isEditable}
+                    disabled={!isEditable || isSaving}
                     systemField={isSystemRequestField(selectedField)}
                     onChange={(field) => updateField(selectedIndex, field)}
                   />

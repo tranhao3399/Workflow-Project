@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from './DataStates'
-import { RequestStatusBadge } from './StatusBadge'
+import { ApprovalTaskStatusBadge, RequestStatusBadge } from './StatusBadge'
 import { SurfaceCard } from './ui/SurfaceCard'
 import type {
   DashboardData,
@@ -183,7 +183,7 @@ export function OverviewDashboard({
           value: wf.overdueSlaRequests,
           tone: wf.overdueSlaRequests > 0 ? 'danger' : 'neutral',
           target: 'request-monitoring',
-          filter: { status: 'IN_PROGRESS' },
+          filter: { status: 'IN_PROGRESS', overdue: 'true' },
         },
       )
     }
@@ -321,12 +321,9 @@ export function OverviewDashboard({
               title={hasApprovalScope ? 'Công việc của tôi' : 'Phiếu của tôi'}
               action={<div className="dashboard-main-actions">
                 {hasApprovalScope && (
-                  <div className="dashboard-work-tabs">
-                    <div className="dashboard-card-tabs" role="tablist" aria-label="Công việc của tôi">
-                      <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ tôi duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
-                      <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>
-                    </div>
-                    <button type="button" className={`dashboard-overdue-filter${(overdueMetric?.value ?? 0) > 0 ? ' has-overdue' : ''}`} aria-pressed={activeWorkTab === 'APPROVALS' && overdueOnly} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly((current) => activeWorkTab === 'APPROVALS' ? !current : true) }}>{overdueMetric?.value ?? 0} quá hạn</button>
+                  <div className="dashboard-card-tabs" role="tablist" aria-label="Công việc của tôi">
+                    <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ tôi duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
+                    <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>
                   </div>
                 )}
                 {canNavigateTo(activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests') && (
@@ -343,6 +340,10 @@ export function OverviewDashboard({
                 )}
               </div>}
             />
+            {activeWorkTab === 'APPROVALS' && <div className="dashboard-approval-filters" role="group" aria-label="Lọc danh sách chờ duyệt">
+              <span>Hạn xử lý</span>
+              <button type="button" className="dashboard-overdue-filter" aria-pressed={overdueOnly} onClick={() => setOverdueOnly((current) => !current)}>Chỉ xem quá hạn <span className="dashboard-tab-count">{overdueMetric?.value ?? 0}</span></button>
+            </div>}
             {activeWorkTab === 'REQUESTS' && <div className="dashboard-request-filters" role="group" aria-label="Lọc phiếu của tôi">
               <button type="button" aria-pressed={requestStatus === 'ALL'} onClick={() => setRequestStatus('ALL')}>Tất cả</button>
               {requestFilters.filter((filter) => data.metrics.some((metric) => metric.key === filter.key)).map((filter) => <button type="button" key={filter.status} aria-pressed={requestStatus === filter.status} onClick={() => setRequestStatus(filter.status)}>{filter.label} <span>{data.metrics.find((metric) => metric.key === filter.key)?.value ?? 0}</span></button>)}
@@ -355,9 +356,7 @@ export function OverviewDashboard({
                 </span>
                 <span className="dashboard-row-meta dashboard-approval-meta">
                   <span className="dashboard-deadline-copy">
-                    {task.isOverdue
-                      ? <span className="dashboard-overdue-badge">Quá hạn</span>
-                      : <span className="dashboard-approval-state">Chờ duyệt</span>}
+                    <ApprovalTaskStatusBadge status="PENDING" isOverdue={task.isOverdue} label="Chờ duyệt" />
                     {task.dueAt
                       ? <time dateTime={task.dueAt} aria-label={`Hạn duyệt ${formatDateTime(task.dueAt)}`}>{formatDateTime(task.dueAt, 'date-first', ' · ')}</time>
                       : <span>Không đặt hạn</span>}
@@ -455,7 +454,7 @@ export function OverviewDashboard({
                     className="dashboard-action-row"
                     type="button"
                     key={event.id}
-                    onClick={() => navigateToKey('audit-logs')}
+                    onClick={() => navigateToKey('audit-logs', { auditLogId: event.id })}
                   >
                     <span className={isFailed ? 'dashboard-security-icon' : 'dashboard-governance-icon'}>
                       {isFailed

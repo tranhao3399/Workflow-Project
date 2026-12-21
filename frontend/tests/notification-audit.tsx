@@ -116,7 +116,7 @@ async function verifySettingsAudit() {
   check(document.querySelector('.audit-log-detail-panel')?.textContent?.includes('Mật khẩu không chính xác.'), 'Missing specific failed login reason')
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.audit-log-detail-toggle')[2].click())
   await settle()
-  check(document.querySelector('.audit-log-detail-panel')?.textContent?.includes('Nhật ký này chưa ghi nhận lý do cụ thể.'), 'Old failed logs must explicitly state the missing reason')
+  check(document.querySelector('.audit-log-detail-panel')?.textContent?.includes('Bản ghi này không lưu nguyên nhân thất bại.'), 'Old failed logs must explicitly state the missing reason')
 }
 void verifyNotifications().then(verifySettingsAudit).then(() => {
   const result = document.getElementById('result')!

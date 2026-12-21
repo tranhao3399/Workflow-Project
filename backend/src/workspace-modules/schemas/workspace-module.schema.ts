@@ -1,8 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument } from 'mongoose';
 import { WorkspaceModuleGroup } from '../enums/workspace-module-group.enum.js';
-
-export type WorkspaceModuleDocument = HydratedDocument<WorkspaceModule>;
 
 @Schema({ collection: 'workspace_modules', timestamps: true })
 export class WorkspaceModule {

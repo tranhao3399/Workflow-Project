@@ -105,6 +105,12 @@ export const requestStatusGroups = [
 export type RequestStatusGroup = (typeof requestStatusGroups)[number];
 
 export class ListRequestsDto {
+  @ApiPropertyOptional({ description: 'Chỉ lấy phiếu đang xử lý có công việc chờ phê duyệt đã quá hạn.', type: Boolean })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean({ message: 'Bộ lọc quá hạn phải là true hoặc false.' })
+  overdue?: boolean;
+
   @ApiPropertyOptional({ description: 'Tìm theo số phiếu hoặc tiêu đề.', maxLength: 100 })
   @IsOptional()
   @Transform(trim)

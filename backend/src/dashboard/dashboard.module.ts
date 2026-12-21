@@ -13,7 +13,6 @@ import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { Role, RoleSchema } from '../roles/schemas/role.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 import { WorkflowDefinition, WorkflowDefinitionSchema } from '../workflow-definitions/schemas/workflow-definition.schema.js';
-import { WorkspaceModule, WorkspaceModuleSchema } from '../workspace-modules/schemas/workspace-module.schema.js';
 import { DashboardController } from './dashboard.controller.js';
 import { DashboardService } from './dashboard.service.js';
 
@@ -33,7 +32,6 @@ import { DashboardService } from './dashboard.service.js';
       { name: Role.name, schema: RoleSchema },
       { name: WorkflowDefinition.name, schema: WorkflowDefinitionSchema },
       { name: AuditLog.name, schema: AuditLogSchema },
-      { name: WorkspaceModule.name, schema: WorkspaceModuleSchema },
     ]),
   ],
   controllers: [DashboardController],

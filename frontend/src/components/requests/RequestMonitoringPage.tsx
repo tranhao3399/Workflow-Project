@@ -55,6 +55,7 @@ function readInitialMonitoringState() {
       : ''
   const dateFrom = params.get('dateFrom') ?? ''
   const dateTo = params.get('dateTo') ?? ''
+  const overdue = params.get('overdue') === 'true'
   const parsedPage = Number.parseInt(params.get('page') ?? '1', 10)
   const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
   const parsedLimit = Number.parseInt(params.get('limit') ?? '10', 10)
@@ -68,11 +69,12 @@ function readInitialMonitoringState() {
     status,
     dateFrom,
     dateTo,
+    overdue,
     page,
     limit,
     sort,
     hasUserSorted: sort !== DEFAULT_SORT,
-    isFilterOpen: Boolean(departmentId || status || dateFrom || dateTo),
+    isFilterOpen: Boolean(departmentId || status || dateFrom || dateTo || overdue),
   }
 }
 
@@ -124,10 +126,11 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
   const [status, setStatus] = useState(initialState.status)
   const [dateFrom, setDateFrom] = useState(initialState.dateFrom)
   const [dateTo, setDateTo] = useState(initialState.dateTo)
+  const [overdue, setOverdue] = useState(initialState.overdue)
   const [sort, setSort] = useState(initialState.sort)
   const [hasUserSorted, setHasUserSorted] = useState(initialState.hasUserSorted)
   const [isFilterOpen, setIsFilterOpen] = useState(initialState.isFilterOpen)
-  const [openSelect, setOpenSelect] = useState<'department' | 'status' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'department' | 'status' | 'deadline' | null>(null)
   const [page, setPage] = useState(initialState.page)
   const [limit, setLimit] = useState(initialState.limit)
   const [total, setTotal] = useState(0)
@@ -180,6 +183,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
     if (search) params.set('search', search)
     if (departmentId) params.set('departmentId', departmentId)
     if (status) params.set('status', status)
+    if (overdue) params.set('overdue', 'true')
     if (dateFrom) params.set('dateFrom', dateFrom)
     if (dateTo) params.set('dateTo', dateTo)
     if (page > 1) params.set('page', String(page))
@@ -189,7 +193,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.replaceState(null, '', nextPath)
     }
-  }, [dateFrom, dateTo, departmentId, hasUserSorted, limit, page, search, sort, status])
+  }, [dateFrom, dateTo, departmentId, hasUserSorted, limit, overdue, page, search, sort, status])
 
   const load = useCallback(async () => {
     const [rawSortBy, rawSortOrder] = sort.split(':')
@@ -206,6 +210,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
         search: search || undefined,
         departmentId: departmentId || undefined,
         status: status ? (status as RequestStatus) : undefined,
+        overdue: overdue || undefined,
         dateFrom: toFilterDateIso(dateFrom, 'start'),
         dateTo: toFilterDateIso(dateTo, 'end'),
         sortBy,
@@ -228,7 +233,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
         setIsRefreshing(false)
       }
     }
-  }, [dateFrom, dateTo, departmentId, limit, page, search, sort, status])
+  }, [dateFrom, dateTo, departmentId, limit, overdue, page, search, sort, status])
 
   // Data fetching intentionally synchronizes request monitoring with server-side scope and filters.
   // oxlint-disable-next-line react/set-state-in-effect
@@ -258,6 +263,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
   function resetFilters() {
     setDepartmentId('')
     setStatus('')
+    setOverdue(false)
     setDateFrom('')
     setDateTo('')
     setOpenSelect(null)
@@ -284,6 +290,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
   }
 
   const activeFilterCount = Number(departmentId !== '')
+    + Number(overdue)
     + Number(status !== '')
     + Number(dateFrom !== '')
     + Number(dateTo !== '')
@@ -389,6 +396,17 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     value={dateTo}
                     minDate={dateFrom}
                     onChange={(value) => { setDateTo(value ?? ''); setPage(1); setIsLoading(true) }}
+                  />
+                </label>
+                <label>
+                  <span>Hạn xử lý</span>
+                  <FilterSelect
+                    ariaLabel="Lọc hạn xử lý"
+                    value={overdue ? 'overdue' : ''}
+                    options={[{ value: '', label: 'Tất cả' }, { value: 'overdue', label: 'Quá hạn' }]}
+                    isOpen={openSelect === 'deadline'}
+                    onOpenChange={(open) => setOpenSelect(open ? 'deadline' : null)}
+                    onChange={(value) => { setOverdue(value === 'overdue'); setPage(1); setIsLoading(true) }}
                   />
                 </label>
               </div>

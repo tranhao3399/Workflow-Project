@@ -2,85 +2,63 @@ import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import { ApprovalSlaReminderService } from './approval-sla-reminder.service.js';
 
-function createTaskQuery(tasks: unknown[]) {
-  const exec = vi.fn().mockResolvedValue(tasks);
-  const lean = vi.fn().mockReturnValue({ exec });
-  const limit = vi.fn().mockReturnValue({ lean });
-  const sort = vi.fn().mockReturnValue({ limit });
-  return { sort, limit, lean, exec };
+function query<T>(value: T) {
+  return { select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+    session: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(), exec: vi.fn().mockResolvedValue(value) };
 }
-
-function createRequestQuery(requests: unknown[]) {
-  const exec = vi.fn().mockResolvedValue(requests);
-  const lean = vi.fn().mockReturnValue({ exec });
-  const select = vi.fn().mockReturnValue({ lean });
-  return { select, lean, exec };
+function fixture() {
+  const task = { _id: new Types.ObjectId(), requestId: new Types.ObjectId(), assigneeUserId: new Types.ObjectId(),
+    stepKey: 'APPROVAL', stepNameSnapshot: 'Approval', stepRunNo: 1, dueAt: new Date(Date.now() - 60_000), status: 'PENDING' };
+  const candidates = query([task]);
+  const current = query<typeof task | null>(task);
+  const claim = query({ modifiedCount: 1 });
+  const tasks = { find: vi.fn().mockReturnValue(candidates), findOne: vi.fn().mockReturnValue(current), updateOne: vi.fn().mockReturnValue(claim) };
+  const requests = { findOne: vi.fn().mockReturnValue(query({ requestNo: 'REQ-001', title: 'Review' })) };
+  const notifications = { createPersonal: vi.fn().mockResolvedValue({}), deliverPendingSlaEmails: vi.fn().mockResolvedValue(undefined) };
+  const session = { withTransaction: vi.fn(async (work: () => Promise<boolean>) => work()), endSession: vi.fn() };
+  const connection = { startSession: vi.fn().mockResolvedValue(session) };
+  const service = new ApprovalSlaReminderService(tasks as never, requests as never, notifications as never, connection as never);
+  return { service, task, tasks, current, claim, candidates, notifications, session, requests };
 }
 
 describe('ApprovalSlaReminderService', () => {
-  it('gửi thông báo quá hạn nhưng không thay đổi trạng thái công việc hoặc phiếu', async () => {
-    const taskId = new Types.ObjectId();
-    const requestId = new Types.ObjectId();
-    const assigneeUserId = new Types.ObjectId();
-    const dueAt = new Date(Date.now() - 60_000);
-    const task = {
-      _id: taskId,
-      requestId,
-      assigneeUserId,
-      stepKey: 'MANAGER_APPROVAL',
-      stepNameSnapshot: 'Quản lý trực tiếp phê duyệt',
-      stepRunNo: 1,
-      dueAt,
-      status: 'PENDING',
-    };
-    const taskQuery = createTaskQuery([task]);
-    const updateExec = vi.fn().mockResolvedValue({ modifiedCount: 1 });
-    const updateOne = vi.fn().mockReturnValue({ exec: updateExec });
-    const requestQuery = createRequestQuery([{ _id: requestId, requestNo: 'REQ-001' }]);
-    const createPersonal = vi.fn().mockResolvedValue({});
-    const service = new ApprovalSlaReminderService(
-      { find: vi.fn().mockReturnValue(taskQuery), updateOne } as never,
-      { find: vi.fn().mockReturnValue(requestQuery) } as never,
-      { createPersonal } as never,
-    );
-
-    await expect(service.notifyOverdueTasks()).resolves.toBe(1);
-
-    expect(createPersonal).toHaveBeenCalledWith(expect.objectContaining({
-      recipientUserId: assigneeUserId,
-      type: 'SLA',
-      dedupeKey: `APPROVAL_TASK:${taskId.toString()}:SLA_OVERDUE`,
-      data: expect.objectContaining({ requestId: requestId.toString(), requestNo: 'REQ-001' }),
-    }));
-    expect(updateOne).toHaveBeenCalledWith(
-      expect.objectContaining({ _id: taskId, status: 'PENDING' }),
-      { $set: { slaReminderSentAt: expect.any(Date) } },
-    );
-    expect(updateOne.mock.calls[0][1]).not.toHaveProperty('$set.status');
+  it('given a current overdue task, when scanned, then claim it and create its reminder in one transaction without changing business status', async () => {
+    const f = fixture();
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(1);
+    expect(f.tasks.updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: f.task._id, status: 'PENDING' }), {
+      $set: { slaReminderSentAt: expect.any(Date) }, $inc: { __v: 1 },
+    });
+    expect(f.claim.session).toHaveBeenCalledWith(f.session);
+    expect(f.notifications.createPersonal).toHaveBeenCalledWith(expect.objectContaining({ type: 'SLA', recipientUserId: f.task.assigneeUserId }), f.session);
+    expect(f.notifications.deliverPendingSlaEmails).toHaveBeenCalledOnce();
+    expect(f.session.endSession).toHaveBeenCalledOnce();
   });
-
-  it('giữ nguyên công việc để lần quét sau thử lại khi gửi thông báo thất bại', async () => {
-    const taskId = new Types.ObjectId();
-    const requestId = new Types.ObjectId();
-    const taskQuery = createTaskQuery([{
-      _id: taskId,
-      requestId,
-      assigneeUserId: new Types.ObjectId(),
-      stepKey: 'APPROVAL',
-      stepNameSnapshot: 'Phê duyệt',
-      stepRunNo: 1,
-      dueAt: new Date(Date.now() - 60_000),
-      status: 'PENDING',
-    }]);
-    const updateOne = vi.fn();
-    const requestQuery = createRequestQuery([{ _id: requestId, requestNo: 'REQ-002' }]);
-    const service = new ApprovalSlaReminderService(
-      { find: vi.fn().mockReturnValue(taskQuery), updateOne } as never,
-      { find: vi.fn().mockReturnValue(requestQuery) } as never,
-      { createPersonal: vi.fn().mockRejectedValue(new Error('Không gửi được thông báo')) } as never,
-    );
-
-    await expect(service.notifyOverdueTasks()).resolves.toBe(0);
-    expect(updateOne).not.toHaveBeenCalled();
+  it('given a task completed after scanning, when read inside the transaction, then create no stale notification', async () => {
+    const f = fixture();
+    f.current.exec.mockResolvedValue(null);
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(0);
+    expect(f.tasks.updateOne).not.toHaveBeenCalled();
+    expect(f.notifications.createPersonal).not.toHaveBeenCalled();
+  });
+  it('given a competing scanner claimed the task, when the conditional write fails, then create no duplicate', async () => {
+    const f = fixture();
+    f.claim.exec.mockResolvedValue({ modifiedCount: 0 });
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(0);
+    expect(f.notifications.createPersonal).not.toHaveBeenCalled();
+  });
+  it('given reminder creation fails, when scanned, then abort the transaction and end its session', async () => {
+    const f = fixture();
+    f.notifications.createPersonal.mockRejectedValue(new Error('Simulated failure'));
+    vi.spyOn(f.service['logger'], 'error').mockImplementation(() => undefined);
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(0);
+    await expect(f.session.withTransaction.mock.results[0].value).rejects.toThrow('Simulated failure');
+    expect(f.session.endSession).toHaveBeenCalledOnce();
+  });
+  it('given every in-app reminder already exists, when scanning after restart, then still process pending email', async () => {
+    const f = fixture();
+    f.candidates.exec.mockResolvedValue([]);
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(0);
+    expect(f.notifications.deliverPendingSlaEmails).toHaveBeenCalledOnce();
+    expect(f.session.withTransaction).not.toHaveBeenCalled();
   });
 });

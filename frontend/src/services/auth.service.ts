@@ -7,7 +7,7 @@ export async function login(input: LoginInput): Promise<AuthUser> {
   const payload = await apiClient<ApiDataResponse<LoginResponse> | LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify(input) })
   const result = 'data' in payload ? payload.data : payload
   if (!result.accessToken || !result.accessTokenExpiresAt || !result.sessionExpiresAt || !result.user) throw new Error('Phản hồi đăng nhập không hợp lệ.')
-  setAuthSession(result.accessToken, result.accessTokenExpiresAt, result.sessionExpiresAt)
+  setAuthSession(result.accessToken, result.sessionExpiresAt)
   resetSessionExpiryNotice()
   return result.user
 }

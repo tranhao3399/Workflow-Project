@@ -1,11 +1,10 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
+import { Schema as MongooseSchema, Types } from 'mongoose';
 
 export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM'] as const;
 export type NotificationType = (typeof notificationTypes)[number];
 export const notificationTargetTypes = ['PERSONAL', 'BROADCAST'] as const;
 export type NotificationTargetType = (typeof notificationTargetTypes)[number];
-export type NotificationDocument = HydratedDocument<Notification>;
 
 @Schema({ _id: false })
 export class NotificationResource {
@@ -17,6 +16,19 @@ export class NotificationResource {
 }
 
 export const NotificationResourceSchema = SchemaFactory.createForClass(NotificationResource);
+
+@Schema({ _id: false })
+export class NotificationEmailDelivery {
+  @Prop({ type: String, enum: ['PENDING', 'SENDING', 'SENT', 'SKIPPED'], required: true })
+  status: 'PENDING' | 'SENDING' | 'SENT' | 'SKIPPED';
+
+  @Prop({ type: Number, default: 0 }) attempts: number;
+  @Prop() nextAttemptAt?: Date;
+  @Prop() lockedUntil?: Date;
+  @Prop() attemptId?: string;
+  @Prop() completedAt?: Date;
+}
+export const NotificationEmailDeliverySchema = SchemaFactory.createForClass(NotificationEmailDelivery);
 
 @Schema({ timestamps: true, collection: 'notifications' })
 export class Notification {
@@ -59,11 +71,16 @@ export class Notification {
   @Prop({ required: false, trim: true, maxlength: 160 })
   dedupeKey?: string;
 
+  // Durable SLA email outbox. Kept private by the notification response mapper.
+  @Prop({ type: NotificationEmailDeliverySchema, required: false })
+  emailDelivery?: NotificationEmailDelivery;
+
   createdAt: Date;
   updatedAt: Date;
 }
 
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
+NotificationSchema.index({ type: 1, 'emailDelivery.status': 1, 'emailDelivery.nextAttemptAt': 1, 'emailDelivery.lockedUntil': 1 });
 NotificationSchema.pre('validate', function validateTarget() {
   if (this.targetType === 'PERSONAL' && !this.recipientUserId) throw new Error('Personal notification requires recipientUserId');
   if (this.targetType === 'BROADCAST') this.recipientUserId = undefined;

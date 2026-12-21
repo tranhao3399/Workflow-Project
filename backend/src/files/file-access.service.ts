@@ -73,11 +73,6 @@ export class FileAccessService {
     return request as unknown as RequestAccessRecord;
   }
 
-  async requireFileEditAccess(file: FileOwnerReference, userId: string): Promise<RequestAccessRecord> {
-    const requestId = await this.resolveRequestId(file);
-    return this.requireEditableRequest(requestId, userId);
-  }
-
   private async resolveRequestId(file: FileOwnerReference): Promise<Types.ObjectId> {
     if (!file.ownerId || !file.ownerType) throw new NotFoundException('Tệp chưa được gắn với nghiệp vụ hợp lệ.');
     if (file.ownerType === 'REQUEST') return file.ownerId;

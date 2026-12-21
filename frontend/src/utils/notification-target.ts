@@ -6,8 +6,6 @@ export interface NotificationTarget {
   taskId?: string
 }
 
-export type NotificationSemanticTone = 'info' | 'warning' | 'success' | 'danger' | 'workflow' | 'neutral'
-
 const TYPE_LABELS: Record<NotificationType, string> = {
   APPROVAL: 'Phê duyệt',
   REVISION: 'Bổ sung',
@@ -24,37 +22,6 @@ export function notificationTypeLabel(type: NotificationType): string {
 function dataString(data: Record<string, unknown> | undefined, key: string): string | undefined {
   const value = data?.[key]
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
-}
-
-export function notificationSemanticTone(
-  notification: Pick<SystemNotification, 'type' | 'data'>,
-): NotificationSemanticTone {
-  if (notification.type === 'APPROVAL') {
-    return 'info'
-  }
-  if (notification.type === 'WORKFLOW') {
-    return 'workflow'
-  }
-  if (notification.type === 'REVISION' || notification.type === 'SLA') {
-    return 'warning'
-  }
-  if (notification.type === 'DECISION') {
-    const result = dataString(notification.data, 'result')?.toUpperCase()
-    if (result === 'REJECTED') {
-      return 'danger'
-    }
-    if (result === 'REVISION_REQUESTED') {
-      return 'warning'
-    }
-    return 'success'
-  }
-  if (notification.type === 'SYSTEM') {
-    const action = dataString(notification.data, 'action')?.toUpperCase()
-    if (action === 'CANCELLED' || action === 'VOIDED') {
-      return 'danger'
-    }
-  }
-  return 'neutral'
 }
 
 function safeInternalPath(link: string | undefined): string | undefined {

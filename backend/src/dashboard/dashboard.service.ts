@@ -27,7 +27,6 @@ import {
   type FormAccessActorProfile,
 } from '../requests/form-access-scope.helper.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
-import { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
 import type { DashboardRequestStatus, DashboardView } from './dto/dashboard-query.dto.js';
 
 type DashboardTone = 'neutral' | 'warning' | 'success' | 'danger';
@@ -113,7 +112,6 @@ export class DashboardService {
     @InjectModel(FormDefinition.name) private readonly forms: Model<FormDefinition>,
     @InjectModel(WorkflowDefinition.name) private readonly workflows: Model<WorkflowDefinition>,
     @InjectModel(AuditLog.name) private readonly auditLogs: Model<AuditLog>,
-    @InjectModel(WorkspaceModule.name) private readonly workspaceModules: Model<WorkspaceModule>,
     private readonly organizationScope: OrganizationScopeService,
     @Optional() @InjectModel(Role.name) private readonly roles?: Model<Role>,
   ) {}
@@ -132,7 +130,9 @@ export class DashboardService {
       throw new ForbiddenException('Bạn không có quyền xem góc nhìn dashboard này.');
     }
 
-    const linkedEmployee = user.employeeId
+    const hasPersonalSection = activeView !== 'SYSTEM'
+      && (Boolean(user.employeeId) || availableViews.includes('MY_WORK'));
+    const linkedEmployee = hasPersonalSection && user.employeeId
       ? await this.employees
           .findById(user.employeeId)
           .select({ annualLeaveDays: 1, departmentId: 1, workUnitId: 1, positionId: 1 })
@@ -152,24 +152,14 @@ export class DashboardService {
         }
       : undefined;
 
-    const hasPersonalSection =
-      Boolean(user.employeeId) || availableViews.includes('MY_WORK');
-
     const [personal, governance] = await Promise.all([
       hasPersonalSection
         ? this.myWorkDashboard(user, permissions, actorScopeProfile, requestStatus)
         : Promise.resolve({
-            scopeLabel: 'Toàn hệ thống',
             metrics: [] as DashboardMetric[],
             recentRequests: [],
             approvalQueue: [],
             quickForms: [],
-            directReports: [],
-            directReportsTotal: 0,
-            recentEmployees: [],
-            recentAuditEvents: [],
-            workspaceModules: [],
-            analytics: [],
           }),
       this.governanceSections(user, permissions),
     ]);
@@ -184,16 +174,12 @@ export class DashboardService {
           ? { annualLeaveDays: linkedEmployee.annualLeaveDays }
           : {}),
       },
-      availableViews,
       activeView,
       hasPersonalSection,
       canCreateRequest: Boolean(user.employeeId),
       canApprove: Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION)),
       ...personal,
       ...governance,
-      recentEmployees: [],
-      workspaceModules: [],
-      analytics: [],
     };
   }
 
@@ -253,8 +239,6 @@ export class DashboardService {
       recentRequests,
       approvalRows,
       quickForms,
-      directReports,
-      directReportsTotal,
     ] = await Promise.all([
       canViewApprovals
         ? this.approvalTasks.countDocuments({ assigneeUserId: userObjectId, status: 'PENDING' }).exec()
@@ -285,18 +269,6 @@ export class DashboardService {
         ? this.pendingApprovalRows(userObjectId)
         : [],
       canViewOwnRequests ? this.quickForms(actorProfile) : [],
-      user.employeeId
-        ? this.employees
-            .find({ managerId: new Types.ObjectId(user.employeeId), isActive: true })
-            .select({ employeeCode: 1, fullName: 1, departmentId: 1, positionId: 1, employmentType: 1, isActive: 1 })
-            .sort({ fullName: 1 })
-            .limit(3)
-            .lean()
-            .exec()
-        : [],
-      user.employeeId
-        ? this.employees.countDocuments({ managerId: new Types.ObjectId(user.employeeId), isActive: true }).exec()
-        : 0,
     ]);
 
     const approvalRequestIds = approvalRows.map((task) => task.requestId);
@@ -389,7 +361,6 @@ export class DashboardService {
         ];
 
     return {
-      scopeLabel: 'Dữ liệu cá nhân',
       metrics,
       recentRequests: recentRequests.map((request) => (
         this.requestItem(request, recentProgress.get(request._id.toString()))
@@ -411,12 +382,6 @@ export class DashboardService {
         }];
       }),
       quickForms,
-      directReports: await this.employeeItems(directReports),
-      directReportsTotal,
-      recentEmployees: [],
-      recentAuditEvents: [],
-      workspaceModules: [],
-      analytics: [],
     };
   }
 
@@ -742,25 +707,4 @@ export class DashboardService {
     };
   }
 
-  private async employeeItems(employees: Array<Employee & { _id: Types.ObjectId }>) {
-    if (!employees.length) return [];
-    const departmentIds = [...new Set(employees.flatMap((employee) => [employee.departmentId?.toString(), employee.workUnitId?.toString()].filter((value): value is string => Boolean(value))))];
-    const positionIds = [...new Set(employees.map((employee) => employee.positionId?.toString()).filter((value): value is string => Boolean(value)))];
-    const [departments, positions] = await Promise.all([
-      this.departments.find({ _id: { $in: departmentIds } }).select({ name: 1 }).lean().exec(),
-      this.positions.find({ _id: { $in: positionIds } }).select({ name: 1 }).lean().exec(),
-    ]);
-    const departmentById = new Map(departments.map((department) => [department._id.toString(), department.name]));
-    const positionById = new Map(positions.map((position) => [position._id.toString(), position.name]));
-    return employees.map((employee) => ({
-      id: employee._id.toString(),
-      employeeCode: employee.employeeCode,
-      fullName: employee.fullName,
-      department: departmentById.get((employee.workUnitId ?? employee.departmentId).toString()) ?? 'Chưa xác định',
-      position: positionById.get(employee.positionId.toString()) ?? 'Chưa xác định',
-      employmentType: employee.employmentType,
-      isActive: employee.isActive,
-      hiredAt: employee.hiredAt,
-    }));
-  }
 }

@@ -1,8 +1,12 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsEnum, IsIn, IsInt, IsMongoId, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsDateString, IsEnum, IsIn, IsInt, IsMongoId, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { AuditOutcome } from '../enums/audit-outcome.enum.js';
 
 export class ListAuditLogsDto {
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId({ message: 'Mã nhật ký cần định vị không hợp lệ.' })
+  focusId?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(100)

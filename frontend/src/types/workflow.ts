@@ -378,12 +378,6 @@ export interface RequesterSnapshot {
   managerEmployeeId?: string
 }
 
-export interface RequestSnapshot {
-  requester: RequesterSnapshot
-  form?: FormDefinitionSnapshot
-  workflow?: WorkflowDefinitionSnapshot
-}
-
 export interface AvailableActions {
   canEdit: boolean
   canSubmit: boolean
@@ -487,8 +481,6 @@ export interface Request extends RequestSummary {
   definitionVersion: RequestDefinitionVersion
   availableActions: AvailableActions
 }
-
-export type WorkflowRequest = Request
 
 export interface AvailableFormDefinition {
   id: string
@@ -695,11 +687,6 @@ export interface PaginatedResponse<T> {
 
 export type SortDirection = 'asc' | 'desc'
 export interface PaginationFilter { page?: number; limit?: number }
-export interface Filter extends PaginationFilter {
-  search?: string
-  sortBy?: string
-  sortOrder?: SortDirection
-}
 
 export const formDefinitionSortFields = ['code', 'name', 'status', 'version', 'createdAt', 'updatedAt'] as const
 export type FormDefinitionSortField = (typeof formDefinitionSortFields)[number]
@@ -738,6 +725,7 @@ export const requestSortFields = ['requestNo', 'title', 'status', 'createdAt', '
 export type RequestSortField = (typeof requestSortFields)[number]
 export interface RequestFilter extends PaginationFilter {
   search?: string
+  overdue?: boolean
   status?: RequestStatus
   statusGroup?: 'DRAFT' | 'IN_PROGRESS' | 'REVISION_REQUESTED' | 'COMPLETED' | 'CANCELLED'
   formDefinitionId?: string

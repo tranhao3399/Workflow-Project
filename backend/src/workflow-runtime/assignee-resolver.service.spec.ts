@@ -300,7 +300,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     expect(departments.findOne).toHaveBeenCalledTimes(2);
   });
 
-  it('given multiple active users in a selected role including requester, when resolving with allowSelfApproval=false, then excludes requester and returns remaining assignees', async () => {
+  it.each(['ROLE', 'SPECIFIC_USER'] as const)('given a %s rule with linked, unlinked and inactive-employee accounts, when resolving, then only eligible linked users other than requester receive approval tasks', async (ruleType) => {
     const roleId = new Types.ObjectId();
     const deptId = new Types.ObjectId();
     const posId = new Types.ObjectId();
@@ -321,6 +321,8 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
           { _id: requesterUserId, employeeId: requesterEmployeeId, roleIds: [roleId], isActive: true },
           { _id: accountantUser1Id, employeeId: accountantEmployee1Id, roleIds: [roleId], isActive: true },
           { _id: accountantUser2Id, employeeId: accountantEmployee2Id, roleIds: [roleId], isActive: true },
+          { _id: new Types.ObjectId(), roleIds: [roleId], isActive: true },
+          { _id: new Types.ObjectId(), employeeId: new Types.ObjectId(), roleIds: [roleId], isActive: true },
         ]),
       ),
     };
@@ -353,7 +355,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
         requesterUserId,
         requesterSnapshot: { departmentId: deptId },
       } as never,
-      { type: 'ROLE', roleIds: [roleId], includeInactive: false },
+      { type: ruleType, roleIds: [roleId], userIds: [accountantUser1Id, accountantUser2Id], includeInactive: false },
       {} as never,
       { allowSelfApproval: false },
     );
