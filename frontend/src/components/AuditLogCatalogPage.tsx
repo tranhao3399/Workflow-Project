@@ -4,6 +4,7 @@ import { listAuditLogs } from '../services/audit-logs.service'
 import type { AuditLogQuery, AuditLogRecord, AuditModuleFilter, AuditOutcome } from '../types/audit-logs'
 import { auditFieldLabel, auditFieldValue, flattenAuditSnapshot, auditModuleLabel, auditObjectName, auditPerformerLabel, auditPermissionLabel, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
 import { formatDate, formatRole } from '../utils/formatters'
+import { definitionChangeDisplay } from '../utils/definition-change-display'
 import { ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
@@ -264,6 +265,11 @@ function displayValue(value: unknown): string {
 }
 
 function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChangeEntry[] {
+  if (mode === 'update' && ['FORM_DEFINITION', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE'].includes(log.resource.type)) {
+    return definitionChangeDisplay(log).rows.map(row => ({
+      kind: 'scalar', fieldKey: row.id, label: row.label, before: row.before, after: row.after,
+    }))
+  }
   const legacyPositionRemoval = log.action === 'DEPARTMENT.POSITIONS_DELETED' && !log.changes?.before
   const before = flattenAuditSnapshot(legacyPositionRemoval ? log.changes?.after ?? {} : log.changes?.before ?? {})
   const after = flattenAuditSnapshot(legacyPositionRemoval ? {} : log.changes?.after ?? {})
@@ -589,6 +595,9 @@ export function AuditLogCatalogPage() {
           const operationMode = auditOperationMode(log)
           const changes = changeEntries(log, operationMode)
           const businessDetails = businessMetadataEntries(log)
+          const definitionSummary = operationMode === 'update' && ['FORM_DEFINITION', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE'].includes(log.resource.type)
+            ? definitionChangeDisplay(log).summary
+            : ''
           const sentenceParts = formatAuditSentenceParts({
             action: log.action,
             resourceType: log.resource.type,
@@ -610,18 +619,18 @@ export function AuditLogCatalogPage() {
           const endpoint = log.context?.method && log.context.path ? `${log.context.method} ${log.context.path}` : 'Tác vụ nội bộ'
           const requestCopyKey = `${log._id}:requestId`
           const resourceCopyKey = `${log._id}:resourceId`
-          return <Fragment key={log._id}><tr id={`audit-log-${log._id}`} className={`audit-log-row${isExpanded ? ' is-expanded' : ''}${highlightedId === log._id ? ' is-highlighted' : ''}`}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p><div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
+          return <Fragment key={log._id}><tr id={`audit-log-${log._id}`} className={`audit-log-row${isExpanded ? ' is-expanded' : ''}${highlightedId === log._id ? ' is-highlighted' : ''}`}><td><strong>{formatDate(log.occurredAt)}</strong><small>{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p>{definitionSummary && <p className="audit-log-entry-summary">Thay đổi: {definitionSummary}</p>}<div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
             {isExpanded && <tr className="audit-log-detail-row"><td colSpan={5}><div className="audit-log-detail-panel">
               {hasBusinessSection && (
                 <div className="audit-log-change-list">
-                  <h3>{changeSectionTitle}</h3>
+                  <h3>{changeSectionTitle}{changes.length > 0 && <span className="audit-log-change-count">{changes.length} thay đổi</span>}</h3>
                   {businessDetails.map((detail) => (
                     <div className="audit-log-business-item" key={detail.label}>
                       <strong>{detail.label}</strong>
                       <span>{detail.value}</span>
                     </div>
                   ))}
-                  {changes.map((change) => (
+                  {changes.length > 0 && <div className="audit-log-change-scroll" role="region" aria-label="Dữ liệu thay đổi" tabIndex={0}>{changes.map((change) => (
                     change.kind === 'arrayDiff' ? (
                       <div className="audit-log-change-item is-array-diff" key={change.fieldKey}>
                         <strong>{change.label}</strong>
@@ -657,7 +666,7 @@ export function AuditLogCatalogPage() {
                         <span className={change.afterTone ? `is-tone-${change.afterTone}` : undefined}>{change.after}</span>
                       </div>
                     )
-                  ))}
+                  ))}</div>}
                 </div>
               )}
               <div className={hasBusinessSection ? 'audit-log-detail-meta has-divider' : 'audit-log-detail-meta'}>

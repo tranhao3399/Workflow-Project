@@ -11,6 +11,11 @@ const id = (value: number) => value.toString(16).padStart(24, '0')
 const check = (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
 const noop = () => undefined
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+const columns = Array.from({ length: 30 }, (_, i) => ({ key: `column_${i}`, label: `Cột ${i + 1}`, type: 'TEXT', required: false, order: i * 10 }))
+const department = { key: 'department', label: 'Phòng ban', type: 'TEXT', order: 10 }
+const date = { key: 'date', label: 'Ngày đề xuất', type: 'DATE', order: 20 }
+const priority = { key: 'priority', label: 'Mức độ ưu tiên', type: 'SELECT', order: 30 }
+const table = { key: 'items', label: 'Danh sách hạng mục', type: 'TABLE', order: 40, tableConfig: { columns } }
 const logs = Array.from({ length: 67 }, (_, index) => {
   const value = 67 - index
   return {
@@ -22,6 +27,15 @@ const logs = Array.from({ length: 67 }, (_, index) => {
       action: 'EMPLOYEE.UPDATED', actor: { fullName: 'Codex' },
       resource: { type: 'EMPLOYEE', code: `review-${value}@example.test`, name: 'Đỗ Khánh Dũng' },
       metadata: { source: 'authorized-atlas-maintenance', reason: 'Đồng bộ dữ liệu đã xác nhận', failureReason: '' },
+    } : {}),
+    ...(value === 16 ? {
+      action: 'FORM.UPDATED',
+      resource: { type: 'FORM_DEFINITION', code: `review-${value}@example.test`, name: 'Đề nghị mua sắm thiết bị' },
+      metadata: { changedDefinition: true, failureReason: '' },
+      changes: {
+        before: { fields: [department, date, priority, table] },
+        after: { fields: [{ ...date, order: 10 }, { ...department, order: 20 }, { ...table, order: 30, tableConfig: { columns: columns.map(column => ({ ...column, required: true })) } }] },
+      },
     } : {}),
   }
 })
@@ -91,6 +105,13 @@ async function enterSearch(value: string) {
   })
 }
 async function run() {
+  if (new URLSearchParams(location.search).get('view') === 'definition') {
+    history.replaceState(null, '', '/audit-logs?auditLogId=' + id(16))
+    await act(async () => root.render(<AuditLogCatalogPage />))
+    await waitFor(() => Boolean(row(16)?.classList.contains('is-expanded')))
+    await settle(2800)
+    return
+  }
   let navigationQuery: Record<string, string> | undefined
   await act(async () => root.render(<OverviewDashboard data={data} navigationItems={navigation} onNavigate={(_, query) => {
     navigationQuery = query
@@ -126,6 +147,15 @@ async function run() {
   check(performer?.querySelector('strong')?.textContent === '—', 'Maintenance details did not show an em dash')
   check(!details.textContent?.includes('Codex'), 'Maintenance details leaked the stored actor name')
   check(JSON.stringify(logs.find((log) => log._id === id(18))) === maintenanceOriginal, 'Presentation changed the stored event')
+  const definitionOriginal = JSON.stringify(logs.find(log => log._id === id(16)))
+  await act(async () => row(16)!.querySelector<HTMLButtonElement>('button')!.click())
+  const definitionDetails = row(16)!.nextElementSibling!
+  const definitionScroll = definitionDetails.querySelector<HTMLElement>('.audit-log-change-scroll')!
+  check(definitionScroll && definitionScroll.clientHeight <= 360 && definitionScroll.scrollHeight > definitionScroll.clientHeight, 'A large definition audit must use bounded scrolling')
+  check(definitionScroll.querySelectorAll('.audit-log-change-item').length === 32, 'Definition audit compared array indexes instead of stable field and column keys')
+  check(row(16)?.querySelector('.audit-log-entry-summary')?.textContent?.includes('Xóa 1 trường'), 'Audit row must summarize the actual definition changes')
+  check(!definitionScroll.textContent?.includes('Chưa cập nhật'), 'Missing definition properties must use a clear empty value instead of an unsaved-state label')
+  check(JSON.stringify(logs.find(log => log._id === id(16))) === definitionOriginal, 'Audit presentation mutated the stored snapshots')
   await act(async () => row(17)!.querySelector<HTMLButtonElement>('button')!.click())
 
   await clickText('Trước')

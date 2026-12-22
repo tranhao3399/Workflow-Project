@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../services/api-client'
 import { getDefinitionActivity, type DefinitionActivity, type DefinitionResourceType } from '../services/definition-activity.service'
-import { auditChangeDetails, auditValue, formatAuditSentence } from '../utils/audit-display'
+import { formatAuditSentence } from '../utils/audit-display'
+import { definitionChangeDisplay } from '../utils/definition-change-display'
 import { formatDateTime } from '../utils/formatters'
-import { workflowStatusLabel } from '../utils/workflow-status'
 import { SurfaceCard } from './ui/SurfaceCard'
 
 interface DefinitionChangeHistoryProps {
@@ -25,32 +25,6 @@ interface HistoryState {
 
 const initialHistory: HistoryState = { source: '', items: [], page: 0, totalPages: 0, isLoading: true, error: null }
 
-function changeDetails(log: DefinitionActivity): string[] {
-  const details = auditChangeDetails(log.changes, [
-    { key: 'code', label: 'Mã' },
-    { key: 'name', label: 'Tên' },
-    { key: 'version', label: 'Phiên bản' },
-    { key: 'status', label: 'Trạng thái', format: (value) => (
-      value === 'DRAFT' || value === 'PUBLISHED' || value === 'INACTIVE' || value === 'ARCHIVED'
-        ? workflowStatusLabel(value)
-        : auditValue(value)
-    ) },
-  ])
-  const flags: Array<[string, string]> = [
-    ['changedDefinition', 'Cấu trúc biểu mẫu'],
-    ['changedSettings', 'Thiết lập biểu mẫu'],
-    ['changedGraph', 'Sơ đồ và cấu hình bước'],
-    ['changedDescription', 'Mô tả'],
-    ['changedFormDefinition', 'Biểu mẫu liên kết'],
-  ]
-  const snapshotKeys: Record<string, string> = {
-    changedDefinition: 'fields', changedSettings: 'settings', changedGraph: 'steps',
-    changedDescription: 'description', changedFormDefinition: 'formDefinitionId',
-  }
-  return [...details, ...flags.filter(([key]) => log.metadata?.[key] === true
-    && !(snapshotKeys[key] in (log.changes?.before ?? {}))
-    && !(snapshotKeys[key] in (log.changes?.after ?? {}))).map(([, label]) => `${label}: Đã cập nhật`)]
-}
 
 export function DefinitionChangeHistory({ resourceType, resourceId, resourceName, currentUserId, refreshKey }: DefinitionChangeHistoryProps) {
   const [retry, setRetry] = useState(0)
@@ -90,11 +64,20 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
     <div className="employee-activity-heading"><div><h2>Lịch sử thay đổi</h2></div></div>
     <SurfaceCard className="employee-activity-card">
       {items.length > 0 && <div className="employee-activity-list">{items.map((log) => {
-        const details = changeDetails(log)
+        const { rows, summary } = definitionChangeDisplay(log)
         return <article className="activity-log-row" key={log._id}>
-          <div>
+          <div className="definition-history-content">
             <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
-            {details.length > 0 && <p>Thay đổi: {details.join(' · ')}</p>}
+            {summary && <p className="definition-history-summary">Thay đổi: {summary}</p>}
+            {rows.length > 0 && <details className="definition-history-details">
+              <summary>Xem chi tiết ({rows.length} thay đổi)</summary>
+              <div className="definition-history-detail-scroll" role="region" aria-label="Chi tiết thay đổi" tabIndex={0}>
+                <table aria-label="Bảng so sánh thay đổi">
+                  <thead><tr><th scope="col">Nội dung</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
+                  <tbody>{rows.map(row => <tr key={row.id}><td>{row.label}</td><td>{row.before}</td><td>{row.after}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </details>}
           </div>
           <time dateTime={log.occurredAt}>{formatDateTime(log.occurredAt, 'date-first')}</time>
         </article>

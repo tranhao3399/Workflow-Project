@@ -8780,13 +8780,21 @@ td strong,
   position: static;
   display: flex;
   flex-direction: column;
-  max-height: none;
-  overflow: visible;
+  min-height: 0;
+  max-height: calc(100vh - 88px);
+  max-height: calc(100dvh - 88px);
+  overflow: hidden;
+}
+.form-builder-properties-pane > .form-builder-pane-heading {
+  flex: 0 0 auto;
 }
 .form-builder-properties .form-builder-properties-body {
-  flex: 0 0 auto;
-  max-height: none;
-  overflow: visible;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .form-builder-sticky-pane {
   position: sticky;
@@ -18266,4 +18274,98 @@ label.role-permission-button-item:hover {
   .notification-scope-cards {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Definition history: compact summaries and expandable changes. */
+.definition-history-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.definition-history-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.definition-history-details {
+  margin-top: 8px;
+}
+.definition-history-details > summary {
+  width: fit-content;
+  color: var(--erp-primary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.definition-history-details > summary:focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 3px;
+}
+.definition-history-detail-scroll {
+  max-height: 320px;
+  margin-top: 8px;
+  overflow: auto;
+  border: 1px solid var(--erp-border);
+  border-radius: 6px;
+  scrollbar-gutter: stable;
+}
+.definition-history-detail-scroll table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.definition-history-detail-scroll th,
+.definition-history-detail-scroll td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--erp-border);
+  line-height: 1.5;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.definition-history-detail-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--erp-surface-subtle);
+}
+.definition-history-detail-scroll th:first-child {
+  width: 44%;
+}
+.definition-history-detail-scroll tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Bounded audit-change details. */
+.audit-log-entry .audit-log-entry-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--erp-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.audit-log-change-scroll {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.audit-log-change-scroll:focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
+}
+.audit-log-change-count {
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--erp-muted);
+  font-size: 11px;
+  font-weight: 500;
 }

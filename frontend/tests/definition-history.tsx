@@ -25,7 +25,7 @@ const workflow: WorkflowDefinition = {
   formDefinitionId: formId, status: 'DRAFT', bpmnXml: defaultWorkflowBpmnXml,
   startStepKey: 'START', steps: [], createdBy: 'viewer', createdAt: timestamp, updatedAt: timestamp,
 }
-let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' = 'ok'
+let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' | 'complex' = 'ok'
 let release: (() => void) | undefined
 const queries: URL[] = []
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -45,8 +45,20 @@ window.fetch = async (input) => {
       changes: { before: { name: 'Tên trước khi chỉnh sửa' }, after: { name } },
       metadata: isForm ? { changedDefinition: true } : { changedGraph: true },
     }))
+    const columns = Array.from({ length: 30 }, (_, i) => ({ key: `col_${i}`, label: `Cột ${i + 1}`, type: 'TEXT', required: false, order: i * 10 }))
+    const department = { key: 'department', label: 'Phòng ban', type: 'TEXT', order: 10 }
+    const date = { key: 'date', label: 'Ngày đề xuất', type: 'DATE', order: 20 }
+    const priority = { key: 'priority', label: 'Mức độ ưu tiên', type: 'SELECT', order: 30 }
+    const items = { key: 'items', label: 'Danh sách hạng mục', type: 'TABLE', order: 40, tableConfig: { columns } }
+    const displayedRecords = mode === 'complex' ? records.map((entry, index) => index === 0 ? {
+      ...entry, action: 'FORM.UPDATED', resource: { type: 'FORM_DEFINITION', name },
+      changes: {
+        before: { fields: [department, date, priority, items] },
+        after: { fields: [{ ...date, order: 10 }, { ...department, order: 20 }, { ...items, order: 30, tableConfig: { columns: columns.map(column => ({ ...column, required: true })) } }] },
+      },
+    } : entry) : records
     const page = Number(url.searchParams.get('page'))
-    const payload = { data: records.slice((page - 1) * 5, page * 5), pagination: { page, limit: 5, total: records.length, totalPages: Math.ceil(records.length / 5) } }
+    const payload = { data: displayedRecords.slice((page - 1) * 5, page * 5), pagination: { page, limit: 5, total: records.length, totalPages: Math.ceil(records.length / 5) } }
     if (mode === 'deferred' && isForm) return new Promise<Response>((resolve) => { release = () => resolve(response(payload)) })
     return response(payload)
   }
@@ -110,6 +122,24 @@ async function run() {
   assert([...document.querySelectorAll('.activity-log-row strong')].every((node) => node.textContent?.includes(workflow.name)), 'Ignore a previous definition response after switching resources')
   assert(queries.some((url) => url.pathname.endsWith(`/workflow-definitions/${workflowId}/activity`)), 'Use the scoped workflow history endpoint')
 
+  mode = 'complex'
+  await act(async () => root.render(history('complex-changes')))
+  await settle()
+  const largeEntry = document.querySelector<HTMLElement>('.activity-log-row')!
+  const disclosure = largeEntry.querySelector<HTMLDetailsElement>('.definition-history-details')!
+  assert(!disclosure.open && largeEntry.getBoundingClientRect().height < 200, 'A large change must remain compact and collapsed by default')
+  assert((largeEntry.querySelector('p')?.textContent?.length ?? 0) < 220, 'Show a short change summary rather than all property paths')
+  assert(largeEntry.querySelector('p')?.textContent?.includes('Xóa 1 trường'), 'Summarize the actual removed field')
+  await act(async () => disclosure.querySelector('summary')!.click())
+  const detailScroll = disclosure.querySelector<HTMLElement>('.definition-history-detail-scroll')!
+  assert(disclosure.open && detailScroll.clientHeight <= 320 && detailScroll.scrollHeight > detailScroll.clientHeight, 'Expanded detail uses a bounded scroll area')
+  const detailRows = [...disclosure.querySelectorAll('tbody tr')]
+  assert(detailRows.length === 32, 'Report the reorder, one removed field, and thirty real column edits without shifted-index noise')
+  assert(detailRows.some(row => row.textContent?.includes('Trường “Mức độ ưu tiên”') && row.textContent.includes('Đã xóa')), 'Use the field label for the deletion')
+  await act(async () => disclosure.querySelector('summary')!.click())
+  assert(!disclosure.open && largeEntry.getBoundingClientRect().height < 200, 'Collapse restores the compact history row')
+  mode = 'ok'
+
   await act(async () => root.render(formEditor()))
   await settle()
   assert(document.querySelector('.form-builder-info-card') && document.querySelector('.definition-history-section'), 'The saved form editor must include its history block')
@@ -125,7 +155,8 @@ async function run() {
   await settle()
   assert(!document.querySelector('.definition-history-section'), 'Do not request history before a workflow has an ID')
   await act(async () => root.render(<div />))
-  await act(async () => root.render(screenshotView === 'workflow' ? workflowEditor() : formEditor()))
+  if (screenshotView === 'changes') mode = 'complex'
+  await act(async () => root.render(screenshotView === 'changes' ? history('screenshot-changes') : screenshotView === 'workflow' ? workflowEditor() : formEditor()))
   await settle()
   await act(async () => { await document.fonts.ready; await new Promise((resolve) => setTimeout(resolve, 80)) })
   assert(document.documentElement.scrollWidth <= window.innerWidth, 'History must fit the editor width')
