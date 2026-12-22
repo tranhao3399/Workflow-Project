@@ -96,7 +96,7 @@ import {
   replaceFieldKeyInFormula,
   replaceTableColumnKeyInFormula,
 } from '../../utils/form-calculation';
-import { normalizeSearchText } from '../../utils/formatters';
+import { currencyUnit, hasCurrencyUnit, normalizeSearchText } from '../../utils/formatters';
 import { ORGANIZATION_UNIT_TYPE_LABELS } from '../../utils/organization-tree';
 import { DefinitionStatusBadge } from '../StatusBadge';
 import { ErrorState, LoadingState } from '../DataStates';
@@ -2761,9 +2761,11 @@ function CanvasFieldPreview({ field }: { field: FormField }) {
       return (
         <span className={mockInputClass} aria-hidden="true">
           <span>{placeholder}</span>
-          <em className="form-builder-mock-suffix">
-            {isReadonlyLocked ? 'VNĐ · Khóa' : 'VNĐ'}
-          </em>
+          {(!hasCurrencyUnit(field.label) || isReadonlyLocked) && (
+            <em className="form-builder-mock-suffix">
+              {[!hasCurrencyUnit(field.label) ? currencyUnit : '', isReadonlyLocked ? 'Khóa' : ''].filter(Boolean).join(' · ')}
+            </em>
+          )}
         </span>
       );
     case 'TEXTAREA':

@@ -8,7 +8,12 @@ import { createServer } from 'vite'
 
 const browser = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((path) => path && existsSync(path))
 if (!browser) throw new Error('Set BROWSER_PATH to a Chrome/Chromium/Edge executable.')
-const output = fileURLToPath(new URL('../../../outputs/request-save-safety.png', import.meta.url))
+const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
+const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
+if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
+const viewport = viewportMatch ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) } : undefined
+const outputName = viewport ? `request-save-safety-${viewport.width}x${viewport.height}.png` : 'request-save-safety.png'
+const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
 const profile = await mkdtemp(join(profileRoot, 'workflow-request-save-safety-'))
@@ -58,6 +63,7 @@ try {
   })
   await command('Runtime.enable')
   await command('Page.enable')
+  if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
   await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/request-save-safety.html` })
   let result
   for (let attempt = 0; attempt < 300; attempt += 1) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Clock3, MessageSquareText, RotateCcw, X } from 'lucide-react'
+import { Check, MessageSquareText, RotateCcw, X } from 'lucide-react'
 import {
   addRequestComment,
   createRequest,
@@ -1016,8 +1016,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
                             <strong>{name}</strong>
                             {metaParts.length > 0 && <span className="request-comment-submeta">{metaParts.join(' · ')}</span>}
                           </div>
-                          <time className="request-comment-time">
-                            <Clock3 size={12} aria-hidden="true" />
+                          <time className="request-comment-time" dateTime={item.occurredAt}>
                             {formatDateTime(item.occurredAt, 'date-first')}
                           </time>
                         </div>

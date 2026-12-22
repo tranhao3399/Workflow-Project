@@ -28,7 +28,7 @@ import type {
   FormAutoFillSource,
   FormField,
 } from '../../types/workflow'
-import { formatFormDateValue } from '../../utils/formatters'
+import { currencyUnit, formatCurrency, formatFormDateValue, hasCurrencyUnit } from '../../utils/formatters'
 import {
   resolveCurrencyCaret,
   resolveLocalizedNumberCaret,
@@ -609,8 +609,7 @@ function TableCell({
   const label = column.label
   const isFormulaColumn = Boolean(column.formula?.trim())
   const placeholder = isFormulaColumn ? (mode === 'preview' ? 'Tự động tính' : '') : defaultFieldPlaceholder(column.type)
-  const showCurrencyUnit = !/(vnđ|vnd)/i.test(column.label)
-  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} showUnit={showCurrencyUnit} onChange={onChange} onBlur={onBlur} />
+  if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} />
   if (column.type === 'SELECT') return <FilterSelect menuPortal menuPlacement="auto" ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
@@ -770,8 +769,8 @@ function ReadonlyField({
     return <div className="dynamic-readonly-options">{(Array.isArray(value) ? value : []).map((item) => <span key={String(item)}>{optionLabel(field, item)}</span>)}</div>
   }
   if (field.type === 'BOOLEAN') return <p className="dynamic-readonly-value">{value === true ? 'Có' : 'Không'}</p>
-  if (field.type === 'NUMBER') return <p className="dynamic-readonly-value">{typeof value === 'number' ? formatLocalizedNumber(value) : String(value)}</p>
-  if (field.type === 'CURRENCY') return <p className="dynamic-readonly-value">{typeof value === 'number' ? `${formatLocalizedCurrency(value)} VNĐ` : String(value)}</p>
+  if (field.type === 'NUMBER') return <p className="dynamic-readonly-value is-numeric">{typeof value === 'number' ? formatLocalizedNumber(value) : String(value)}</p>
+  if (field.type === 'CURRENCY') return <p className="dynamic-readonly-value is-numeric">{typeof value === 'number' ? formatCurrency(value, { withUnit: !hasCurrencyUnit(field.label) }) : String(value)}</p>
   if (field.type === 'DATE' || field.type === 'DATETIME') return <p className="dynamic-readonly-value">{formatFormDateValue(value, field.type === 'DATETIME')}</p>
   return <p className="dynamic-readonly-value preserve-lines">{String(value)}</p>
 }
@@ -791,7 +790,7 @@ function formatTableCell(column: NonNullable<FormField['tableConfig']>['columns'
   if (column.type === 'BOOLEAN') return value === true ? 'Có' : 'Không'
   if (column.type === 'SELECT') return column.options?.find((option) => option.value === value)?.label ?? String(value)
   if (column.type === 'NUMBER') return typeof value === 'number' ? formatLocalizedNumber(value) : String(value)
-  if (column.type === 'CURRENCY') return typeof value === 'number' ? `${formatLocalizedCurrency(value)} VNĐ` : String(value)
+  if (column.type === 'CURRENCY') return typeof value === 'number' ? formatCurrency(value, { withUnit: !hasCurrencyUnit(column.label) }) : String(value)
   if (column.type === 'DATE') return formatFormDateValue(value, false)
   return String(value)
 }
@@ -807,7 +806,7 @@ function CurrencyInput({
   ariaInvalid = false,
   placeholder,
   locked = false,
-  showUnit = true,
+  showUnit = !hasCurrencyUnit(ariaLabel),
   onChange,
   onBlur,
 }: {
@@ -823,7 +822,7 @@ function CurrencyInput({
 }) {
   const { setRef, preserveSelection } = usePreservedCaret()
   const formattedValue = typeof value === 'number' && Number.isFinite(value)
-    ? formatLocalizedCurrency(value)
+    ? formatCurrency(value, { withUnit: false })
     : ''
   const controlClass = [
     'dynamic-currency-control',
@@ -848,13 +847,13 @@ function CurrencyInput({
           if (locked) return
           const digits = event.target.value.replace(/\D/g, '').slice(0, 15)
           const numericValue = digits ? Number(digits) : undefined
-          const nextFormatted = numericValue === undefined ? '' : formatLocalizedCurrency(numericValue)
+          const nextFormatted = numericValue === undefined ? '' : formatCurrency(numericValue, { withUnit: false })
           preserveSelection(event, nextFormatted, resolveCurrencyCaret)
           onChange(numericValue)
         }}
         onBlur={onBlur}
       />
-      {showUnit && <span aria-hidden="true">VNĐ</span>}
+      {showUnit && <span aria-hidden="true">{currencyUnit}</span>}
     </span>
   )
 }
@@ -983,10 +982,6 @@ function parseLiveNumericDraft(draft: string): number | undefined {
 
 function formatLocalizedNumber(value: number): string {
   return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 6 }).format(value)
-}
-
-function formatLocalizedCurrency(value: number): string {
-  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(value)
 }
 
 function rootFieldKey(fieldKey: string): string {

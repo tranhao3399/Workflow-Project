@@ -8,6 +8,7 @@ import { FormGroupForm } from '../src/components/form-builder/FormGroupForm'
 import { FormFieldProperties } from '../src/components/form-builder/FormFieldProperties'
 import { AppShell } from '../src/components/ui/AppShell'
 import { createField } from '../src/utils/form-builder'
+import { currencyUnit } from '../src/utils/formatters'
 import { formFieldTypes } from '../src/types/workflow'
 import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/components/dynamic-form/DynamicFormRenderer'
 import { RequestMonitoringPage } from '../src/components/requests/RequestMonitoringPage'
@@ -312,6 +313,9 @@ async function checkBuilderUi() {
     for (let index = 1; index < form.fields.length; index += 1) {
       await chooseField(index)
       check(document.querySelector<HTMLInputElement>('.form-builder-properties-body input')?.value === form.fields[index].label, `Other field properties still load: ${form.fields[index].type}`)
+      const fieldPreview = canvasField(index)
+      if (form.fields[index].type === 'CURRENCY') check(fieldPreview.querySelector('.form-builder-mock-suffix')?.textContent === currencyUnit, 'Currency design previews use the shared unit')
+      if (form.fields[index].type === 'NUMBER') check(!fieldPreview.textContent?.includes(currencyUnit), 'Number design previews do not acquire currency units')
       check(document.documentElement.scrollWidth <= innerWidth + 1, `No document overflow for ${form.fields[index].type}`)
     }
     await chooseField(0)
@@ -543,7 +547,7 @@ async function run() {
   const numericTableForm: FormDefinition = { ...form, fields: [tableField] }
   for (const mode of ['preview', 'edit', 'readonly'] as const) {
     await act(async () => root.render(<DynamicFormRenderer key={`numeric-table-${mode}`} mode={mode} formDefinition={numericTableForm} initialValues={{ purchase_items: [{ quantity: 2, price: 1500.25 }] }} />))
-    check(!document.getElementById('root')!.textContent!.includes('VNĐ') && !document.querySelector('.dynamic-currency-control'), `${mode}: NUMBER table columns must not acquire a currency suffix`)
+    check(!document.getElementById('root')!.textContent!.includes(currencyUnit) && !document.querySelector('.dynamic-currency-control'), `${mode}: NUMBER table columns must not acquire a currency suffix`)
     if (mode === 'readonly') check(document.querySelector('tbody td:last-child')?.textContent === '3.000,5', 'Readonly calculated NUMBER must preserve decimals')
     else {
       const amount = document.querySelector<HTMLInputElement>('[aria-label="Thành tiền"]')!

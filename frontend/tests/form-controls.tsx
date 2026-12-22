@@ -1,13 +1,15 @@
-import { act, useEffect, useState } from 'react'
+import { act, createRef, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { FormFieldProperties } from '../src/components/form-builder/FormFieldProperties'
 import { FormulaEditorPanel } from '../src/components/form-builder/FormulaTokenInput'
-import { DynamicFormRenderer } from '../src/components/dynamic-form/DynamicFormRenderer'
+import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/components/dynamic-form/DynamicFormRenderer'
+import { currencyUnit, formatCurrency } from '../src/utils/formatters'
 import { DefinitionChangeHistory } from '../src/components/DefinitionChangeHistory'
 import { evaluateFormCalculations } from '../src/utils/form-calculation'
 import type { FormDefinition, FormField } from '../src/types/workflow'
 import '../src/index.css'
 import '../src/App.css'
+import '../src/components/form-builder/form-builder-preview.css'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const root = createRoot(document.getElementById('root')!)
@@ -174,12 +176,85 @@ async function popups() {
     check(!document.querySelector('.dynamic-multi-select-menu'), 'Escape must close multi-select')
   }
 }
+async function numericTypography() {
+  const fields: FormField[] = [
+    { key: 'text', label: 'Văn bản thường', type: 'TEXT', required: false, order: 1 },
+    { ...baseField, key: 'number', label: 'Giá trị số', order: 2 },
+    { ...baseField, key: 'money', label: 'Số tiền', type: 'CURRENCY', order: 3 },
+    { ...baseField, key: 'result', label: 'Kết quả số', formula: '[number]*2', order: 4 },
+    { ...baseField, key: 'money_result', label: 'Kết quả tiền', type: 'CURRENCY', formula: '[money]*2', order: 5 },
+    { ...table, key: 'items', label: 'Chi tiết', order: 6, tableConfig: { ...table.tableConfig!, columns: [
+      { key: 'label', label: 'Hạng mục', type: 'TEXT', required: false, order: 1 },
+      { key: 'number', label: 'Số lượng', type: 'NUMBER', required: false, order: 2 },
+      { key: 'money', label: 'Đơn giá', type: 'CURRENCY', required: false, order: 3 },
+      { key: 'result', label: 'Tổng số', type: 'NUMBER', required: false, order: 4, formula: '[number]*2' },
+      { key: 'money_result', label: 'Thành tiền', type: 'CURRENCY', required: false, order: 5, formula: '[money]*2' },
+    ] } },
+  ]
+  const initialValues = { text: 'Văn bản mẫu', number: 1234.5, money: 1234567, items: [{ label: 'Thiết bị mẫu', number: 1234.5, money: 1234567 }] }
+  const fixture = definition(fields)
+  const typography = (element: Element) => {
+    const style = getComputedStyle(element)
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight]
+  }
+  for (const mode of ['edit', 'preview', 'readonly'] as const) {
+    const renderer = createRef<DynamicFormRendererHandle>()
+    await act(async () => root.render(<div className={mode === 'preview' ? 'form-builder-request-preview' : 'request-detail-form-card request-preview-matched-sheet'}><div className={mode === 'preview' ? 'form-preview-dynamic-fields' : 'request-sheet-dynamic-fields'}><DynamicFormRenderer ref={renderer} key={`typography-${mode}`} mode={mode} formDefinition={fixture} initialValues={initialValues} /></div></div>))
+    const readonly = mode === 'readonly'
+    const standalone = [...document.querySelectorAll<HTMLElement>('.dynamic-form-field')].filter((field) => !field.closest('td'))
+    const text = standalone[0].querySelector(readonly ? '.dynamic-readonly-value' : 'input')!
+    const textFont = typography(text)
+    for (const field of standalone.slice(1, 5)) {
+      const value = field.querySelector(readonly ? '.dynamic-readonly-value' : 'input')!
+      check(JSON.stringify(typography(value)) === JSON.stringify(textFont), `${mode}: standalone numeric typography must match text (${JSON.stringify(typography(value))} vs ${JSON.stringify(textFont)})`)
+      check(getComputedStyle(value).fontVariantNumeric.includes('tabular-nums'), `${mode}: standalone digits must use tabular-nums`)
+    }
+    const cells = [...document.querySelectorAll('.dynamic-table-field tbody tr:first-child td')]
+    const tableText = readonly ? cells[1] : cells[1].querySelector('input')!
+    for (const cell of cells.slice(2, 6)) {
+      const value = readonly ? cell : cell.querySelector('input')!
+      check(JSON.stringify(typography(value)) === JSON.stringify(typography(tableText)), `${mode}: table numeric typography must match text (${JSON.stringify(typography(value))} vs ${JSON.stringify(typography(tableText))})`)
+      check(getComputedStyle(value).textAlign === 'right' && getComputedStyle(value).fontVariantNumeric.includes('tabular-nums'), `${mode}: numeric columns remain right aligned with tabular digits`)
+    }
+    const displayed = (index: number) => readonly ? cells[index].textContent : cells[index].querySelector<HTMLInputElement>('input')!.value
+    check(displayed(2) === '1.234,5' && displayed(4) === '2.469', `${mode}: number formatting and row calculations remain intact`)
+    check(displayed(3) === formatCurrency(1234567, { withUnit: readonly }) && displayed(5) === formatCurrency(2469134, { withUnit: readonly }), `${mode}: all currency values follow the shared formatter`)
+    check(!standalone[1].textContent?.includes(currencyUnit) && !standalone[3].textContent?.includes(currencyUnit), `${mode}: NUMBER and numeric formulas must not acquire units`)
+    const values = renderer.current!.getValues()
+    const row = (values.items as Record<string, unknown>[])[0]
+    check(typeof values.money === 'number' && typeof values.money_result === 'number' && typeof row.money === 'number' && typeof row.money_result === 'number', `${mode}: formatting must not convert persisted values or calculated values to strings`)
+    if (!readonly) {
+      check(document.querySelectorAll('.dynamic-currency-control > span').length === 4 && [...document.querySelectorAll('.dynamic-currency-control > span')].every((unit) => unit.textContent === currencyUnit), `${mode}: only CURRENCY inputs display the shared unit`)
+      await enter(standalone[2].querySelector<HTMLInputElement>('input')!, '9876543')
+      await enter(cells[3].querySelector<HTMLInputElement>('input')!, '12345')
+      const updated = renderer.current!.getValues()
+      const updatedRow = (updated.items as Record<string, unknown>[])[0]
+      check(updated.money === 9876543 && updated.money_result === 19753086 && updatedRow.money === 12345 && updatedRow.money_result === 24690, `${mode}: editing formatted amounts must preserve numeric payloads and formula results`)
+    }
+  }
+  for (const unit of [currencyUnit, 'VNĐ', 'VND']) {
+    const withUnitLabels = fields.map((field) => field.type === 'CURRENCY' ? { ...field, label: `${field.label} (${unit})` }
+      : field.type === 'TABLE' ? { ...field, tableConfig: { ...field.tableConfig!, columns: field.tableConfig!.columns.map((column) => ({ ...column, label: `${column.label} (${unit})` })) } }
+      : { ...field, label: `${field.label} (${unit})` })
+    for (const mode of ['edit', 'preview', 'readonly'] as const) {
+      await act(async () => root.render(<DynamicFormRenderer key={`unit-label-${unit}-${mode}`} mode={mode} formDefinition={definition(withUnitLabels)} initialValues={initialValues} />))
+      check(!document.querySelector('.dynamic-currency-control > span'), `${mode}: units already present in labels must not be duplicated`)
+      const row = document.querySelectorAll('.dynamic-table-field tbody tr:first-child td')
+      if (mode === 'readonly') {
+        check(row[3].textContent === '1.234.567' && row[5].textContent === '2.469.134', 'Readonly amounts must also avoid duplicating label units')
+        check(row[2].textContent === '1.234,5' && row[4].textContent === '2.469', 'Money-like labels must never change NUMBER formatting')
+      }
+    }
+  }
+}
+
 async function run() {
   await numbers()
   await formulas()
   await historyTable()
   await popups()
+  await numericTypography()
   result.dataset.result = 'passed'
-  result.textContent = JSON.stringify({ viewport: innerWidth, numericDraftAndSavedValues: true, formulaWrapAndCalculation: true, historyTableEdges: true, tablePortalsEditAndPreview: true })
+  result.textContent = JSON.stringify({ viewport: innerWidth, numericDraftAndSavedValues: true, formulaWrapAndCalculation: true, historyTableEdges: true, tablePortalsEditAndPreview: true, numericTypographyAndFormatting: true })
 }
 void run().catch((error: unknown) => { result.dataset.result = 'failed'; result.textContent = String(error) })

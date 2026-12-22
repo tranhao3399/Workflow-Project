@@ -1,5 +1,30 @@
 let currentDateFormat: 'dd/MM/yyyy' | 'yyyy-MM-dd' = 'dd/MM/yyyy'
 
+const currencyFormatter = new Intl.NumberFormat('vi-VN', {
+  style: 'currency',
+  currency: 'VND',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+})
+
+export const currencyUnit = currencyFormatter.formatToParts(0)
+  .find((part) => part.type === 'currency')!.value
+
+/** Keep input amounts and read-only values on the same VND formatting policy. */
+export function formatCurrency(value: number, { withUnit = true }: { withUnit?: boolean } = {}): string {
+  if (withUnit) return currencyFormatter.format(value)
+  return currencyFormatter.formatToParts(value)
+    .filter((part) => part.type !== 'currency' && part.type !== 'literal')
+    .map((part) => part.value)
+    .join('')
+}
+
+/** Recognize existing user-authored unit labels without changing stored labels. */
+export function hasCurrencyUnit(label: string): boolean {
+  return label.includes(currencyUnit)
+    || /(?:^|[^\p{L}\p{N}_])(?:VNĐ|VND)(?=$|[^\p{L}\p{N}_])/iu.test(label)
+}
+
 export function setSystemDateFormat(format: 'dd/MM/yyyy' | 'yyyy-MM-dd'): void {
   currentDateFormat = format
 }
