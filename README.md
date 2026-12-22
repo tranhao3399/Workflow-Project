@@ -86,4 +86,3 @@ Lệnh trên khởi chạy đồng thời Frontend và Backend.
 | API | http://localhost:3000/api |
 | Tài liệu API trong môi trường phát triển | http://localhost:3000/api/docs |
 
-Sử dụng tài khoản thử nghiệm được bàn giao để đăng nhập.
