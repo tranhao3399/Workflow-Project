@@ -35,6 +35,7 @@ export interface UpdateRoleInput {
 }
 
 export interface RoleAuditLog {
+  metadata?: Record<string, unknown>
   id: string
   actor: { userId?: string; fullName?: string; employeeCode?: string; rolesAtTime?: string[] }
   action: string

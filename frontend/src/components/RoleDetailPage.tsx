@@ -117,9 +117,6 @@ function roleChangeDetails(log: RoleAuditLog): string[] {
     { key: 'name', label: 'Tên vai trò' },
     { key: 'isActive', label: 'Trạng thái', format: (value) => value === true ? 'Hoạt động' : value === false ? 'Ngưng hoạt động' : auditValue(value) },
   ])
-  const beforePermissions = log.changes?.before?.permissionKeys
-  const afterPermissions = log.changes?.after?.permissionKeys
-  if (JSON.stringify(beforePermissions ?? []) !== JSON.stringify(afterPermissions ?? [])) details.push('Phân quyền: Đã cập nhật')
   return details
 }
 
@@ -531,7 +528,7 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
         </section>
       </SurfaceCard>
     </form>
-    {!isCreating && <section className="employee-activity-section role-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{activity.length ? <div className="employee-activity-list">{activity.map((log) => { const changes = roleChangeDetails(log); return <article className="activity-log-row" key={log.id}><div><strong>{formatAuditSentence({ action: log.action, actor: log.actor, currentUserId, resourceType: 'ROLE', resourceName: roleName })}</strong>{changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}</div><time>{formatDateTime(log.occurredAt)}</time></article> })}</div> : <p className="employee-activity-empty">Chưa có lịch sử liên quan đến vai trò này.</p>}{hasMoreActivity && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoadingActivity} onClick={() => void loadActivity(activityPage + 1)}>{isLoadingActivity ? 'Đang tải...' : 'Xem thêm'}</button></div>}</SurfaceCard></section>}
+    {!isCreating && <section className="employee-activity-section role-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{activity.length ? <div className="employee-activity-list">{activity.map((log) => { const changes = roleChangeDetails(log); return <article className="activity-log-row" key={log.id}><div><strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: 'ROLE', resourceName: roleName })}</strong>{changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}</div><time>{formatDateTime(log.occurredAt)}</time></article> })}</div> : <p className="employee-activity-empty">Chưa có lịch sử liên quan đến vai trò này.</p>}{hasMoreActivity && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoadingActivity} onClick={() => void loadActivity(activityPage + 1)}>{isLoadingActivity ? 'Đang tải...' : 'Xem thêm'}</button></div>}</SurfaceCard></section>}
     {successMessage && <div className={`toast-message${toastIsError ? ' toast-error' : ''}`} role={toastIsError ? 'alert' : 'status'}>{successMessage}</div>}
       {showLeaveConfirm && <ConfirmDialog title="Chưa lưu thay đổi" description="Thông tin vai trò đang chỉnh sửa chưa được lưu. Bạn có chắc chắn muốn rời khỏi trang?" confirmLabel="Rời khỏi trang" variant="discard-changes" onCancel={() => setShowLeaveConfirm(false)} onConfirm={onBack} />}
     {showDeleteConfirm && <ConfirmDialog title="Xóa vai trò" description="Bạn có chắc chắn muốn xóa vai trò này?" confirmLabel="Xóa" confirmingLabel="Đang xóa..." tone="danger" isConfirming={isSaving} onCancel={() => setShowDeleteConfirm(false)} onConfirm={() => void deleteRole()} compact />}

@@ -72,6 +72,15 @@ async function run() {
   assert(document.querySelectorAll('h2')[1]?.textContent === 'Biểu mẫu thuộc nhóm', 'Show the member heading between information and history')
   assert(members().querySelector('.department-employee-heading span')?.textContent === '12 biểu mẫu', 'Show the distinct count beside the title inside the card')
   assert(document.querySelectorAll('h2')[2]?.textContent === 'Lịch sử', 'Keep member forms before history')
+  const info = document.getElementById('form-group-info-content')!
+  const infoToggle = document.querySelector<HTMLButtonElement>('[aria-controls="form-group-info-content"]')!
+  assert(!info.hidden && infoToggle.getAttribute('aria-expanded') === 'true', 'Expand group information by default')
+  const beforeInfoToggle = queries.length
+  await click(infoToggle)
+  assert(info.hidden && infoToggle.textContent?.includes('Mở rộng') && infoToggle.getAttribute('aria-expanded') === 'false', 'Collapse group information with the shared card toggle')
+  assert(!document.getElementById('form-group-members-list')?.hidden, 'Group information collapse must not collapse member forms')
+  await click(infoToggle)
+  assert(!info.hidden && queries.length === beforeInfoToggle, 'Expand the retained group information without fetching again')
   assert(members().querySelectorAll('tbody tr').length === 10, 'Show the first ten forms')
   assert(members().querySelector('thead')?.textContent === 'Mã biểu mẫuTên biểu mẫuTrạng thái', 'Show the three requested columns')
   assert(members().querySelectorAll('.status-badge').length === 10, 'Use shared status badges')
@@ -98,13 +107,18 @@ async function run() {
   assert(queries.some((url) => url.pathname.endsWith('/forms') && url.searchParams.get('page') === '2'), 'Request server pagination')
   await click(button('Trước', members()))
 
+  await click(infoToggle)
   await click(button('Chỉnh sửa'))
+  assert(!info.hidden, 'Entering edit mode must expand the information fields')
   const nameInput = document.querySelector<HTMLInputElement>('input[maxlength="160"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(nameInput, 'Mua hàng mới')
     nameInput.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await settle()
+  await click(infoToggle)
+  await click(infoToggle)
+  assert(nameInput.value === 'Mua hàng mới', 'Collapse and expand must preserve unsaved input')
   await click(members().querySelector('.master-code-link'))
   assert(document.body.textContent?.includes('Chưa lưu thay đổi'), 'Warn before opening a form with unsaved group changes')
   assert(opened.length === 2, 'Wait for the leave decision before navigating')

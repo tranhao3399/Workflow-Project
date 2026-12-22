@@ -13,6 +13,7 @@ import { ListAuditLogsDto } from './dto/list-audit-logs.dto.js';
 import { ListAuditActorsDto } from './dto/list-audit-actors.dto.js';
 import { DefinitionActivityQueryDto } from './dto/definition-activity-query.dto.js';
 import { AuditOutcome } from './enums/audit-outcome.enum.js';
+import { AuditReferenceService } from './audit-reference.service.js';
 import {
   AuditActor,
   AuditChangeSet,
@@ -81,12 +82,20 @@ const CHANGE_ALLOWLIST = new Set([
   'fileName',
   'mimeType',
   'sizeBytes',
+  'unitType',
+  'key',
+  'groupId',
+  'formDefinitionId',
+  'workflowDefinitionId',
 ]);
 
-const BLOCKED_KEY_PATTERN = /password|secret|token|otp|jwt|authorization|cookie|binary|filedata|storagekey|internalpath|absolutepath/i;
-const MAX_VALUE_DEPTH = 5;
+const BLOCKED_KEY_PATTERN = /password|secret|token|otp|jwt|authorization|cookie|binary|filedata|formdata|storagekey|internalpath|absolutepath|credential|privatekey|apikey|webhookurl/i;
+const MAX_VALUE_DEPTH = 12;
 const RESOURCE_CHANGE_ALLOWLIST: Readonly<Record<string, ReadonlySet<string>>> = {
   FORM_GROUP: new Set(['description']),
+  FORM_DEFINITION: new Set(['description', 'fields', 'settings', 'category']),
+  WORKFLOW_DEFINITION: new Set(['description', 'steps', 'startStepKey']),
+  USER: new Set(['emailNotifications', 'workspace']),
 };
 
 export interface AuditLogEvent {
@@ -112,6 +121,7 @@ export class AuditLogService {
   constructor(
     @InjectModel(AuditLog.name) private readonly auditLogModel: Model<AuditLog>,
     @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
+    @Optional() private readonly auditReferences?: AuditReferenceService,
   ) {}
 
   async record(
@@ -170,6 +180,7 @@ export class AuditLogService {
           'metadata.changedDefinition': 1, 'metadata.changedSettings': 1,
           'metadata.changedGraph': 1, 'metadata.changedDescription': 1,
           'metadata.changedFormDefinition': 1,
+            'metadata.source': 1,
         })
         .sort({ occurredAt: -1, _id: -1 })
         .skip((query.page - 1) * query.limit)
@@ -388,6 +399,7 @@ export class AuditLogService {
     session?: ClientSession,
   ): Promise<void> {
     if (this.shouldSkipRequest(request)) return;
+    const sanitizedChanges = this.sanitizeChanges(event.changes, event.resource.type.trim().toUpperCase(), event.resource.id);
     const document = {
       occurredAt: new Date(),
       requestId: request.requestId ?? randomUUID(),
@@ -396,7 +408,7 @@ export class AuditLogService {
       description: event.description?.trim() || this.defaultDescription(event.action),
       resource: this.sanitizeResource(event.resource),
       outcome: event.outcome,
-      changes: this.sanitizeChanges(event.changes, event.resource.type.trim().toUpperCase(), event.resource.id),
+      changes: sanitizedChanges,
       metadata: this.sanitizeMetadata(event.metadata),
       context: {
         ipAddress: extractClientIp(request),
@@ -406,6 +418,9 @@ export class AuditLogService {
       },
     };
     try {
+      if (sanitizedChanges && this.auditReferences) {
+        document.changes = await this.auditReferences.snapshot(sanitizedChanges, session);
+      }
       if (session) {
         await this.auditLogModel.create([document], { session });
       } else {
@@ -469,7 +484,8 @@ export class AuditLogService {
       const allowed = CHANGE_ALLOWLIST.has(key) || Boolean(resourceType && RESOURCE_CHANGE_ALLOWLIST[resourceType]?.has(key));
       if (!allowed || BLOCKED_KEY_PATTERN.test(key)) return result;
       const safeValue = this.sanitizeValue(value);
-      if (safeValue !== undefined) result[key] = safeValue;
+      if (safeValue !== undefined) result[key] = key === 'citizenId' && typeof safeValue === 'string' && safeValue
+        ? `••••••••${safeValue.slice(-4)}` : safeValue;
       return result;
     }, {});
 
@@ -531,11 +547,15 @@ export class AuditLogService {
       return value;
     }
     if (value instanceof Date) return value.toISOString();
+    if (value instanceof Types.ObjectId) return value.toHexString();
     if (depth >= MAX_VALUE_DEPTH || this.isBinary(value)) return undefined;
     if (Array.isArray(value)) {
       return value
         .map((item) => this.sanitizeValue(item, depth + 1))
         .filter((item) => item !== undefined);
+    }
+    if (typeof value === 'object' && value && 'toObject' in value && typeof value.toObject === 'function') {
+      return this.sanitizeValue(value.toObject(), depth);
     }
     if (typeof value === 'object') return this.sanitizeObject(value as Record<string, unknown>, depth + 1);
     return undefined;
@@ -544,8 +564,14 @@ export class AuditLogService {
   private sanitizeObject(value: Record<string, unknown>, depth: number): Record<string, unknown> {
     return Object.entries(value).reduce<Record<string, unknown>>((result, [key, entryValue]) => {
       if (BLOCKED_KEY_PATTERN.test(key)) return result;
+      if ((key === 'defaultValue' || key === 'value') && typeof value.key === 'string'
+        && /password|secret|token|otp|citizen|cccd|cmnd/i.test(value.key)) {
+        result[key] = '[Đã ẩn dữ liệu nhạy cảm]';
+        return result;
+      }
       const safeValue = this.sanitizeValue(entryValue, depth);
-      if (safeValue !== undefined) result[key] = safeValue;
+      if (safeValue !== undefined) result[key] = key === 'citizenId' && typeof safeValue === 'string' && safeValue
+        ? `••••••••${safeValue.slice(-4)}` : safeValue;
       return result;
     }, {});
   }

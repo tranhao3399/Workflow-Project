@@ -84,6 +84,8 @@ export interface DashboardSecurityEvent {
   action: string
   description: string
   actor: string
+  actorDetails?: { userId?: string; fullName?: string; employeeCode?: string }
+  metadata?: { source?: string }
   target?: string
   resourceType?: string
   resourceCode?: string

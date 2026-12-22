@@ -18,7 +18,7 @@ import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { DatePicker } from '../ui/DatePicker'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
-import { ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -354,6 +354,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
               <span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
               {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
             </button>
+            <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
           </div>
           <AdvancedFilterPanel id="request-monitoring-filters" label="Bộ lọc theo dõi phiếu" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
@@ -410,17 +411,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                   />
                 </label>
               </div>
-              {activeFilterCount > 0 && (
-                <div className="advanced-filter-actions">
-                  <button
-                    className="secondary-button compact-button"
-                    type="button"
-                    onClick={resetFilters}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                </div>
-              )}
             </div>
           </AdvancedFilterPanel>
         </div>

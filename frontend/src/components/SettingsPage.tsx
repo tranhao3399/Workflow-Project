@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
 import {
   Bell,
+  AlertCircle,
   Building2,
   CheckCircle2,
   KeyRound,
@@ -9,7 +10,7 @@ import {
   Mail,
   Send,
   ShieldCheck,
-  Trash2,
+  LogOut,
 } from 'lucide-react'
 import { applyGeneralBrandSettings } from '../config/brand-config'
 import {
@@ -131,6 +132,7 @@ export function SettingsPage({
   const [canApprove, setCanApprove] = useState(false)
   const [canManageSystem, setCanManageSystem] = useState(false)
   const [canEditSystem, setCanEditSystem] = useState(false)
+  const [emailDeliveryEnabled, setEmailDeliveryEnabled] = useState<boolean | null>(null)
   const [sessions, setSessions] = useState<ActiveUserSession[]>([])
 
   const [personalDraft, setPersonalDraft] = useState<PersonalPreferences | null>(null)
@@ -161,6 +163,7 @@ export function SettingsPage({
       setCanApprove(bundle.canApprove)
       setCanManageSystem(bundle.canManageSystemSettings)
       setCanEditSystem(bundle.canEditSystemSettings)
+      setEmailDeliveryEnabled(bundle.emailDeliveryEnabled ?? bundle.system?.email.enabled ?? null)
       setSessions(bundle.sessions)
 
       setPersonalDraft(bundle.preferences)
@@ -277,6 +280,7 @@ export function SettingsPage({
         setSmtpPasswordInput('')
         setClearSmtpPassword(false)
         setSmtpSaved(serializeSmtpFields(saved.email, '', false))
+        setEmailDeliveryEnabled(saved.email.enabled)
         onNotify('Đã lưu cấu hình gửi email.')
         return
       }
@@ -342,12 +346,12 @@ export function SettingsPage({
       setSessions((current) => current.filter((item) => item.isCurrent))
       onNotify(
         result.revokedCount > 0
-          ? `Đã đăng xuất ${result.revokedCount} thiết bị khác.`
+          ? `Đã đăng xuất ${result.revokedCount} phiên khác.`
           : 'Không có phiên đăng nhập nào khác đang hoạt động.',
       )
     } catch (error) {
       onNotify(
-        error instanceof Error ? error.message : 'Không thể thu hồi các phiên đăng nhập khác.',
+        error instanceof Error ? error.message : 'Không thể đăng xuất các phiên khác.',
         'error',
       )
     } finally {
@@ -361,10 +365,10 @@ export function SettingsPage({
     try {
       await revokeSession(sessionId)
       setSessions((current) => current.filter((item) => item.id !== sessionId))
-      onNotify('Đã thu hồi phiên đăng nhập từ xa.')
+      onNotify('Đã đăng xuất phiên đăng nhập.')
     } catch (error) {
       onNotify(
-        error instanceof Error ? error.message : 'Không thể thu hồi phiên đăng nhập.',
+        error instanceof Error ? error.message : 'Không thể đăng xuất phiên đăng nhập.',
         'error',
       )
     } finally {
@@ -389,11 +393,6 @@ export function SettingsPage({
 
       <PageHeader
         title="Cài đặt"
-        description={
-          canManageSystem
-            ? 'Tùy chỉnh thông báo cá nhân, phiên đăng nhập và cấu hình vận hành toàn hệ thống.'
-            : 'Quản lý thông báo email và bảo mật phiên đăng nhập của bạn.'
-        }
         actions={
           <div className="page-header-actions">
             <button className="secondary-button compact-button" type="button" onClick={onBack}>
@@ -476,18 +475,24 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <header className="settings-card-header">
               <div>
-                <h2>Nhận thông báo qua Email</h2>
+                <h2>Nhận thông báo qua email</h2>
                 <p>
-                  Thông báo trên chuông hệ thống luôn được gửi đầy đủ. Bạn có thể bật hoặc tắt việc gửi bản sao qua email ({user.email}) cho từng nhóm sự kiện dưới đây.
+                  Email nhận thông báo: {user.email}. Tắt email không ảnh hưởng đến thông báo trong hệ thống.
                 </p>
               </div>
             </header>
+
+            {emailDeliveryEnabled === false && (
+              <div className="settings-email-warning" role="status">
+                <AlertCircle size={16} aria-hidden="true" />
+                <span>Quản trị viên đã tắt gửi email toàn hệ thống. Thông báo trong hệ thống vẫn hoạt động.</span>
+              </div>
+            )}
 
             <div className="settings-toggle-list">
               <label className="settings-toggle-row">
                 <div className="settings-toggle-copy">
                   <strong>Kết quả phê duyệt hoặc từ chối phiếu của tôi</strong>
-                  <small>Gửi email khi phiếu yêu cầu do bạn tạo được phê duyệt hoàn tất hoặc bị từ chối.</small>
                 </div>
                 <SettingsToggleSwitch
                   checked={personalDraft.emailNotifications.decisionCompleted}
@@ -506,7 +511,6 @@ export function SettingsPage({
               <label className="settings-toggle-row">
                 <div className="settings-toggle-copy">
                   <strong>Yêu cầu bổ sung thông tin trên phiếu của tôi</strong>
-                  <small>Gửi email ngay khi người phê duyệt trả phiếu về để yêu cầu bạn chỉnh sửa, bổ sung.</small>
                 </div>
                 <SettingsToggleSwitch
                   checked={personalDraft.emailNotifications.revisionRequested}
@@ -531,7 +535,6 @@ export function SettingsPage({
                   <label className="settings-toggle-row">
                     <div className="settings-toggle-copy">
                       <strong>Có phiếu mới gửi đến chờ tôi phê duyệt</strong>
-                      <small>Gửi email thông báo mỗi khi quy trình định tuyến một nhiệm vụ phê duyệt mới tới bạn.</small>
                     </div>
                     <SettingsToggleSwitch
                       checked={personalDraft.emailNotifications.approvalAssigned}
@@ -550,7 +553,6 @@ export function SettingsPage({
                   <label className="settings-toggle-row">
                     <div className="settings-toggle-copy">
                       <strong>Nhắc hạn công việc phê duyệt quá hạn SLA</strong>
-                      <small>Gửi email nhắc nhở khi nhiệm vụ đang chờ bạn duyệt quá hạn xử lý theo SLA của bước duyệt.</small>
                     </div>
                     <SettingsToggleSwitch
                       checked={personalDraft.emailNotifications.slaOverdue}
@@ -588,8 +590,7 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <header className="settings-card-header">
               <div>
-                <h2>Tài khoản & Mật khẩu cá nhân</h2>
-                <p>Quản lý thông tin hồ sơ tài khoản đang đăng nhập và đổi mật khẩu bảo mật.</p>
+                <h2>Mật khẩu</h2>
               </div>
               <button className="secondary-button compact-button settings-inline-btn" type="button" onClick={onOpenMyAccount}>
                 <KeyRound size={14} />
@@ -602,9 +603,6 @@ export function SettingsPage({
             <header className="settings-card-header">
               <div>
                 <h2>Phiên đăng nhập đang hoạt động ({sessions.length})</h2>
-                <p>
-                  Danh sách các trình duyệt và thiết bị đang giữ phiên đăng nhập hợp lệ vào tài khoản của bạn.
-                </p>
               </div>
               {otherActiveSessionsCount > 0 && (
                 <button
@@ -615,7 +613,7 @@ export function SettingsPage({
                 >
                   {isRevokingOthers
                     ? 'Đang đăng xuất...'
-                    : `Đăng xuất ${otherActiveSessionsCount} thiết bị khác`}
+                    : 'Đăng xuất các phiên khác'}
                 </button>
               )}
             </header>
@@ -651,8 +649,8 @@ export function SettingsPage({
                       disabled={revokingSessionId === session.id}
                       onClick={() => void handleRevokeSingleSession(session.id)}
                     >
-                      <Trash2 size={13} />
-                      <span>{revokingSessionId === session.id ? 'Đang thu hồi...' : 'Thu hồi'}</span>
+                      <LogOut size={13} />
+                      <span>{revokingSessionId === session.id ? 'Đang đăng xuất...' : 'Đăng xuất'}</span>
                     </button>
                   )}
                 </article>
@@ -667,9 +665,6 @@ export function SettingsPage({
           <header className="settings-card-header">
             <div>
               <h2>Thông tin chung & Thương hiệu</h2>
-              <p>
-                Thay đổi tại đây sẽ cập nhật trực tiếp lên thanh điều hướng, tiêu đề trang và thông tin hỗ trợ trên email gửi ra.
-              </p>
             </div>
           </header>
 
@@ -695,13 +690,11 @@ export function SettingsPage({
                 <small className="field-error" role="alert">
                   Tên doanh nghiệp là bắt buộc.
                 </small>
-              ) : (
-                <small>Hiển thị dưới logo thanh điều hướng và phần mở đầu tiêu đề email.</small>
-              )}
+              ) : null}
             </label>
 
             <label className="settings-field">
-              <span className="required-field-label">Tên hệ thống trên thanh điều hướng</span>
+              <span className="required-field-label">Tên hệ thống</span>
               <input
                 ref={systemNameInputRef}
                 type="text"
@@ -719,15 +712,13 @@ export function SettingsPage({
               />
               {generalTouched.systemName && !generalDraft.systemName.trim() ? (
                 <small className="field-error" role="alert">
-                  Tên hệ thống trên thanh điều hướng là bắt buộc.
+                  Tên hệ thống là bắt buộc.
                 </small>
-              ) : (
-                <small>Tên ứng dụng hiển thị nổi bật ở góc trên bên trái thanh menu.</small>
-              )}
+              ) : null}
             </label>
 
             <label className="settings-field settings-field-full">
-              <span>Email bộ phận hỗ trợ kỹ thuật</span>
+              <span>Email hỗ trợ kỹ thuật</span>
               <input
                 type="email"
                 value={generalDraft.supportEmail}
@@ -738,7 +729,6 @@ export function SettingsPage({
                   setGeneralDraft({ ...generalDraft, supportEmail: event.target.value })
                 }
               />
-              <small>Hiển thị ở chân email thông báo tự động khi người dùng cần liên hệ hỗ trợ.</small>
             </label>
           </div>
 
@@ -761,13 +751,6 @@ export function SettingsPage({
             <header className="settings-card-header">
               <div>
                 <h2>Cấu hình gửi email</h2>
-                <p>
-                  {emailDraft.deliveryChannel === 'WEBHOOK'
-                    ? 'Email được gửi qua Google Apps Script Webhook.'
-                    : emailDraft.deliveryChannel === 'BREVO'
-                      ? 'Email được gửi qua dịch vụ Brevo.'
-                      : 'Thiết lập kết nối máy chủ SMTP để gửi email.'}
-                </p>
               </div>
               <span className="settings-env-pill">{emailDraft.deliveryConfigured ? 'Đã cấu hình' : 'Chưa cấu hình'}</span>
             </header>
@@ -776,7 +759,7 @@ export function SettingsPage({
               <label className={!canEditSystem ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
                   <strong>Bật gửi thông báo qua email toàn hệ thống</strong>
-                  <small>Khi tắt, hệ thống chỉ gửi thông báo trên chuông Web (In-App) và tạm ngưng gửi email ra ngoài.</small>
+                  <small>Khi tắt, thông báo trong hệ thống vẫn hoạt động.</small>
                 </div>
                 <SettingsToggleSwitch
                   disabled={!canEditSystem}
@@ -791,7 +774,7 @@ export function SettingsPage({
             <div className="settings-form-grid">
               <label className="settings-field settings-field-full">
                 <span>Kênh gửi email</span>
-                <input type="text" readOnly value={emailDraft.deliveryChannel === 'WEBHOOK' ? 'Google Apps Script Webhook' : emailDraft.deliveryChannel === 'BREVO' ? 'Brevo' : 'SMTP'} />
+                <input className="settings-readonly-input" type="text" readOnly aria-readonly="true" value={emailDraft.deliveryChannel === 'WEBHOOK' ? 'Google Apps Script Webhook' : emailDraft.deliveryChannel === 'BREVO' ? 'Brevo' : 'SMTP'} />
               </label>
               {emailDraft.deliveryChannel === 'SMTP' && <>
               <label className="settings-field">
@@ -869,6 +852,7 @@ export function SettingsPage({
                   type="email"
                   disabled={!canEditSystem}
                   readOnly={emailDraft.deliveryChannel === 'WEBHOOK'}
+                  className={emailDraft.deliveryChannel === 'WEBHOOK' ? 'settings-readonly-input' : undefined}
                   placeholder="VD: noreply@nexasport.vn"
                   value={emailDraft.fromEmail}
                   onChange={(event) =>
@@ -876,7 +860,7 @@ export function SettingsPage({
                   }
                 />
                 {emailDraft.deliveryChannel === 'WEBHOOK' && (
-                  <small>Địa chỉ gửi cố định theo tài khoản Google Apps Script.</small>
+                  <small>Được xác định bởi tài khoản Google Apps Script.</small>
                 )}
               </label>
 
@@ -904,7 +888,7 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <div className="settings-test-email-bar">
               <div className="settings-test-email-copy">
-                <strong>Kiểm tra kết nối gửi Email thực tế</strong>
+                <strong>Kiểm tra gửi email</strong>
                 <small>Gửi email thử nghiệm bằng cấu hình đã lưu.</small>
               </div>
               <div className="settings-test-email-controls">
@@ -931,8 +915,7 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <header className="settings-card-header">
               <div>
-                <h2>Sự kiện nghiệp vụ gửi Email mặc định</h2>
-                <p>Chọn các sự kiện được phép kích hoạt gửi email tự động trên toàn hệ thống.</p>
+                <h2>Sự kiện gửi email</h2>
               </div>
             </header>
 
@@ -940,7 +923,7 @@ export function SettingsPage({
               <label className={!canEditSystem || !emailDraft.enabled ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
                   <strong>Có phiếu mới chờ phê duyệt</strong>
-                  <small>Gửi email cho người phê duyệt khi phiếu chuyển đến bước của họ.</small>
+                  <small>Gửi đến người được giao phê duyệt.</small>
                 </div>
                 <SettingsToggleSwitch
                   disabled={!canEditSystem || !emailDraft.enabled}
@@ -957,7 +940,7 @@ export function SettingsPage({
               <label className={!canEditSystem || !emailDraft.enabled ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
                   <strong>Yêu cầu bổ sung thông tin</strong>
-                  <small>Gửi email cho người tạo phiếu khi người duyệt trả về yêu cầu bổ sung hoặc khi phiếu được gửi lại.</small>
+                  <small>Gửi đến người tạo khi cần bổ sung; gửi đến người đã yêu cầu bổ sung khi phiếu được gửi lại.</small>
                 </div>
                 <SettingsToggleSwitch
                   disabled={!canEditSystem || !emailDraft.enabled}
@@ -974,7 +957,7 @@ export function SettingsPage({
               <label className={!canEditSystem || !emailDraft.enabled ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
                   <strong>Hoàn tất phê duyệt / Từ chối phiếu</strong>
-                  <small>Gửi email thông báo kết quả cuối cùng cho người tạo phiếu.</small>
+                  <small>Gửi kết quả cuối cùng đến người tạo phiếu.</small>
                 </div>
                 <SettingsToggleSwitch
                   disabled={!canEditSystem || !emailDraft.enabled}
@@ -991,7 +974,7 @@ export function SettingsPage({
               <label className={!canEditSystem || !emailDraft.enabled ? 'settings-toggle-row is-disabled' : 'settings-toggle-row'}>
                 <div className="settings-toggle-copy">
                   <strong>Nhắc hạn xử lý SLA của bước phê duyệt</strong>
-                  <small>Gửi email nhắc người phê duyệt khi công việc vượt thời hạn SLA được cấu hình trên bước BPMN.</small>
+                  <small>Nhắc người phê duyệt khi vượt thời hạn SLA.</small>
                 </div>
                 <SettingsToggleSwitch
                   disabled={!canEditSystem || !emailDraft.enabled}
@@ -1025,10 +1008,7 @@ export function SettingsPage({
           <SurfaceCard className="settings-card">
             <header className="settings-card-header">
               <div>
-                <h2>Chính sách mật khẩu & Xác thực</h2>
-                <p>
-                  Ràng buộc trực tiếp vào luồng Đổi mật khẩu, Đặt lại mật khẩu và cơ chế khóa tạm tài khoản khi đăng nhập sai nhiều lần (tự động ghi nhận vào Nhật ký hệ thống).
-                </p>
+                <h2>Chính sách mật khẩu & xác thực</h2>
               </div>
             </header>
 
@@ -1048,11 +1028,10 @@ export function SettingsPage({
                     })
                   }
                 />
-                <small>Mặc định chuẩn doanh nghiệp: tối thiểu 8 ký tự.</small>
               </label>
 
               <label className="settings-field">
-                <span>Số lần đăng nhập sai tối đa trước khi khóa tạm</span>
+                <span>Số lần đăng nhập sai tối đa</span>
                 <input
                   type="number"
                   min={3}
@@ -1066,11 +1045,11 @@ export function SettingsPage({
                     })
                   }
                 />
-                <small>Vượt quá ngưỡng này trong 15 phút sẽ tạm khóa đăng nhập tài khoản.</small>
+                <small>Số lần đăng nhập sai được tính trong 15 phút.</small>
               </label>
 
               <label className="settings-field">
-                <span>Thời gian khóa tạm tài khoản khi đăng nhập sai (phút)</span>
+                <span>Thời gian khóa tạm (phút)</span>
                 <input
                   type="number"
                   min={1}
@@ -1084,11 +1063,10 @@ export function SettingsPage({
                     })
                   }
                 />
-                <small>Tài khoản tự động mở khóa sau thời gian này.</small>
               </label>
 
               <label className="settings-field">
-                <span>Thời hạn tối đa của một phiên đăng nhập (giờ)</span>
+                <span>Thời hạn phiên đăng nhập (giờ)</span>
                 <input
                   type="number"
                   min={1}
@@ -1102,7 +1080,7 @@ export function SettingsPage({
                     })
                   }
                 />
-                <small>Áp dụng cho các phiên đăng nhập mới tạo (từ 1 giờ đến 168 giờ / 7 ngày).</small>
+                <small>Từ 1–168 giờ, áp dụng cho phiên đăng nhập mới.</small>
               </label>
             </div>
 

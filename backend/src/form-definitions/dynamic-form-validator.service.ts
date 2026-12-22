@@ -322,7 +322,8 @@ export class DynamicFormValidatorService {
     }
 
     const fields = source.fields
-      .filter((field): field is Record<string, unknown> => this.isRecord(field) && !this.isLegacySystemRequestField(field));
+      .filter((field): field is Record<string, unknown> => this.isRecord(field) && !this.isLegacySystemRequestField(field))
+      .map((field) => this.toPlainRecord(field));
     const fieldsByKey = new Map(fields.map((field) => [String(field.key), field]));
     const inputFieldKeys = new Set(
       fields

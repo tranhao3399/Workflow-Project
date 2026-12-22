@@ -1,0 +1,231 @@
+import { act, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ApprovalInboxPage } from '../src/components/approvals/ApprovalInboxPage'
+import { AuditLogCatalogPage } from '../src/components/AuditLogCatalogPage'
+import { DepartmentCatalogPage } from '../src/components/DepartmentCatalogPage'
+import { EmployeeCatalogPage } from '../src/components/EmployeeCatalogPage'
+import { FormBuilderCatalogPage } from '../src/components/form-builder/FormBuilderCatalogPage'
+import { FormGroupCatalogPage } from '../src/components/form-builder/FormGroupCatalogPage'
+import { JobTitleCatalogPage } from '../src/components/JobTitleCatalogPage'
+import { PermissionPage } from '../src/components/PermissionPage'
+import { RequestCatalogPage } from '../src/components/requests/RequestCatalogPage'
+import { RequestMonitoringPage } from '../src/components/requests/RequestMonitoringPage'
+import { UserCatalogPage } from '../src/components/UserCatalogPage'
+import { WorkflowBuilderCatalogPage } from '../src/components/workflow-builder/WorkflowBuilderCatalogPage'
+import { WorkspaceModulesPage } from '../src/components/WorkspaceModulesPage'
+import '../src/index.css'
+import '../src/App.css'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const width = Number(new URLSearchParams(location.search).get('width'))
+const noop = () => undefined
+const root = createRoot(document.getElementById('root')!)
+const queries: URL[] = []
+const id = '507f1f77bcf86cd799439011'
+const unit = { id, _id: id, code: 'QA', name: 'QA unit', unitType: 'COMPANY', isActive: true, sortOrder: 0 }
+const position = { id, code: 'QA', name: 'QA position', isActive: true }
+const role = { id, key: 'MANAGER', name: 'QA manager', isActive: true, permissionKeys: [] }
+const group = { id, code: 'QA', name: 'QA group', isActive: true, formCount: 0, sortOrder: 0 }
+const response = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })
+window.fetch = async (input, options) => {
+  if (options?.method && options.method !== 'GET') throw new Error('Filter tests must not write data')
+  const url = new URL(String(input), location.origin)
+  queries.push(url)
+  const path = url.pathname.replace(/^\/api/, '')
+  if (path === '/employees/filter-options') return response({ data: { departments: [unit], workUnits: [unit], positions: [position] } })
+  if (path === '/departments/catalog') return response({ data: [unit] })
+  if (path === '/job-titles') return response([position])
+  if (path === '/roles') return response([role])
+  if (path === '/form-groups') return response({ data: [group] })
+  if (path === '/requests/managed/departments') return response({ data: [{ ...unit, depth: 0 }] })
+  if (path === '/workspace-modules') return response([
+    { moduleKey: 'EMPLOYEES', name: 'QA employees', path: '/employees', icon: 'users', groupKey: 'ADMIN', sortOrder: 1, isEnabled: true, isCore: false },
+    { moduleKey: 'MY_REQUESTS', name: 'QA requests', path: '/my-requests', icon: 'file', groupKey: 'WORKSPACE', sortOrder: 2, isEnabled: true, isCore: false },
+  ])
+  if (['/employees', '/users', '/audit-logs', '/form-definitions', '/workflow-definitions', '/approvals/inbox', '/requests', '/requests/managed'].includes(path)) {
+    return response({ data: [], pagination: { page: Number(url.searchParams.get('page') ?? 1), limit: Number(url.searchParams.get('limit') ?? 10), total: 0, totalPages: 1 }, pendingCount: 0 })
+  }
+  throw new Error(`Unexpected filter fixture request ${path}`)
+}
+const scenarios: Array<{ name: string; path: string; render: () => ReactNode }> = [
+  { name: 'employees', path: '/employees', render: () => <EmployeeCatalogPage onOpenEmployee={noop} onCreateEmployee={noop} canCreateEmployee={false} /> },
+  { name: 'departments', path: '/departments', render: () => <DepartmentCatalogPage onOpenDepartment={noop} onCreateDepartment={noop} canCreateDepartment={false} /> },
+  { name: 'users', path: '/users', render: () => <UserCatalogPage onOpenUser={noop} onCreateUser={noop} canCreateUser={false} /> },
+  { name: 'audit', path: '/audit-logs', render: () => <AuditLogCatalogPage /> },
+  { name: 'roles', path: '/roles', render: () => <PermissionPage onCreateRole={noop} onOpenRole={noop} canCreateRole={false} /> },
+  { name: 'positions', path: '/job-titles', render: () => <JobTitleCatalogPage onCreateJobTitle={noop} onOpenJobTitle={noop} canCreateJobTitle={false} /> },
+  { name: 'modules', path: '/workspace-modules', render: () => <WorkspaceModulesPage canUpdate /> },
+  { name: 'approvals', path: '/approval-inbox', render: () => <ApprovalInboxPage onOpenRequest={noop} /> },
+  { name: 'requests', path: '/my-requests', render: () => <RequestCatalogPage canCreate={false} onSelectForm={noop} onOpen={noop} /> },
+  { name: 'monitoring', path: '/request-monitoring', render: () => <RequestMonitoringPage onOpenRequest={noop} /> },
+  { name: 'forms', path: '/form-builder', render: () => <FormBuilderCatalogPage canCreate={false} onCreate={noop} onOpen={noop} /> },
+  { name: 'groups', path: '/form-groups', render: () => <FormGroupCatalogPage canCreate={false} onCreateFormGroup={noop} onOpenFormGroup={noop} /> },
+  { name: 'workflows', path: '/workflow-builder', render: () => <WorkflowBuilderCatalogPage canCreate={false} onCreate={noop} onOpen={noop} /> },
+]
+let currentScenario = ''
+const check = (condition: unknown, message: string) => { if (!condition) throw new Error(`${currentScenario}: ${message}`) }
+const settle = (ms = 30) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
+async function waitFor(predicate: () => boolean) {
+  for (let attempt = 0; attempt < 100; attempt += 1) { if (predicate()) return; await settle() }
+  check(predicate(), `Timed out: ${document.getElementById('root')!.textContent?.slice(0, 350)}`)
+}
+const clearButton = () => document.querySelector<HTMLButtonElement>('.catalog-clear-filters-button')
+const badgeCount = () => Number(document.querySelector('.filter-count-badge')?.textContent ?? 0)
+const toggle = () => document.querySelector<HTMLButtonElement>('.filter-trigger')!
+async function choose(label: string) {
+  const control = document.querySelector<HTMLButtonElement>(`[role="combobox"][aria-label="${label}"]`)!
+  check(control, `Missing selector ${label}`)
+  await act(async () => control.click())
+  const option = document.querySelector<HTMLButtonElement>('[role="option"][aria-selected="false"]')
+  check(option, `Missing alternative option ${label}`)
+  await act(async () => option!.click())
+  await settle()
+}
+async function enter(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+function assertToolbar() {
+  const clear = clearButton()!
+  check(clear && clear.previousElementSibling?.classList.contains('catalog-refresh-button'), 'Place clear directly after refresh')
+  check(clear.closest('.catalog-search-row'), 'Clear must belong to the toolbar row')
+  check(!document.querySelector('.advanced-filter-actions'), 'Remove the obsolete filter action row')
+  const refresh = clear.previousElementSibling as HTMLButtonElement
+  const style = getComputedStyle(clear)
+  const refreshStyle = getComputedStyle(refresh)
+  check(clear.classList.contains('secondary-button'), 'Reuse the shared secondary button style')
+  check(parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle === 'solid', 'Show the secondary button border')
+  for (const property of ['background-color', 'color', 'border-top-width', 'border-top-color', 'border-radius', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-size', 'font-weight', 'gap']) {
+    check(style.getPropertyValue(property) === refreshStyle.getPropertyValue(property), `Match the refresh button ${property}`)
+  }
+  check(clear.getBoundingClientRect().height === refresh.getBoundingClientRect().height, 'Match the refresh button height')
+  check(clear.firstElementChild?.matches('svg.lucide-funnel-x[aria-hidden="true"]'), 'Show the decorative funnel and X icon before the label')
+  const row = clear.closest('.catalog-search-row')!
+  const bounds = row.getBoundingClientRect()
+  for (const child of row.children) {
+    const rect = child.getBoundingClientRect()
+    check(rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1, 'Toolbar controls must wrap inside their container')
+  }
+}
+
+async function run() {
+  check(innerWidth === width, `Expected viewport ${width}, got ${innerWidth}`)
+  const results: Array<{ screen: string; applied: number }> = []
+  for (const scenario of scenarios) {
+    currentScenario = scenario.name
+    await act(async () => root.render(null))
+    history.replaceState(null, '', scenario.path)
+    await act(async () => root.render(scenario.render()))
+    await waitFor(() => Boolean(document.querySelector('.list-toolbar')))
+    check(!clearButton() && badgeCount() === 0, 'No reset action or badge without applied filters')
+    await act(async () => toggle().click())
+    const labels = [...document.querySelectorAll('.advanced-filter-panel.open [role="combobox"]')].map((node) => node.getAttribute('aria-label')!)
+    check(labels.length, 'Keep existing expanded filter controls')
+    let applied = 0
+    for (const label of labels) {
+      await choose(label)
+      applied += 1
+      check(badgeCount() === applied, `Count ${applied} applied dropdowns accurately`)
+      assertToolbar()
+    }
+    const dates = [...document.querySelectorAll<HTMLInputElement>('.advanced-filter-panel.open .date-picker-text')]
+    for (let index = 0; index < dates.length; index += 1) {
+      const input = dates[index]
+      await enter(input, index === 0 ? '01/01/2026' : '31/12/2026')
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      await settle()
+      applied += 1
+      check(badgeCount() === applied, `Count ${applied} dropdown/date conditions accurately, got ${badgeCount()}`)
+    }
+    assertToolbar()
+    const panel = document.querySelector<HTMLElement>('.advanced-filter-panel')!
+    const content = panel.querySelector('.advanced-filter-content')!.getBoundingClientRect()
+    const fields = panel.querySelector('.advanced-filter-fields')!.getBoundingClientRect()
+    check(Math.abs(content.bottom - fields.bottom) <= 1, 'Do not reserve a bottom action row or extra spacing')
+    await act(async () => toggle().click())
+    check(!panel.classList.contains('open') && clearButton(), 'Keep reset accessible with filters collapsed')
+    await act(async () => clearButton()!.click())
+    await settle()
+    check(!clearButton() && badgeCount() === 0 && !panel.classList.contains('open'), 'Clear filters without changing collapsed state')
+    const search = document.querySelector<HTMLInputElement>('.catalog-search input')!
+    await enter(search, 'QA')
+    await settle(350)
+    check(!clearButton() && badgeCount() === 0, 'Search retains its own clear action and is not counted as an advanced filter')
+    await act(async () => toggle().click())
+    await choose(labels[0])
+    await act(async () => clearButton()!.click())
+    await settle()
+    check(search.value === 'QA' && !clearButton(), 'Preserve the existing search query when clearing advanced filters')
+    check(panel.classList.contains('open'), 'Clearing must preserve expanded state')
+    results.push({ screen: scenario.name, applied })
+  }
+  currentScenario = 'prefiltered-accounts'
+  await act(async () => root.render(null))
+  history.replaceState(null, '', '/users?isActive=false&hasEmployee=false')
+  await act(async () => root.render(<UserCatalogPage onOpenUser={noop} onCreateUser={noop} canCreateUser={false} />))
+  await waitFor(() => Boolean(clearButton()))
+  check(badgeCount() === 2, 'Count both visible and URL-supplied account conditions')
+  await act(async () => clearButton()!.click())
+  await settle()
+  check(badgeCount() === 0, 'Reset every applied account condition')
+  currentScenario = 'employee-list-tree-counts'
+  await act(async () => root.render(null))
+  history.replaceState(null, '', '/employees?hasAccount=false')
+  await act(async () => root.render(<EmployeeCatalogPage onOpenEmployee={noop} onCreateEmployee={noop} canCreateEmployee={false} />))
+  await waitFor(() => Boolean(document.querySelector('.list-toolbar')))
+  await act(async () => toggle().click())
+  const employeeFilters = [...document.querySelectorAll('.advanced-filter-panel [role="combobox"]')].map((node) => node.getAttribute('aria-label')!)
+  for (const label of employeeFilters) await choose(label)
+  check(badgeCount() === 5, 'Count four employee dropdowns and the URL-supplied account condition')
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.employee-view-switch button')[1].click())
+  await settle()
+  check(badgeCount() === 2, 'Only count organizational filters applied in the employee tree')
+  await act(async () => clearButton()!.click())
+  check(badgeCount() === 0, 'Reset the currently applied tree filters')
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.employee-view-switch button')[0].click())
+  await settle()
+  check(badgeCount() === 3, 'Restore the counts for list-only filters when returning to the list')
+  await act(async () => clearButton()!.click())
+  check(badgeCount() === 0, 'Clear the remaining list filters normally')
+  for (const [query, count] of [['scope=processed&status=APPROVED&dateFrom=2026-01-01&dateTo=2026-12-31', 3], ['overdue=false', 1]] as const) {
+    currentScenario = `approval-prefilters-${count}`
+    await act(async () => root.render(null))
+    history.replaceState(null, '', `/approval-inbox?${query}`)
+    await act(async () => root.render(<ApprovalInboxPage onOpenRequest={noop} />))
+    await waitFor(() => Boolean(clearButton()))
+    check(badgeCount() === count, 'Count only the deadline/status and dates active in the current approval tab')
+    await act(async () => clearButton()!.click())
+    check(badgeCount() === 0, 'Clear URL-supplied approval filters')
+  }
+  currentScenario = 'module-unsaved-changes'
+  await act(async () => root.render(null))
+  history.replaceState(null, '', '/workspace-modules')
+  await act(async () => root.render(<WorkspaceModulesPage canUpdate />))
+  await waitFor(() => Boolean(document.querySelector('.list-toolbar')))
+  await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')!.click())
+  await act(async () => toggle().click())
+  await choose(document.querySelector('.advanced-filter-panel [role="combobox"]')!.getAttribute('aria-label')!)
+  await act(async () => clearButton()!.click())
+  check(!document.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')!.checked, 'Clearing filters must preserve unsaved module edits')
+  currentScenario = 'audit-screenshot'
+  await act(async () => root.render(null))
+  history.replaceState(null, '', '/audit-logs')
+  await act(async () => root.render(<><h1>Nhật ký hệ thống</h1><AuditLogCatalogPage /></>))
+  await waitFor(() => Boolean(document.querySelector('.list-toolbar')))
+  await act(async () => toggle().click())
+  for (const label of [...document.querySelectorAll('.advanced-filter-panel.open [role="combobox"]')].map((node) => node.getAttribute('aria-label')!)) await choose(label)
+  assertToolbar()
+  await settle(250)
+  const result = document.getElementById('result')!
+  result.dataset.result = 'passed'
+  result.textContent = JSON.stringify({ width, screens: results, requestCount: queries.length })
+  result.hidden = true
+}
+void run().catch((error: unknown) => {
+  const result = document.getElementById('result')!
+  result.dataset.result = 'failed'
+  result.textContent = error instanceof Error ? error.stack ?? error.message : String(error)
+})

@@ -2510,7 +2510,7 @@ export function FormBuilderEditorPage({
               className="form-builder-properties"
               aria-label="Thuộc tính trường"
             >
-              <div className="form-builder-sticky-pane">
+              <div className="form-builder-properties-pane">
                 <div className="form-builder-pane-heading is-compact">
                   <div className="form-builder-inspector-heading-title">
                     <h2>Thuộc tính trường</h2>

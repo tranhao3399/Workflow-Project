@@ -13,7 +13,7 @@ import { ErrorState, LoadingState } from "./DataStates";
 import { AdvancedFilterPanel } from "./ui/AdvancedFilterPanel";
 import { DataTable, EmptyTableRow } from "./ui/DataTable";
 import { FilterSelect } from "./ui/FilterSelect";
-import { ListToolbar } from "./ui/ListToolbar";
+import { ClearFiltersButton, ListToolbar } from "./ui/ListToolbar";
 import { PageHeader } from "./ui/PageHeader";
 import { SurfaceCard } from "./ui/SurfaceCard";
 import { SortableTableHeader } from "./ui/SortableTableHeader";
@@ -338,6 +338,7 @@ export function EmployeeCatalogPage({
                 </span>
                 {isRefreshing ? "Đang làm mới..." : "Làm mới"}
               </button>
+              <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
               <div
                 className="organization-view-switch employee-view-switch"
                 role="group"
@@ -459,17 +460,6 @@ export function EmployeeCatalogPage({
                     </>
                   )}
                 </div>
-                {activeFilterCount > 0 && (
-                  <div className="advanced-filter-actions">
-                    <button
-                      className="secondary-button compact-button"
-                      type="button"
-                      onClick={resetFilters}
-                    >
-                      Xóa bộ lọc
-                    </button>
-                  </div>
-                )}
               </div>
             </AdvancedFilterPanel>
           </div>

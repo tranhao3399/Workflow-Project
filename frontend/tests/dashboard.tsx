@@ -64,6 +64,10 @@ const adminData: DashboardData = {
     { id: 'audit-5', action: 'USER.ROLES_ADDED', actor: 'Nguyễn Minh Anh', resourceType: 'USER', resourceName: 'Phạm Quốc Huy', description: 'Gán vai trò duyệt mua hàng.', outcome: 'SUCCESS', occurredAt: '2026-12-14T01:40:00Z' },
   ],
 }
+const broadScopeData: DashboardData = {
+  ...data,
+  workflowGovernance: { ...data.workflowGovernance!, scopeLabel: 'Phòng Mua hàng, Cửa hàng Hồ Chí Minh, Nhân viên thuộc tuyến quản lý' },
+}
 const expectedWidth = Number(new URLSearchParams(window.location.search).get('width'))
 const navigationItems: NavigationItem[] = [
   { key: 'approval-inbox', label: 'Phê duyệt', section: 'workspace' },
@@ -97,7 +101,7 @@ window.fetch = async (input) => {
   if (url.pathname.endsWith('/employees/filter-options')) return new Response(JSON.stringify({ data: { departments: [], workUnits: [], positions: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
   return new Response(JSON.stringify({ data: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
-const dashboard = (value = data) => { currentDashboard = value; return <OverviewDashboard data={value} navigationItems={value.canApprove ? navigationItems : navigationItems.filter((item) => item.key !== 'approval-inbox')} onNavigate={(item, filter) => { navigation = { key: item.key, filter } }} onCreateRequest={(id) => { created = id ?? 'new' }} onOpenRequest={(id) => { opened = id }} onOpenApproval={(id) => { opened = id }} /> }
+const dashboard = (value = data, allowedNavigation = navigationItems) => { currentDashboard = value; return <OverviewDashboard data={value} navigationItems={value.canApprove ? allowedNavigation : allowedNavigation.filter((item) => item.key !== 'approval-inbox')} onNavigate={(item, filter) => { navigation = { key: item.key, filter } }} onCreateRequest={(id) => { created = id ?? 'new' }} onOpenRequest={(id) => { opened = id }} onOpenApproval={(id) => { opened = id }} /> }
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
 
 async function run() {
@@ -118,7 +122,8 @@ async function run() {
   const overdueBounds = document.querySelector('.dashboard-overdue-filter')!.getBoundingClientRect()
   assert(approvalBounds.top === personalBounds.top && approvalBounds.height === personalBounds.height, 'Both manager tabs must share a single line and height')
   assert(document.querySelectorAll('[role="tablist"] [role="tab"]').length === 2, 'Keep exactly two work tabs')
-  assert(overdueBounds.top >= approvals.querySelector('.dashboard-section-heading')!.getBoundingClientRect().bottom, 'Place overdue filtering below the work tabs')
+  assert(overdueBounds.top >= approvals.querySelector('.dashboard-section-heading')!.getBoundingClientRect().bottom, 'Keep filtering in the work toolbar below the heading')
+  assert(Math.abs(overdueBounds.top - approvalBounds.top) < 1, 'Keep the two tabs and compact overdue control on one toolbar line')
   assert(document.querySelector('.dashboard-approval-filters .dashboard-overdue-filter') && !document.querySelector('[role="tablist"] .dashboard-overdue-filter'), 'Overdue must be a subordinate approval filter')
   const badgeStyle = getComputedStyle(rows[0].querySelector('.status-badge')!)
   const neutralColor = getComputedStyle(rows[3].querySelector('.dashboard-row-meta')!).color
@@ -134,26 +139,46 @@ async function run() {
     }
   }
   assert(rows[0].querySelector('.status-badge.status-overdue')?.textContent === 'Quá hạn' && rows[3].querySelector('.status-badge.status-in_progress')?.textContent === 'Chờ duyệt', 'Use shared status components for both deadline states')
-  const scope = document.querySelector('.dashboard-main-stack > .dashboard-scope-card')!
-  assert(scope.querySelector('.dashboard-scope-name')?.textContent === data.workflowGovernance?.scopeLabel, 'Use the actual management scope')
-  assert(scope.querySelector('.is-overdue strong')?.textContent === '6', 'Keep scoped overdue counts separate from assigned overdue counts')
-  assert(document.querySelectorAll('.dashboard-governance-card').length === 0, 'Replace the full-width HR group with a compact employee link for managers')
-  assert(scope.querySelector('.dashboard-scope-employees')?.textContent?.startsWith(String(data.hrSummary?.activeEmployees)), 'Use the scoped active employee count in the compact link')
+  const scope = document.querySelector('.dashboard-side-stack > .dashboard-scope-card')!
+  assert(scope.querySelector('h3')?.textContent === 'Tổng quan phạm vi quản lý', 'Use a title that includes descendants and reporting-line scope')
+  assert(scope.querySelector('.dashboard-governance-head p')?.textContent === `Phạm vi phiếu: ${data.workflowGovernance?.scopeLabel}`, 'Use the actual request management scope from the API')
+  const scopeRows = [...scope.querySelectorAll<HTMLButtonElement>('button.dashboard-governance-stat-row')]
+  assert(scopeRows.length === 3, 'Use shared admin stat rows for running requests, overdue requests and active employees')
+  assert(scopeRows.map((row) => row.querySelector('strong')?.textContent).join('|') === '9|6|8', 'Keep managed counts separate from the four assigned tasks and three assigned overdue tasks')
+  assert(!document.querySelector('.dashboard-main-stack > .dashboard-scope-card'), 'Reserve the left column for personal work')
+  assert(scope.nextElementSibling?.classList.contains('dashboard-side-card'), 'Place the scope summary immediately above quick forms')
+  assert(![...scope.querySelectorAll('button')].some((button) => button.textContent?.includes('Theo dõi phiếu')), 'Remove the separate tracking button')
+  assert(scopeRows[2].querySelector('small')?.textContent?.includes('phạm vi nhân sự'), 'Explain the independent employee visibility scope')
   assert(!document.querySelector('.dashboard-governance-section')?.textContent?.includes('SLA'), 'Do not duplicate the scoped operating counts')
   assert(!document.querySelector('.dashboard-side-card .dashboard-section-heading p'), 'Keep quick forms concise')
-  assert(!document.querySelector('.dashboard-quick-forms button:last-child .dashboard-quick-form-desc'), 'Hide descriptions repeating the form name')
+  assert(!document.querySelector('.dashboard-quick-forms small, .dashboard-quick-form-tag, .dashboard-quick-form-desc'), 'Use a concise quick-form list without descriptions or category chips')
+  assert(document.querySelector('.dashboard-quick-forms button')?.getAttribute('title')?.includes(data.quickForms[0].groupName!), 'Retain form group context in the tooltip')
   assert(/^\d{2}\/\d{2}\/\d{4} \u00b7 \d{2}:\d{2}$/.test(rows[0].querySelector('time')!.textContent!), 'Keep date and time together')
   if (window.innerWidth >= 1100) {
     const createButton = document.querySelector<HTMLElement>('.dashboard-create-button')!
     assert(createButton.getBoundingClientRect().height === 36 && getComputedStyle(createButton).paddingLeft === '12px', 'Preserve the compact create action')
     assert(Math.abs(createButton.getBoundingClientRect().right - document.querySelector('.dashboard-side-card')!.getBoundingClientRect().right) < 1, 'Align the create action with the side column')
-    assert(scope.getBoundingClientRect().top >= approvals.getBoundingClientRect().bottom, 'Keep the operating summary directly below the queue')
+    if (window.innerWidth > 1180) {
+      const main = document.querySelector('.dashboard-main-stack')!.getBoundingClientRect()
+      const side = document.querySelector('.dashboard-side-stack')!.getBoundingClientRect()
+      const share = main.width / (main.width + side.width)
+      assert(Math.abs(main.top - side.top) < 1 && main.right < side.left && share > 0.64 && share < 0.69, 'Keep personal work left and the scope summary right at roughly 66/34')
+    }
     const overdue = rows[0].querySelector('.status-badge.status-overdue')!.getBoundingClientRect()
     const deadline = rows[0].querySelector('time')!.getBoundingClientRect()
     assert(overdue.bottom <= deadline.top && Math.abs(overdue.right - deadline.right) < 1, 'Align status above the deadline')
     const title = rows[0].querySelector<HTMLElement>('.dashboard-request-title')!
     assert(title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis', 'Retain full request titles while truncating the row')
     assert(document.querySelector('.dashboard-side-card')!.getBoundingClientRect().height < document.querySelector('.dashboard-main-stack')!.getBoundingClientRect().height, 'The shorter side column must end with its content')
+  }
+  for (const [index, expected] of [
+    { key: 'request-monitoring', filter: { status: 'IN_PROGRESS' } },
+    { key: 'request-monitoring', filter: { status: 'IN_PROGRESS', overdue: 'true' } },
+    { key: 'employees', filter: { isActive: 'true' } },
+  ].entries()) {
+    navigation = undefined
+    await act(async () => scopeRows[index].click())
+    assert(JSON.stringify(readNavigation()) === JSON.stringify(expected), 'Keep the precise target and filter of each scoped metric')
   }
   assert(document.documentElement.scrollWidth <= window.innerWidth, 'The manager layout must not overflow')
   await act(async () => rows[0].click())
@@ -181,7 +206,7 @@ async function run() {
   assert(document.querySelectorAll('.dashboard-main-card .dashboard-action-row').length === 4 && document.querySelector('.dashboard-overdue-filter')?.getAttribute('aria-pressed') === 'false', 'Returning to approvals must start with the full pending queue')
   await act(async () => document.querySelector<HTMLButtonElement>('.dashboard-overdue-filter')!.click())
   assert(document.querySelectorAll('.dashboard-main-card .dashboard-action-row').length === 3, 'The subordinate overdue filter must still filter the approval list')
-  await act(async () => document.querySelector<HTMLButtonElement>('.dashboard-scope-employees')!.click())
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.dashboard-scope-card button.dashboard-governance-stat-row')[2].click())
   assert(readNavigation()?.key === 'employees' && readNavigation()?.filter?.isActive === 'true', 'Open the active employee list in the existing actor scope')
   window.history.replaceState(null, '', '/employees?isActive=true')
   await act(async () => root.render(<EmployeeCatalogPage onOpenEmployee={() => undefined} onCreateEmployee={() => undefined} canCreateEmployee={false} />))
@@ -229,9 +254,24 @@ async function run() {
   const userRow = [...document.querySelectorAll<HTMLButtonElement>('button.dashboard-governance-stat-row')].find((node) => node.textContent?.includes('T\u00e0i kho\u1ea3n ho\u1ea1t \u0111\u1ed9ng'))!
   await act(async () => userRow.click())
   assert(readNavigation()?.key === 'users' && readNavigation()?.filter?.isActive === 'true', 'Keep admin metric rows clickable with their original filters')
+  await act(async () => root.render(dashboard(broadScopeData)))
+  assert(document.querySelector('.dashboard-scope-card h3')?.textContent === 'Tổng quan phạm vi quản lý', 'Do not mislabel a multi-unit reporting scope as one department')
+  assert(document.querySelector('.dashboard-scope-card p')?.textContent?.includes(broadScopeData.workflowGovernance!.scopeLabel!), 'Keep the complete backend scope label for multiple units')
+  assert(document.documentElement.scrollWidth <= window.innerWidth, 'Long management scope names must wrap inside the right column')
+  await act(async () => root.render(dashboard(data, navigationItems.filter((item) => item.key !== 'employees'))))
+  assert(document.querySelectorAll('.dashboard-scope-card .dashboard-governance-stat-row').length === 2, 'Preserve employee metric visibility when employee navigation is not permitted')
+  await act(async () => root.render(dashboard(data, navigationItems.filter((item) => item.key !== 'request-monitoring'))))
+  assert(document.querySelectorAll('.dashboard-scope-card button.dashboard-governance-stat-row').length === 1, 'Do not add request navigation outside the existing allowed menu')
+  await act(async () => root.render(dashboard({ ...data, workflowGovernance: undefined, hrSummary: undefined })))
+  assert(!document.querySelector('.dashboard-scope-card'), 'Do not invent a management summary without backend scope data')
+  await act(async () => root.render(dashboard({ ...data, canCreateRequest: false })))
+  assert(!document.querySelector('.dashboard-create-button, .dashboard-quick-forms'), 'TC-DASH-004: disabled creation must hide both entry points even with stale quick forms')
+  assert(document.querySelector('.dashboard-scope-card'), 'Disabling creation must preserve the existing management summary')
+  await act(async () => root.render(dashboard({ ...employeeData, canCreateRequest: false })))
+  assert(!document.querySelector('.dashboard-side-stack') && document.querySelector('.dashboard-work-grid-single'), 'TC-DASH-004: keep the personal list full width when no side widgets are available')
   await act(async () => root.render(<div />))
-  await act(async () => root.render(dashboard(screenshotView === 'admin' ? adminData : screenshotView === 'employee' ? employeeData : data)))
+  await act(async () => root.render(dashboard(screenshotView === 'admin' ? adminData : screenshotView === 'employee' ? employeeData : screenshotView === 'manager-multiple' ? broadScopeData : data)))
   if (screenshotView === 'manager-own') await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click())
 }
 
-void run().then(() => { const result = document.getElementById('result')!; result.dataset.result = 'passed'; result.textContent = 'Passed: queue priority, combined metrics, actual overdue filter, scoped governance, compact layout, and permissions'; result.hidden = true }).catch((error: unknown) => { const result = document.getElementById('result')!; result.dataset.result = 'failed'; result.textContent = error instanceof Error ? error.stack ?? error.message : String(error) })
+void run().then(() => { const result = document.getElementById('result')!; result.dataset.result = 'passed'; result.textContent = 'Passed: 66/34 layout, scoped management rows and filters, assigned tasks, compact quick forms, multi-unit scopes, and permission visibility'; result.hidden = true }).catch((error: unknown) => { const result = document.getElementById('result')!; result.dataset.result = 'failed'; result.textContent = error instanceof Error ? error.stack ?? error.message : String(error) })

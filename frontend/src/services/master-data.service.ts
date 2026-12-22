@@ -260,6 +260,7 @@ export async function deleteDepartmentFromApi(
 }
 
 export interface DepartmentAuditLog {
+  metadata?: Record<string, unknown>;
   _id?: string;
   id?: string;
   occurredAt: string;
@@ -277,6 +278,7 @@ export interface DepartmentAuditLog {
 }
 
 export interface JobTitleAuditLog {
+  metadata?: Record<string, unknown>;
   _id?: string;
   id?: string;
   occurredAt: string;

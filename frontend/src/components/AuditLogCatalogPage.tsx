@@ -2,14 +2,14 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react'
 import { listAuditLogs } from '../services/audit-logs.service'
 import type { AuditLogQuery, AuditLogRecord, AuditModuleFilter, AuditOutcome } from '../types/audit-logs'
-import { auditModuleLabel, auditObjectName, auditPermissionLabel, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
+import { auditFieldLabel, auditFieldValue, flattenAuditSnapshot, auditModuleLabel, auditObjectName, auditPerformerLabel, auditPermissionLabel, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
 import { formatDate, formatRole } from '../utils/formatters'
 import { ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
 import { DatePicker } from './ui/DatePicker'
 import { FilterSelect } from './ui/FilterSelect'
-import { ListToolbar } from './ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from './ui/ListToolbar'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { TablePagination } from './ui/TablePagination'
 
@@ -200,6 +200,7 @@ type AuditChangeEntry =
 
 function auditOperationMode(log: AuditLogRecord): AuditOperationMode {
   const operation = log.action.trim().toUpperCase().split('.').at(-1) ?? ''
+  if (['ROLES_ADDED', 'ROLES_REMOVED', 'EMPLOYEE_LINKED', 'EMPLOYEE_UNLINKED', 'POSITIONS_ADDED', 'POSITIONS_DELETED'].includes(operation)) return 'update'
   if (operation === 'DELETED' || operation === 'REMOVED' || operation === 'VOIDED') return 'delete'
   if (operation === 'CREATED' || operation === 'DRAFT_CREATED' || operation === 'CLONED' || operation === 'DUPLICATED') {
     return 'create'
@@ -217,12 +218,23 @@ function formatArrayDiffItem(fieldKey: string, value: string): string {
   return value
 }
 
+function auditArrayItemLabel(log: AuditLogRecord, key: string, raw: string, side: 'before' | 'after'): string {
+  const identities = log.changes?.references?.[side]?.[key]
+  if (Array.isArray(identities)) {
+    const identity = identities.find((item) => item.id === raw || item.code === raw)
+    if (identity) return auditFieldValue({ references: { [side]: { [key]: identity } } }, key, side, raw)
+  }
+  let value: unknown = raw
+  try { value = JSON.parse(raw) as unknown } catch { /* primitive value */ }
+  return auditFieldValue(undefined, key, side, [value], (item) => formatArrayDiffItem(key, String(item)))
+}
+
 function normalizeArrayItems(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const unique = new Set(
     value
       .filter((item) => item !== undefined && item !== null && item !== '')
-      .map((item) => String(item).trim())
+      .map((item) => typeof item === 'object' ? JSON.stringify(item) : String(item).trim())
       .filter(Boolean),
   )
   return [...unique].sort((left, right) => left.localeCompare(right))
@@ -252,20 +264,13 @@ function displayValue(value: unknown): string {
 }
 
 function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChangeEntry[] {
-  const settings = log.resource.type === 'WORKSPACE_MODULE' && log.resource.id === 'SYSTEM_SETTINGS'
-  const flattenSettings = (snapshot: Record<string, unknown>, prefix = ''): Record<string, unknown> =>
-    Object.fromEntries(Object.entries(snapshot).flatMap(([key, value]) => {
-      const path = prefix ? `${prefix}.${key}` : key
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        return Object.entries(flattenSettings(value as Record<string, unknown>, path))
-      }
-      return fieldLabels[path] ? [[path, value]] : []
-    }))
-  const before = settings ? flattenSettings(log.changes?.before ?? {}) : log.changes?.before ?? {}
-  const after = settings ? flattenSettings(log.changes?.after ?? {}) : log.changes?.after ?? {}
+  const legacyPositionRemoval = log.action === 'DEPARTMENT.POSITIONS_DELETED' && !log.changes?.before
+  const before = flattenAuditSnapshot(legacyPositionRemoval ? log.changes?.after ?? {} : log.changes?.before ?? {})
+  const after = flattenAuditSnapshot(legacyPositionRemoval ? {} : log.changes?.after ?? {})
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
   return keys.flatMap((key): AuditChangeEntry[] => {
-    if (key === 'roleIds' && keys.includes('roles')) return []
+    if (key === 'roles' && keys.includes('roleIds')) return []
+    if (key === 'employeeCode' && keys.includes('employeeId')) return []
     const beforeValue = before[key]
     const afterValue = after[key]
 
@@ -276,7 +281,7 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
       const afterSet = new Set(afterItems)
       const added = afterItems
         .filter((item) => !beforeSet.has(item))
-        .map((raw) => ({ raw, label: formatArrayDiffItem(key, raw) }))
+        .map((raw) => ({ raw, label: auditArrayItemLabel(log, key, raw, 'after') }))
       const removed = beforeItems
         .filter((item) => !afterSet.has(item))
         .map((raw) => ({ raw, label: formatArrayDiffItem(key, raw) }))
@@ -284,7 +289,7 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
       return [{
         kind: 'arrayDiff',
         fieldKey: key,
-        label: fieldLabels[key] ?? key,
+        label: fieldLabels[key] ?? auditFieldLabel(key),
         added,
         removed,
       }]
@@ -295,8 +300,8 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
       return [{
         kind: 'singleScalar',
         fieldKey: key,
-        label: fieldLabels[key] ?? key,
-        value: displayFieldValue(key, beforeValue),
+        label: fieldLabels[key] ?? auditFieldLabel(key),
+        value: auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(key, value)),
         tone: booleanStatusTone(key, beforeValue),
       }]
     }
@@ -306,19 +311,19 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
       return [{
         kind: 'singleScalar',
         fieldKey: key,
-        label: fieldLabels[key] ?? key,
-        value: displayFieldValue(key, afterValue),
+        label: fieldLabels[key] ?? auditFieldLabel(key),
+        value: auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(key, value)),
         tone: booleanStatusTone(key, afterValue),
       }]
     }
 
-    const formattedBefore = displayFieldValue(key, beforeValue)
-    const formattedAfter = displayFieldValue(key, afterValue)
-    if (Object.is(beforeValue, afterValue) || formattedBefore === formattedAfter) return []
+    const formattedBefore = auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(key, value))
+    const formattedAfter = auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(key, value))
+    if (Object.is(beforeValue, afterValue)) return []
     return [{
       kind: 'scalar',
       fieldKey: key,
-      label: fieldLabels[key] ?? key,
+      label: fieldLabels[key] ?? auditFieldLabel(key),
       before: formattedBefore,
       after: formattedAfter,
       beforeTone: booleanStatusTone(key, beforeValue),
@@ -569,13 +574,14 @@ export function AuditLogCatalogPage() {
           <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} onChange={(event) => { cancelPendingFocus(); setSearchInput(event.target.value) }} placeholder="Người thực hiện, hành động hoặc đối tượng" />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa nội dung tìm kiếm" onClick={() => { cancelPendingFocus(); setSearchInput(''); setSearch(''); setPage(1); searchRef.current?.focus() }}>×</button>}</span></label>
           <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}><svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg><span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}</button>
           <button className="secondary-button catalog-refresh-button" type="button" disabled={isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+          <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
         </div>
         <AdvancedFilterPanel id="audit-log-filters" label="Bộ lọc nhật ký hệ thống" isOpen={isFilterOpen}><div className="advanced-filter-content audit-log-filter-content"><div className="advanced-filter-fields">
           <label><span>Phân hệ</span><FilterSelect ariaLabel="Lọc theo phân hệ" value={filters.module ?? ''} options={moduleOptions} onChange={(value) => updateFilters({ module: value as AuditModuleFilter | '' })} isOpen={openSelect === 'module'} onOpenChange={(open) => setOpenSelect(open ? 'module' : null)} /></label>
           <label><span>Kết quả</span><FilterSelect ariaLabel="Lọc theo kết quả" value={filters.outcome ?? ''} options={outcomeOptions} onChange={(value) => updateFilters({ outcome: value ? value as AuditOutcome : undefined })} isOpen={openSelect === 'outcome'} onOpenChange={(open) => setOpenSelect(open ? 'outcome' : null)} /></label>
           <label><span>Từ ngày</span><DatePicker ariaLabel="Từ ngày" value={filters.startDate} maxDate={filters.endDate} onChange={(value) => updateFilters({ startDate: value ?? '' })} /></label>
           <label><span>Đến ngày</span><DatePicker ariaLabel="Đến ngày" value={filters.endDate} minDate={filters.startDate} onChange={(value) => updateFilters({ endDate: value ?? '' })} /></label>
-        </div>{activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}</div></AdvancedFilterPanel>
+        </div></div></AdvancedFilterPanel>
       </div></ListToolbar>
       <DataTable className="admin-table audit-log-table" fixedLayout><thead><tr><th>Thời gian</th><th>Nội dung nhật ký</th><th>Kết quả</th><th>Phân hệ</th><th>Chi tiết</th></tr></thead><tbody>
         {items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có nhật ký phù hợp với điều kiện tra cứu." /> : items.map((log) => {
@@ -655,10 +661,12 @@ export function AuditLogCatalogPage() {
                 </div>
               )}
               <div className={hasBusinessSection ? 'audit-log-detail-meta has-divider' : 'audit-log-detail-meta'}>
+                <div><span>Người thực hiện</span><strong>{auditPerformerLabel({ actor: log.actor, metadata: log.metadata }) || '—'}</strong></div>
                 <div><span>Mã yêu cầu truy vết (Request ID)</span><div className="audit-log-copy-value"><code className="audit-log-tech-value">{log.requestId}</code><button type="button" aria-label="Sao chép mã yêu cầu truy vết" title={copiedTechKey === requestCopyKey ? 'Đã sao chép' : 'Sao chép'} onClick={() => void copyTechValue(requestCopyKey, log.requestId)}>{copiedTechKey === requestCopyKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button></div></div>
                 <div><span>Địa chỉ IP</span><code className="audit-log-tech-value">{normalizedIpAddress(log.context?.ipAddress)}</code></div>
                 <div><span>Đường dẫn API (Endpoint)</span><code className="audit-log-tech-value">{endpoint}</code></div>
                 {internalResourceId && <div><span>ID đối tượng nội bộ</span><div className="audit-log-copy-value"><code className="audit-log-tech-value">{internalResourceId}</code><button type="button" aria-label="Sao chép ID đối tượng nội bộ" title={copiedTechKey === resourceCopyKey ? 'Đã sao chép' : 'Sao chép'} onClick={() => void copyTechValue(resourceCopyKey, internalResourceId)}>{copiedTechKey === resourceCopyKey ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button></div></div>}
+                {log.changes?.references && <div><span>Định danh tham chiếu (kỹ thuật)</span><details><summary>Xem ObjectId trước/sau</summary>{(['before', 'after'] as const).map((side) => <div key={side}><strong>{side === 'before' ? 'Trước' : 'Sau'}</strong>{Object.entries(log.changes?.references?.[side] ?? {}).map(([path, value]) => <div key={path}><span>{auditFieldLabel(path)}</span><code className="audit-log-tech-value">{(Array.isArray(value) ? value : value ? [value] : []).map((item) => item.id).join(', ') || 'Không có'}</code></div>)}</div>)}</details></div>}
                 {stepKey && <div><span>Mã bước xử lý (stepKey)</span><code className="audit-log-tech-value">{stepKey}</code></div>}
               </div>
             </div></td></tr>}

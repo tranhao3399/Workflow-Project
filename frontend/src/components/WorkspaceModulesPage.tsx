@@ -7,7 +7,7 @@ import { EmptyState, ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
 import { FilterSelect } from './ui/FilterSelect'
-import { ListToolbar } from './ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from './ui/ListToolbar'
 import { PageHeader } from './ui/PageHeader'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { TablePagination } from './ui/TablePagination'
@@ -190,6 +190,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
               <span className={isLoading ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
               {isLoading ? 'Đang làm mới...' : 'Làm mới'}
             </button>
+            <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
           </div>
           <AdvancedFilterPanel singleField id="workspace-modules-filters" label="Bộ lọc không gian làm việc" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
@@ -210,13 +211,6 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
                   />
                 </label>
               </div>
-              {activeFilterCount > 0 && (
-                <div className="advanced-filter-actions">
-                  <button className="secondary-button compact-button" type="button" onClick={resetFilters}>
-                    Xóa bộ lọc
-                  </button>
-                </div>
-              )}
             </div>
           </AdvancedFilterPanel>
         </div>
@@ -228,7 +222,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
             <EmptyTableRow colSpan={4} message="Không tìm thấy module phù hợp." />
           ) : (
             rows.map((module) => <tr key={module.moduleKey}>
-              <td><strong>{module.moduleKey === 'FORM_BUILDER' ? 'Quản lý biểu mẫu' : module.name}</strong><span className="cell-subtitle">{module.moduleKey}</span></td>
+              <td><strong>{module.moduleKey === 'FORM_BUILDER' ? 'Quản lý biểu mẫu' : module.name}</strong></td>
               <td>{module.groupKey === 'ADMIN' ? 'Quản trị' : 'Không gian làm việc'}</td>
               <td><span className="module-path">{module.path}</span></td>
               <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={!canUpdate || isSaving || isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>

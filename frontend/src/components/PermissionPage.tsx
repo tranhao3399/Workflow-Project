@@ -6,7 +6,7 @@ import { ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
 import { FilterSelect } from './ui/FilterSelect'
-import { ListToolbar } from './ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from './ui/ListToolbar'
 import { PageHeader } from './ui/PageHeader'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { SortableTableHeader } from './ui/SortableTableHeader'
@@ -118,8 +118,9 @@ export function PermissionPage({ onCreateRole, onOpenRole, canCreateRole }: Perm
             <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Mã hoặc tên vai trò" />{searchInput && <button className="clear-search-button" type="button" onClick={() => { setSearchInput(''); setSearchQuery(''); setPage(1); window.requestAnimationFrame(() => searchRef.current?.focus()) }} aria-label="Xóa nội dung tìm kiếm">×</button>}</span></label>
             <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(false) }}><svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg><span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}</button>
             <button className="secondary-button catalog-refresh-button" type="button" disabled={isRefreshing} onClick={resetAndLoad}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+            <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
           </div>
-          <AdvancedFilterPanel singleField id="role-filters" label="Bộ lọc vai trò" isOpen={isFilterOpen}><div className="advanced-filter-content"><div className="advanced-filter-fields"><label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc theo trạng thái vai trò" value={status} options={[{ value: 'ALL', label: 'Tất cả trạng thái' }, { value: 'ACTIVE', label: 'Hoạt động' }, { value: 'INACTIVE', label: 'Ngưng hoạt động' }]} isOpen={openSelect} onOpenChange={setOpenSelect} onChange={(value) => { setStatus(value as StatusFilter); setPage(1) }} /></label></div>{activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}</div></AdvancedFilterPanel>
+          <AdvancedFilterPanel singleField id="role-filters" label="Bộ lọc vai trò" isOpen={isFilterOpen}><div className="advanced-filter-content"><div className="advanced-filter-fields"><label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc theo trạng thái vai trò" value={status} options={[{ value: 'ALL', label: 'Tất cả trạng thái' }, { value: 'ACTIVE', label: 'Hoạt động' }, { value: 'INACTIVE', label: 'Ngưng hoạt động' }]} isOpen={openSelect} onOpenChange={setOpenSelect} onChange={(value) => { setStatus(value as StatusFilter); setPage(1) }} /></label></div></div></AdvancedFilterPanel>
         </div>
       </ListToolbar>
       <DataTable className="admin-table master-data-table role-catalog-table" fixedLayout><thead><tr>

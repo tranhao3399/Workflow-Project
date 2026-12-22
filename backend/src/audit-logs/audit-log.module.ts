@@ -4,6 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { AuditLogController } from './audit-log.controller.js';
 import { AuditLogService } from './audit-log.service.js';
+import { AuditReferenceService } from './audit-reference.service.js';
 import { AuditLog, AuditLogSchema } from './schemas/audit-log.schema.js';
 
 @Module({
@@ -15,7 +16,7 @@ import { AuditLog, AuditLogSchema } from './schemas/audit-log.schema.js';
     PassportModule.register({ defaultStrategy: 'jwt' }),
   ],
   controllers: [AuditLogController],
-  providers: [AuditLogService],
+  providers: [AuditLogService, AuditReferenceService],
   exports: [AuditLogService],
 })
 export class AuditLogModule {}

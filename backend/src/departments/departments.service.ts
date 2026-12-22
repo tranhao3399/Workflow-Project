@@ -359,24 +359,41 @@ export class DepartmentsService {
     assignmentIds: string[],
   ) {
     await this.requireDepartmentAccess(request.user!.id, departmentId);
+    return withSerializedTransaction(this.connection, 'POSITION_REFERENCES', (session) =>
+      this.removePositionsInTransaction(request, departmentId, assignmentIds, session));
+  }
+
+  private async removePositionsInTransaction(
+    request: RequestWithContext,
+    departmentId: string,
+    assignmentIds: string[],
+    session?: ClientSession,
+  ) {
     const [department, assignments] = await Promise.all([
-      this.departments.findById(departmentId).exec(),
-      this.departmentPositions
+      queryWithSession(this.departments.findById(departmentId), session).exec(),
+      queryWithSession(this.departmentPositions
         .find({ _id: { $in: assignmentIds }, departmentId })
-        .lean()
+        .lean(), session)
         .exec(),
     ]);
     if (!department) throw new NotFoundException('Không tìm thấy phòng ban.');
     if (assignments.length !== assignmentIds.length)
       throw new NotFoundException('Có vị trí gán không tồn tại.');
     const positionIds = assignments.map((assignment) => assignment.positionId);
-    const positions = await this.positions
+    const isInUse = await queryWithSession(this.employees.exists({
+      departmentId,
+      positionId: { $in: positionIds },
+    }), session).exec();
+    if (isInUse) {
+      throw new ConflictException('Không thể gỡ chức danh đang được sử dụng bởi nhân viên trong phòng ban.');
+    }
+    const positions = await queryWithSession(this.positions
       .find({ _id: { $in: positionIds } })
       .select({ name: 1 })
-      .lean()
+      .lean(), session)
       .exec();
-    await this.departmentPositions
-      .deleteMany({ _id: { $in: assignmentIds }, departmentId })
+    await queryWithSession(this.departmentPositions
+      .deleteMany({ _id: { $in: assignmentIds }, departmentId }), session)
       .exec();
     await this.audit(
       request,
@@ -389,6 +406,7 @@ export class DepartmentsService {
           name: position.name,
         })),
       },
+      session,
     );
     return { removedCount: assignmentIds.length };
   }
@@ -924,6 +942,18 @@ export class DepartmentsService {
     after?: Record<string, unknown>,
     session?: ClientSession,
   ) {
+    if (action === 'DEPARTMENT.POSITIONS_ADDED' || action === 'DEPARTMENT.POSITIONS_DELETED') {
+      const assignments = await queryWithSession(this.departmentPositions.find({ departmentId: item._id }), session)
+        .select({ positionId: 1 }).lean().exec();
+      const nextIds = assignments.map((assignment) => assignment.positionId.toString());
+      const affected = Array.isArray(after?.positions) ? after.positions as Array<{ id: string }> : [];
+      const affectedIds = affected.map((position) => position.id);
+      const previousIds = action === 'DEPARTMENT.POSITIONS_ADDED'
+        ? nextIds.filter((id) => !affectedIds.includes(id))
+        : [...new Set([...nextIds, ...affectedIds])];
+      before = { positions: previousIds };
+      after = { positions: nextIds };
+    }
     await this.auditLogs.record(request, {
       action,
       outcome: AuditOutcome.SUCCESS,

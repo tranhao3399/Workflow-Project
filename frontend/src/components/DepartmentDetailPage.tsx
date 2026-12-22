@@ -1436,6 +1436,7 @@ export function DepartmentDetailPage({
                         <strong>
                           {formatAuditSentence({
                             action: log.action,
+                            metadata: log.metadata,
                             actor: log.actor,
                             currentUserId,
                             resourceType: 'DEPARTMENT',

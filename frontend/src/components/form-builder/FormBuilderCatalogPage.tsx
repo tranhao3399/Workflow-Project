@@ -17,7 +17,7 @@ import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { FilterSelect } from '../ui/FilterSelect'
-import { ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -207,6 +207,7 @@ export function FormBuilderCatalogPage({
               <span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
             </button>
             <button className="secondary-button catalog-refresh-button" type="button" disabled={isLoading || isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+            <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
           </div>
           <AdvancedFilterPanel id="form-builder-filters" label="Bộ lọc danh sách biểu mẫu" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
@@ -214,7 +215,6 @@ export function FormBuilderCatalogPage({
                 <label><span>Nhóm biểu mẫu</span><FilterSelect ariaLabel="Lọc nhóm biểu mẫu" value={selectedGroupId ?? ''} options={groupOptions} isOpen={openSelect === 'group'} onOpenChange={(open) => setOpenSelect(open ? 'group' : null)} onChange={(value) => selectGroup(value || null)} /></label>
                 <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái biểu mẫu" value={status} options={statusOptions} isOpen={openSelect === 'status'} onOpenChange={(open) => setOpenSelect(open ? 'status' : null)} onChange={(value) => { setStatus(value as DefinitionStatusFilterValue); setPage(1); setIsLoading(true) }} /></label>
               </div>
-              {activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}
             </div>
           </AdvancedFilterPanel>
         </div>

@@ -4,6 +4,7 @@ import type { ApiDataResponse } from './api-client'
 import type { UserRole } from '../types/auth'
 
 interface AuditLogApiRecord {
+  metadata?: Record<string, unknown>
   _id: string
   occurredAt: string
   action: string
@@ -120,5 +121,6 @@ export async function getUserActivity(userId: string): Promise<UserActivityLog[]
     actorName: item.actor.fullName,
     actorEmployeeCode: item.actor.employeeCode,
     changes: item.changes,
+    metadata: item.metadata,
   }))
 }

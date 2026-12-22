@@ -18,7 +18,7 @@ import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { DatePicker } from '../ui/DatePicker'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
-import { ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -337,6 +337,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
               <span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
               {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
             </button>
+            <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetAdvancedFilters} />
           </div>
           <AdvancedFilterPanel id="approval-inbox-filters" label="Bộ lọc danh sách phê duyệt" isOpen={isFilterOpen}>
             <div className="advanced-filter-content">
@@ -385,17 +386,6 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
                   />
                 </label>
               </div>
-              {activeFilterCount > 0 && (
-                <div className="advanced-filter-actions">
-                  <button
-                    className="secondary-button compact-button"
-                    type="button"
-                    onClick={resetAdvancedFilters}
-                  >
-                    Xóa bộ lọc
-                  </button>
-                </div>
-              )}
             </div>
           </AdvancedFilterPanel>
         </div>

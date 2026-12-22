@@ -46,6 +46,7 @@ window.fetch = async (input, options) => {
     return json(preferences)
   }
   if (url.pathname.endsWith('/settings/me')) return json({
+    emailDeliveryEnabled: false,
     canManageSystemSettings: false, canEditSystemSettings: false, canApprove: false, sessions: [], preferences,
   })
   throw new Error(`Unexpected request: ${url.pathname}`)
@@ -111,6 +112,7 @@ const unloadPrevented = () => {
 async function verifySettings() {
   await act(async () => root.render(<SettingsPage user={{ id: 'review-admin', email: 'review@example.test' } as never} onBack={noop} onOpenMyAccount={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('[role="switch"]')))
+  check(document.querySelector('.settings-email-warning')?.textContent?.includes('đã tắt gửi email toàn hệ thống'), 'Personal settings must explain when system email is disabled')
   check(!unloadPrevented(), 'Clean settings should not warn before unload')
   await act(async () => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
   await settle()

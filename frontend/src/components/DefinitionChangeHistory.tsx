@@ -43,7 +43,13 @@ function changeDetails(log: DefinitionActivity): string[] {
     ['changedDescription', 'Mô tả'],
     ['changedFormDefinition', 'Biểu mẫu liên kết'],
   ]
-  return [...details, ...flags.filter(([key]) => log.metadata?.[key] === true).map(([, label]) => `${label}: Đã cập nhật`)]
+  const snapshotKeys: Record<string, string> = {
+    changedDefinition: 'fields', changedSettings: 'settings', changedGraph: 'steps',
+    changedDescription: 'description', changedFormDefinition: 'formDefinitionId',
+  }
+  return [...details, ...flags.filter(([key]) => log.metadata?.[key] === true
+    && !(snapshotKeys[key] in (log.changes?.before ?? {}))
+    && !(snapshotKeys[key] in (log.changes?.after ?? {}))).map(([, label]) => `${label}: Đã cập nhật`)]
 }
 
 export function DefinitionChangeHistory({ resourceType, resourceId, resourceName, currentUserId, refreshKey }: DefinitionChangeHistoryProps) {
@@ -87,7 +93,7 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
         const details = changeDetails(log)
         return <article className="activity-log-row" key={log._id}>
           <div>
-            <strong>{formatAuditSentence({ action: log.action, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
+            <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
             {details.length > 0 && <p>Thay đổi: {details.join(' · ')}</p>}
           </div>
           <time dateTime={log.occurredAt}>{formatDateTime(log.occurredAt, 'date-first')}</time>

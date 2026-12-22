@@ -214,6 +214,11 @@ export class FormDefinitionsService {
         name: current.name,
         version: current.version,
         status: current.status,
+        description: current.description ?? '',
+        groupId: current.groupId?.toString() ?? null,
+        category: current.category ?? null,
+        fields: current.fields,
+        settings: current.settings ?? {},
       };
 
       const nextCode = input.code?.trim().toUpperCase() ?? current.code;
@@ -306,6 +311,11 @@ export class FormDefinitionsService {
             name: item.name,
             version: item.version,
             status: item.status,
+            description: item.description ?? '',
+            groupId: item.groupId?.toString() ?? null,
+            category: item.category ?? null,
+            fields: item.fields,
+            settings: item.settings ?? {},
           },
         },
         metadata: {

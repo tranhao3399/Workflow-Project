@@ -8,7 +8,7 @@ interface EmployeeApiResponse extends Omit<Employee, "id"> {
 }
 type CreateEmployeeValues = Omit<
   EmployeeFormValues,
-  "employeeCode" | "workUnit"
+  "employeeCode" | "workUnit" | "department" | "position"
 >;
 
 export type EmployeeSortField = "employeeCode" | "fullName" | "workEmail" | "employmentType" | "isActive" | "createdAt";
@@ -161,7 +161,14 @@ export async function createEmployee(
     (
       await apiClient<ApiDataResponse<EmployeeApiResponse>>("/employees", {
         method: "POST",
-        body: JSON.stringify(values),
+        body: JSON.stringify({
+          fullName: values.fullName, workEmail: values.workEmail,
+          departmentId: values.departmentId, workUnitId: values.workUnitId, positionId: values.positionId,
+          phone: values.phone, address: values.address, dateOfBirth: values.dateOfBirth,
+          gender: values.gender, citizenId: values.citizenId, hiredAt: values.hiredAt,
+          annualLeaveDays: values.annualLeaveDays, employmentType: values.employmentType,
+          managerId: values.managerId, isActive: values.isActive,
+        }),
       })
     ).data,
   );

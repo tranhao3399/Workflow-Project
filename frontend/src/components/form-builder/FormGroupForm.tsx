@@ -1,6 +1,7 @@
 import { useAuditHistory } from '../../hooks/useAuditHistory'
 import { AuditHistoryFeedback } from '../ui/AuditHistoryFeedback'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { ApiError } from '../../services/api-client'
 import {
   createFormGroup,
@@ -11,7 +12,7 @@ import {
 } from '../../services/form-definitions.service'
 import { auditChangeDetails as buildAuditChangeDetails, auditValue, formatAuditSentence } from '../../utils/audit-display'
 import { formatDateTime as dateTime } from '../../utils/formatters'
-import { ErrorState, LoadingState } from '../DataStates'
+import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { FilterSelect } from '../ui/FilterSelect'
 import { ActiveStatusBadge } from '../ui/MasterDataStatusBadge'
@@ -77,8 +78,10 @@ export function FormGroupForm({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [touched, setTouched] = useState<Partial<Record<GroupField, boolean>>>({})
   const [isEditing, setIsEditing] = useState(!isEdit)
+  const [isInfoCollapsed, setIsInfoCollapsed] = useState(false)
   const [isLoading, setIsLoading] = useState(isEdit)
   const [hasLoadError, setHasLoadError] = useState(false)
+  const [loadStatus, setLoadStatus] = useState<number | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [errorToast, setErrorToast] = useState('')
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
@@ -109,9 +112,12 @@ export function FormGroupForm({
       setForm(next)
       setOriginal(next)
       setVisibleLogs(5)
+      setIsInfoCollapsed(false)
       setHasLoadError(false)
-    } catch {
+      setLoadStatus(null)
+    } catch (error) {
       setHasLoadError(true)
+      setLoadStatus(error instanceof ApiError ? error.status : null)
     } finally {
       setIsLoading(false)
     }
@@ -181,6 +187,7 @@ export function FormGroupForm({
     setErrorToast('')
     const hasErrors = Object.keys(nextErrors).length > 0
     if (hasErrors) {
+      setIsInfoCollapsed(false)
       setErrorToast('Vui lòng nhập đầy đủ các thông tin bắt buộc.')
       window.requestAnimationFrame(() => {
         const target = nextErrors.code ? codeInputRef.current : nameInputRef.current
@@ -247,6 +254,12 @@ export function FormGroupForm({
   }
 
   if (isLoading) return <LoadingState />
+  if (hasLoadError && loadStatus === 404) return <section className="data-state" role="status">
+    <h2>Không tìm thấy nhóm biểu mẫu</h2>
+    <p>Nhóm biểu mẫu không tồn tại hoặc đã bị xóa.</p>
+    <button className="secondary-button" type="button" onClick={onBack}>Quay lại danh sách nhóm</button>
+  </section>
+  if (hasLoadError && loadStatus === 403) return <PermissionDeniedState />
   if (hasLoadError) return <ErrorState onRetry={() => void load()} />
 
   const statusOptions = [
@@ -273,7 +286,7 @@ export function FormGroupForm({
             <button
               className="secondary-button compact-button"
               type="button"
-              onClick={() => setIsEditing(true)}
+              onClick={() => { setIsInfoCollapsed(false); setIsEditing(true) }}
               disabled={isSaving}
             >
               Chỉnh sửa
@@ -316,9 +329,21 @@ export function FormGroupForm({
       </section>
 
       <SurfaceCard className={isEdit ? 'department-info-card job-title-form-card' : 'job-title-form-card'}>
-        <div className={isEdit ? 'department-info-heading' : 'job-title-form-heading'}>
+        <div className={isEdit ? `department-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}` : 'job-title-form-heading'}>
           <h2>Thông tin nhóm biểu mẫu</h2>
+          {isEdit && <button
+            className="department-card-toggle"
+            type="button"
+            aria-expanded={!isInfoCollapsed}
+            aria-controls="form-group-info-content"
+            disabled={isSaving}
+            onClick={() => setIsInfoCollapsed((current) => !current)}
+          >
+            {isInfoCollapsed ? 'Mở rộng' : 'Thu gọn'}
+            {isInfoCollapsed ? <ChevronDown size={15} strokeWidth={1.8} aria-hidden="true" /> : <ChevronUp size={15} strokeWidth={1.8} aria-hidden="true" />}
+          </button>}
         </div>
+        <div id="form-group-info-content" hidden={isInfoCollapsed}>
         <form id="form-group-form" className={isEdit ? 'job-title-form job-title-detail-form form-group-page-form' : 'job-title-form form-group-page-form'} onSubmit={(event) => void submit(event)} noValidate>
           {isEdit && !isEditing ? (
             <>
@@ -392,6 +417,7 @@ export function FormGroupForm({
             </>
           )}
         </form>
+        </div>
       </SurfaceCard>
 
       {formGroupId && <FormGroupFormsSection key={formGroupId} groupId={formGroupId} onOpen={requestOpenForm} />}
@@ -415,6 +441,7 @@ export function FormGroupForm({
                           <strong>
                             {formatAuditSentence({
                               action: log.action,
+                            metadata: log.metadata,
                               actor: log.actor,
                               currentUserId,
                               resourceType: 'FORM_GROUP',

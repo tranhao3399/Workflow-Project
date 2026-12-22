@@ -867,28 +867,6 @@ export function FormFieldProperties({
               </div>
             )
           })()}
-          <SettingSwitch
-            checked={field.tableConfig.allowAddRows}
-            disabled={disabled}
-            label="Cho phép thêm dòng"
-            onChange={(checked) =>
-              update('tableConfig', {
-                ...field.tableConfig!,
-                allowAddRows: checked,
-              })
-            }
-          />
-          <SettingSwitch
-            checked={field.tableConfig.allowRemoveRows}
-            disabled={disabled}
-            label="Cho phép xóa dòng"
-            onChange={(checked) =>
-              update('tableConfig', {
-                ...field.tableConfig!,
-                allowRemoveRows: checked,
-              })
-            }
-          />
           <div className="form-builder-table-columns">
             {field.tableConfig.columns.map((column, columnIndex) => {
               const columnPath = path(`tableConfig.columns.${columnIndex}`)
@@ -983,9 +961,8 @@ export function FormFieldProperties({
                     menuPlacement="auto"
                       disabled={disabled}
                       ariaLabel={`Kiểu dữ liệu cột ${columnIndex + 1}`}
-                      value={column.type === 'CURRENCY' ? 'NUMBER' : column.type}
+                      value={column.type}
                       options={tableColumnTypes
-                        .filter((type) => type !== 'CURRENCY')
                         .map((type) => ({
                           value: type,
                           label: tableColumnLabels[type],

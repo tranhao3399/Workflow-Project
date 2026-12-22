@@ -18,6 +18,11 @@ const logs = Array.from({ length: 67 }, (_, index) => {
     actor: { fullName: `Người thực hiện ${value}` }, action: 'USER.LOGIN_FAILED',
     resource: { type: 'USER', code: `review-${value}@example.test` }, outcome: value % 2 ? 'FAILED' : 'SUCCESS',
     metadata: { failureReason: 'Mật khẩu không chính xác.' },
+    ...(value === 18 ? {
+      action: 'EMPLOYEE.UPDATED', actor: { fullName: 'Codex' },
+      resource: { type: 'EMPLOYEE', code: `review-${value}@example.test`, name: 'Đỗ Khánh Dũng' },
+      metadata: { source: 'authorized-atlas-maintenance', reason: 'Đồng bộ dữ liệu đã xác nhận', failureReason: '' },
+    } : {}),
   }
 })
 const data: DashboardData = {
@@ -25,7 +30,10 @@ const data: DashboardData = {
   hasPersonalSection: false, canCreateRequest: false, metrics: [],
   recentRequests: [], approvalQueue: [], quickForms: [],
   systemSummary: { canViewUsers: false, activeUsers: 0, canViewRoles: false, activeRoles: 0, canViewAudit: true, failedLogins24h: 34 },
-  recentAuditEvents: [{ id: id(17), action: 'USER.LOGIN_FAILED', actor: 'Hoạt động mục tiêu', resourceType: 'USER', resourceCode: 'review-17@example.test', description: 'Đăng nhập thất bại', outcome: 'FAILED', occurredAt: '2026-12-18T04:00:00Z' }],
+  recentAuditEvents: [
+    { id: id(17), action: 'USER.LOGIN_FAILED', actor: 'Hoạt động mục tiêu', resourceType: 'USER', resourceCode: 'review-17@example.test', description: 'Đăng nhập thất bại', outcome: 'FAILED', occurredAt: '2026-12-18T04:00:00Z' },
+    { id: id(18), action: 'EMPLOYEE.UPDATED', actor: 'Codex', actorDetails: { fullName: 'Codex' }, metadata: { source: 'authorized-atlas-maintenance' }, resourceType: 'EMPLOYEE', resourceName: 'Đỗ Khánh Dũng', description: 'Codex đã bảo trì dữ liệu.', outcome: 'SUCCESS', occurredAt: '2026-12-18T04:00:00Z' },
+  ],
 }
 const navigation: NavigationItem[] = [{ key: 'audit-logs', label: 'Nhật ký hệ thống', section: 'administration' }]
 const requests: URLSearchParams[] = []
@@ -90,6 +98,8 @@ async function run() {
     root.render(<AuditLogCatalogPage />)
   }} onCreateRequest={noop} onOpenRequest={noop} onOpenApproval={noop} />))
   const activity = [...document.querySelectorAll<HTMLButtonElement>('.dashboard-action-row')].find((button) => button.textContent?.includes('review-17@example.test'))
+  const maintenanceActivity = [...document.querySelectorAll<HTMLButtonElement>('.dashboard-action-row')].find((button) => button.textContent?.includes('Đỗ Khánh Dũng'))
+  check(maintenanceActivity && !/Codex|Hệ thống|Bảo trì dữ liệu/.test(maintenanceActivity.textContent ?? ''), 'Dashboard retained the maintenance actor in its sentence or subtitle')
   check(activity, 'Missing dashboard activity')
   await act(async () => activity!.click())
   await waitFor(() => Boolean(row(17)?.classList.contains('is-highlighted')))
@@ -107,6 +117,16 @@ async function run() {
   await settle(2700)
   check(!row(17)?.classList.contains('is-highlighted'), 'Highlight did not expire after 2–3 seconds')
   check(row(17)?.querySelector('button')?.getAttribute('aria-expanded') === 'true', 'Highlight expiry closed the details')
+
+  const maintenanceOriginal = JSON.stringify(logs.find((log) => log._id === id(18)))
+  await act(async () => row(18)!.querySelector<HTMLButtonElement>('button')!.click())
+  check(row(18)?.querySelector('.audit-log-entry-sentence')?.textContent === 'Đã cập nhật nhân viên "Đỗ Khánh Dũng".', 'Maintenance row retained a performer or extra spaces')
+  const details = row(18)!.nextElementSibling!
+  const performer = [...details.querySelectorAll('.audit-log-detail-meta > div')].find((item) => item.querySelector('span')?.textContent === 'Người thực hiện')
+  check(performer?.querySelector('strong')?.textContent === '—', 'Maintenance details did not show an em dash')
+  check(!details.textContent?.includes('Codex'), 'Maintenance details leaked the stored actor name')
+  check(JSON.stringify(logs.find((log) => log._id === id(18))) === maintenanceOriginal, 'Presentation changed the stored event')
+  await act(async () => row(17)!.querySelector<HTMLButtonElement>('button')!.click())
 
   await clickText('Trước')
   await waitFor(() => currentPage() === '2')

@@ -198,6 +198,7 @@ export class SettingsService implements OnModuleInit {
 
     return {
       preferences: normalizeUserPreferences(userDoc?.preferences ?? DEFAULT_USER_PREFERENCES),
+      emailDeliveryEnabled: this.cache.email.enabled,
       canApprove,
       canManageSystemSettings,
       canEditSystemSettings,

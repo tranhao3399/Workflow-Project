@@ -15,12 +15,14 @@ import { User, UserSchema } from '../users/schemas/user.schema.js';
 import { WorkflowDefinition, WorkflowDefinitionSchema } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { DashboardController } from './dashboard.controller.js';
 import { DashboardService } from './dashboard.service.js';
+import { WorkspaceModule, WorkspaceModuleSchema } from '../workspace-modules/schemas/workspace-module.schema.js';
 
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     OrganizationScopeModule,
     MongooseModule.forFeature([
+      { name: WorkspaceModule.name, schema: WorkspaceModuleSchema },
       { name: Employee.name, schema: EmployeeSchema },
       { name: User.name, schema: UserSchema },
       { name: Department.name, schema: DepartmentSchema },

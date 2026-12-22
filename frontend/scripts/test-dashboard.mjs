@@ -30,8 +30,10 @@ try {
   for (const scenario of [
     { view: 'manager', size: '1440,1180', output },
     { view: 'manager', size: '1280,800', output: join(dirname(output), 'dashboard-manager-laptop.png') },
+    { view: 'manager', size: '1024,1000', output: join(dirname(output), 'dashboard-manager-tablet.png') },
     { view: 'manager', size: '600,1000', output: join(dirname(output), 'dashboard-manager-mobile.png') },
     { view: 'manager-own', size: '1440,1180', output: join(dirname(output), 'dashboard-my-requests.png') },
+    { view: 'manager-multiple', size: '1440,1180', output: join(dirname(output), 'dashboard-manager-multiple.png') },
     { view: 'employee', size: '1440,1000', output: join(dirname(output), 'dashboard-employee.png') },
     { view: 'employee', size: '600,1000', output: join(dirname(output), 'dashboard-employee-mobile.png') },
     { view: 'admin', size: '1440,1180', output: join(dirname(output), 'dashboard-admin.png') },

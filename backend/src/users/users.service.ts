@@ -571,9 +571,15 @@ export class UsersService {
     if (linkedUser) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
     const previousEmployeeId = user.employeeId?.toString();
     if (previousEmployeeId === employeeId) return this.toSafeUser(user);
-    const updated = await this.userModel.findByIdAndUpdate(userId, { $set: { employeeId: employee._id, updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }).exec();
+    let updated: UserDocument | null;
+    try {
+      updated = await this.userModel.findByIdAndUpdate(userId, { $set: { employeeId: employee._id, updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }).exec();
+    } catch (error) {
+      if (isMongoDuplicateKeyError(error)) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
+      throw error;
+    }
     if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_LINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId: previousEmployeeId }, after: { employeeId: employee._id.toString(), employeeCode: employee.employeeCode } } });
+    await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_LINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId: previousEmployeeId ?? null }, after: { employeeId: employee._id.toString(), employeeCode: employee.employeeCode } } });
     return this.toSafeUser(updated);
   }
 
@@ -591,7 +597,7 @@ export class UsersService {
       const employee = await queryWithSession(this.employeeModel.findById(employeeId), session).exec();
       const updated = await this.userModel.findByIdAndUpdate(userId, { $unset: { employeeId: 1 }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true, session }).exec();
       if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-      await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_UNLINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId, employeeCode: employee?.employeeCode }, after: {} } }, session);
+      await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_UNLINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId, employeeCode: employee?.employeeCode }, after: { employeeId: null, employeeCode: null } } }, session);
       return updated;
     });
     return this.toSafeUser(updated);
@@ -613,7 +619,7 @@ export class UsersService {
     if (rolesToAdd.length === 0) throw new ConflictException('Các vai trò đã chọn đã được gán cho tài khoản.');
     const updated = await queryWithSession(this.userModel.findByIdAndUpdate(userId, { $addToSet: { roleIds: { $each: rolesToAdd.map((role) => role._id) } }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }), session).exec();
     if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    await this.auditLogService.record(request, { action: 'USER.ROLES_ADDED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { after: { roleIds: rolesToAdd.map((role) => role._id.toString()), roles: rolesToAdd.map((role) => role.key) } } }, session);
+    await this.auditLogService.record(request, { action: 'USER.ROLES_ADDED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { roleIds: [...existingIds] }, after: { roleIds: (updated.roleIds ?? []).map((roleId) => roleId.toString()) } } }, session);
     return updated;
   }
 
@@ -630,7 +636,6 @@ export class UsersService {
     if (roleIds.some((roleId) => !currentIds.includes(roleId))) throw new BadRequestException('Có vai trò chưa được gán cho tài khoản.');
     const nextRoleIds = (user.roleIds ?? []).filter((roleId) => !idsToRemove.has(roleId.toString()));
     if (nextRoleIds.length === 0) throw new BadRequestException('Tài khoản phải có ít nhất một vai trò.');
-    const removedRoles = await queryWithSession(this.roleModel.find({ _id: { $in: roleIds } }), session).exec();
     const removesAdmin = await this.hasAdminRole(user.roleIds ?? []) && !await this.hasAdminRole(nextRoleIds);
     if (removesAdmin) await this.ensureNotLastAdmin(user.id);
     const remaining = await this.findAssignedRoles(nextRoleIds, session);
@@ -644,7 +649,7 @@ export class UsersService {
       { returnDocument: 'after', runValidators: false },
     ), session).exec();
     if (!updated) throw new ConflictException('Tài khoản đã thay đổi hoặc không còn vai trò khác. Vui lòng tải lại.');
-    await this.auditLogService.record(request, { action: 'USER.ROLES_REMOVED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { roleIds: removedRoles.map((role) => role._id.toString()), roles: removedRoles.map((role) => role.key) } } }, session);
+    await this.auditLogService.record(request, { action: 'USER.ROLES_REMOVED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { roleIds: currentIds }, after: { roleIds: (updated.roleIds ?? []).map((roleId) => roleId.toString()) } } }, session);
     return updated;
   }
 

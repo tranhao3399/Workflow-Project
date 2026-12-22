@@ -11,6 +11,7 @@
     "test:sidebar": "node scripts/test-sidebar-density.mjs",
     "test:session-history": "node scripts/test-session-history-safety.mjs",
     "test:dashboard": "node scripts/test-dashboard.mjs",
+    "test:list-filters": "node scripts/test-list-filters.mjs",
     "test:definition-history": "node scripts/test-definition-history.mjs",
     "test:upload": "node scripts/test-dynamic-form-upload.mjs",
     "dev": "vite",

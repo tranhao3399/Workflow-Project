@@ -133,6 +133,7 @@ export async function getFormGroup(id: string): Promise<FormGroup> {
 }
 
 export interface FormGroupAuditLog {
+  metadata?: Record<string, unknown>
   _id?: string
   id?: string
   occurredAt: string

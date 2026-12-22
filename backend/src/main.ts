@@ -5,9 +5,11 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { join } from 'node:path';
 import { AppModule } from './app.module.js';
 import { HttpExceptionFilter } from './common/http/http-exception.filter.js';
+import { configureJsonBodyParser } from './common/http/configure-json-body-parser.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureJsonBodyParser(app);
   app.set('trust proxy', 1);
   const configuredFrontendOrigins = (
     process.env.FRONTEND_ORIGIN ??

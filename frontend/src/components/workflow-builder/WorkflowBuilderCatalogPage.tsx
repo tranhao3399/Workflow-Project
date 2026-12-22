@@ -10,7 +10,7 @@ import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { FilterSelect } from '../ui/FilterSelect'
-import { ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -139,13 +139,13 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
             {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
           </button>
           <button className="secondary-button catalog-refresh-button" type="button" disabled={isLoading || isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+          <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
         </div>
         <AdvancedFilterPanel singleField id="workflow-builder-filters" label="Bộ lọc danh sách quy trình" isOpen={isFilterOpen}>
           <div className="advanced-filter-content">
             <div className="advanced-filter-fields">
               <label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc trạng thái quy trình" value={status} options={statusOptions} isOpen={isStatusSelectOpen} onOpenChange={setIsStatusSelectOpen} onChange={(value) => { setStatus(value as DefinitionStatusFilterValue); setPage(1); setIsLoading(true) }} /></label>
             </div>
-            {activeFilterCount > 0 && <div className="advanced-filter-actions"><button className="secondary-button compact-button" type="button" onClick={resetFilters}>Xóa bộ lọc</button></div>}
           </div>
         </AdvancedFilterPanel>
       </div></ListToolbar>

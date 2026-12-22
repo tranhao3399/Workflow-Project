@@ -51,6 +51,7 @@ function userChangeDetails(log: UserActivityLog, roleNameByKey: ReadonlyMap<stri
     { key: 'isActive', label: 'Trạng thái', format: (value) => value === true ? 'Hoạt động' : value === false ? 'Ngưng hoạt động' : auditValue(value) },
     { key: 'roles', label: 'Vai trò', format: (value) => auditListValue(value, roleNameByKey) },
   ])
+  if (log.changes && 'references' in log.changes) return details
   const action = log.action.trim().toUpperCase()
   if (action === 'USER.ROLES_ADDED') {
     const roles = auditListValue(log.changes?.after?.roles, roleNameByKey)
@@ -462,7 +463,7 @@ export function UserDetailPage({
               return (
                 <article className="activity-log-row" key={log.id}>
                   <div>
-                    <strong>{formatAuditSentence({ action: log.action, actor: { userId: log.actorId, fullName: log.actorName, employeeCode: log.actorEmployeeCode }, currentUserId, resourceType: log.resourceType, resourceName: log.resourceCode ?? user.email })}</strong>
+                    <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: { userId: log.actorId, fullName: log.actorName, employeeCode: log.actorEmployeeCode }, currentUserId, resourceType: log.resourceType, resourceName: log.resourceCode ?? user.email })}</strong>
                     {changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}
                   </div>
                   <time>{formatDateTime(log.occurredAt, 'date-first')}</time>

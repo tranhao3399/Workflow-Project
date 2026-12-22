@@ -274,6 +274,8 @@ export function NewEmployeePage({ onBack, onCreated }: NewEmployeePageProps) {
       const {
         employeeCode: _employeeCode,
         workUnit: _workUnit,
+        department: _department,
+        position: _position,
         ...values
       } = form;
       const employee = await createEmployee({

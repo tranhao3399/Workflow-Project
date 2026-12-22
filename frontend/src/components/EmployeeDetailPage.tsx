@@ -1301,6 +1301,7 @@ export function EmployeeDetailPage({
                     <strong>
                       {formatAuditSentence({
                         action: log.action,
+                        metadata: log.metadata,
                         actor: log.actor,
                         currentUserId,
                         resourceType: log.resource.type,

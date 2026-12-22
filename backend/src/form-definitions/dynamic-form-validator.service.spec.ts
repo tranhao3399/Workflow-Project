@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DynamicFormValidatorService } from './dynamic-form-validator.service.js';
 import { evaluateFormCalculations } from './form-calculation.helper.js';
+import { Mongoose } from 'mongoose';
+import { FormDefinitionSchema } from './schemas/form-definition.schema.js';
 
 const tableField = {
   key: 'items',
@@ -30,6 +32,20 @@ const tableField = {
 
 describe('DynamicFormValidatorService TABLE fields', () => {
   const validator = new DynamicFormValidatorService();
+
+  it.each(['draft', 'submit'] as const)('TC-FORM-106: given hydrated Mongoose table columns in %s mode, then reject fractional currency at its exact cell', (mode) => {
+    const Form = new Mongoose().model('FormDefinition', FormDefinitionSchema);
+    const form = new Form({ fields: [{
+      key: 'items', label: 'Items', type: 'TABLE', order: 1,
+      tableConfig: { minRows: 1, maxRows: 5, columns: [
+        { key: 'money', label: 'Amount', type: 'CURRENCY', order: 1 },
+        { key: 'quantity', label: 'Quantity', type: 'NUMBER', order: 2 },
+      ] },
+    }] });
+    const rejected = validator.validateFormData({ fields: form.fields }, { items: [{ money: 10.5, quantity: 1.5 }] }, { mode });
+    expect(rejected.errors).toContainEqual(expect.objectContaining({ fieldKey: 'items.0.money', code: 'CURRENCY_INTEGER_REQUIRED' }));
+    expect(validator.validateFormData({ fields: form.fields }, { items: [{ money: 10, quantity: 1.5 }] }, { mode })).toEqual({ valid: true, errors: [] });
+  });
 
   it('given selection defaults, when the definition is validated, then valid single and multiple defaults are accepted', () => {
     const errors = validator.validateDefinition([

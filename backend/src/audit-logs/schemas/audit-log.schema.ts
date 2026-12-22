@@ -49,9 +49,20 @@ export class AuditContext {
 
 export const AuditContextSchema = SchemaFactory.createForClass(AuditContext);
 
+export interface AuditIdentity {
+  id: string;
+  type: string;
+  code?: string;
+  name?: string;
+}
+
 export interface AuditChangeSet {
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
+  references?: {
+    before?: Record<string, AuditIdentity | AuditIdentity[] | null>;
+    after?: Record<string, AuditIdentity | AuditIdentity[] | null>;
+  };
 }
 
 @Schema({ collection: 'audit_logs', timestamps: { createdAt: true, updatedAt: false } })

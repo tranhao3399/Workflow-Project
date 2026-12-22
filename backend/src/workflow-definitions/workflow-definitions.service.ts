@@ -337,6 +337,9 @@ export class WorkflowDefinitionsService {
             formDefinitionId: current.formDefinitionId.toString(),
             version: current.version,
             status: current.status,
+            description: current.description ?? '',
+            startStepKey: current.startStepKey,
+            steps: current.steps,
           },
           after: {
             code: updated.code,
@@ -344,6 +347,9 @@ export class WorkflowDefinitionsService {
             formDefinitionId: updated.formDefinitionId.toString(),
             version: updated.version,
             status: updated.status,
+            description: updated.description ?? '',
+            startStepKey: updated.startStepKey,
+            steps: updated.steps,
           },
         },
         metadata: {

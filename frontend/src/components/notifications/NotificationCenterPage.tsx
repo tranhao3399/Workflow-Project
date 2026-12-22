@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Pencil, Plus, Send, User, UserPlus, Users, X } from 'lucide-react'
+import { Pencil, Send, User, UserPlus, Users, X } from 'lucide-react'
 import { createNotification, listNotificationRecipients, listNotifications, markAllNotificationsRead, setNotificationRead, toSystemNotification } from '../../services/notifications.service'
 import type { NotificationRecipientOption, NotificationRecord, SystemNotification } from '../../types/notifications'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
@@ -291,7 +291,6 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
           <button className="secondary-button compact-button" type="button" disabled={isMarkingAll || total === 0} onClick={() => void markAllRead()}>{isMarkingAll ? 'Đang cập nhật...' : 'Đánh dấu tất cả đã đọc'}</button>
           {canCreate && (
             <button className="primary-button compact-button" type="button" onClick={(event) => void openCreateModal(event.currentTarget)}>
-              <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
               <span>Tạo thông báo</span>
             </button>
           )}

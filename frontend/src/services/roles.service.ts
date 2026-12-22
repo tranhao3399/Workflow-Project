@@ -35,6 +35,7 @@ interface AuditLogResponse {
     _id: string
     action: string
     occurredAt: string
+    metadata?: Record<string, unknown>
     actor: { userId?: string; fullName?: string; employeeCode?: string; rolesAtTime?: string[] }
     changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> }
   }>
@@ -44,7 +45,7 @@ interface AuditLogResponse {
 export async function getRoleAuditLogs(roleId: string, page = 1): Promise<{ items: RoleAuditLog[]; hasMore: boolean }> {
   const response = await apiClient<AuditLogResponse>(`/audit-logs?resourceType=ROLE&resourceId=${encodeURIComponent(roleId)}&page=${page}&limit=5`)
   return {
-    items: response.data.map((item) => ({ id: item._id, actor: item.actor, action: item.action, occurredAt: item.occurredAt, changes: item.changes })),
+    items: response.data.map((item) => ({ id: item._id, actor: item.actor, action: item.action, occurredAt: item.occurredAt, changes: item.changes, metadata: item.metadata })),
     hasMore: page < response.pagination.totalPages,
   }
 }

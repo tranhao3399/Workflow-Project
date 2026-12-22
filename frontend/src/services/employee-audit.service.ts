@@ -1,6 +1,7 @@
 import { apiClient } from './api-client'
 
 export interface EmployeeAuditLog {
+  metadata?: Record<string, unknown>
   _id?: string
   id?: string
   occurredAt: string

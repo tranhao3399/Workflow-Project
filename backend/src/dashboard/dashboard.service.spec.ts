@@ -17,6 +17,8 @@ import { DashboardQueryDto } from './dto/dashboard-query.dto.js';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
+const enabledWorkspaceModules = () => ({ exists: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: 'enabled' }) }) }) as never;
+
 const emptyModel = <T>() => ({}) as Model<T>;
 
 const user: SafeUser = {
@@ -33,6 +35,7 @@ const user: SafeUser = {
 
 function createService() {
   return new DashboardService(
+    enabledWorkspaceModules(),
     emptyModel<Employee>(),
     emptyModel<User>(),
     emptyModel<Department>(),
@@ -59,6 +62,7 @@ describe('DashboardService', () => {
       resolve: vi.fn().mockResolvedValue({ fullAccess: false, managedRootDepartmentIds: ['purchasing'], departmentIds: ['purchasing', 'purchasing-child'], directReportEmployeeIds: ['report-1'] }),
     };
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       emptyModel<Employee>(), emptyModel<User>(),
       { find: vi.fn().mockReturnValue(query([{ _id: 'purchasing', name: 'Phòng Mua hàng' }])) } as unknown as Model<Department>,
       emptyModel<Position>(), { find: vi.fn().mockReturnValue(query([])) } as unknown as Model<Request>,
@@ -89,6 +93,7 @@ describe('DashboardService', () => {
     const workflows = { distinct: vi.fn().mockReturnValue(query([])) };
     const audit = { countDocuments: vi.fn().mockReturnValue(query(0)), find: vi.fn().mockReturnValue(query([])) };
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       employees as never, emptyModel<User>(), departments as never, positions as never,
       requests as never, emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(), workflows as never,
       audit as never, {} as OrganizationScopeService,
@@ -150,6 +155,7 @@ describe('DashboardService', () => {
     };
     const auditFind = vi.fn().mockReturnValue(emptyQuery([]));
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       { countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(12) }) } as unknown as Model<Employee>,
       {
         countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(4) }),
@@ -208,6 +214,7 @@ describe('DashboardService', () => {
       return chain;
     };
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       emptyModel<Employee>(),
       { countDocuments: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(3) }) } as unknown as Model<User>,
       emptyModel<Department>(),
@@ -257,6 +264,7 @@ describe('DashboardService', () => {
         action: 'USER.LOGIN_FAILED',
         description: 'USER đăng nhập thất bại.',
         actor: 'unknown.staff@nexasport.vn',
+        actorDetails: {},
         target: 'unknown.staff@nexasport.vn',
         resourceType: 'AUTH_SESSION',
         resourceCode: 'unknown.staff@nexasport.vn',
@@ -268,6 +276,7 @@ describe('DashboardService', () => {
         action: 'USER.LOGIN_LOCKED',
         description: 'Tài khoản bị tạm khóa.',
         actor: 'Trần Bảo Long',
+        actorDetails: { fullName: 'Trần Bảo Long' },
         target: 'long.tb@nexasport.vn',
         resourceType: 'USER',
         resourceCode: 'long.tb@nexasport.vn',
@@ -284,6 +293,7 @@ describe('DashboardService', () => {
       }),
     });
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       emptyModel<Employee>(),
       emptyModel<User>(),
       emptyModel<Department>(),
@@ -337,6 +347,7 @@ describe('DashboardService', () => {
       lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
     };
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       {
         findById: vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
         find: vi.fn().mockReturnValue(emptyListChain),
@@ -395,6 +406,7 @@ describe('DashboardService', () => {
       lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
     };
     const service = new DashboardService(
+      enabledWorkspaceModules(),
       {
         findById: vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }) }),
         find: vi.fn().mockReturnValue(emptyListChain),

@@ -76,6 +76,7 @@ export interface ActiveUserSession {
 }
 
 export interface MySettingsBundle {
+  emailDeliveryEnabled?: boolean
   preferences: PersonalPreferences
   canApprove: boolean
   canManageSystemSettings: boolean

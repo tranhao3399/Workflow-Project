@@ -416,7 +416,11 @@ export class NotificationsService {
   }
 
   private async findVisible(user: SafeUser, id: string): Promise<NotificationResult> {
-    const item = await this.notifications.findOne({ _id: id, $or: [{ targetType: 'BROADCAST' }, { targetType: 'PERSONAL', recipientUserId: user.id }] }).lean().exec();
+    const item = await this.notifications.findOne({
+      _id: id,
+      $or: [{ targetType: 'BROADCAST' }, { targetType: 'PERSONAL', recipientUserId: user.id }],
+      $and: [{ $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: new Date() } }] }],
+    }).lean().exec();
     if (!item) throw new NotFoundException('Không tìm thấy thông báo.');
     return item as NotificationResult;
   }

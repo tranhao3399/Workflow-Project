@@ -1,3 +1,5 @@
+import { formatDate } from './formatters'
+
 export interface AuditActorDisplay {
   userId?: string
   fullName?: string
@@ -9,6 +11,111 @@ export interface AuditActorDisplay {
 export interface AuditChangesDisplay {
   before?: Record<string, unknown>
   after?: Record<string, unknown>
+  references?: {
+    before?: Record<string, AuditIdentityDisplay | AuditIdentityDisplay[] | null>
+    after?: Record<string, AuditIdentityDisplay | AuditIdentityDisplay[] | null>
+  }
+}
+
+export interface AuditIdentityDisplay { id: string; type: string; code?: string; name?: string }
+
+const auditReferenceKeys = new Set([
+  'departmentId', 'workUnitId', 'parentId', 'positionId', 'positionIds', 'positions',
+  'managerId', 'managerEmployeeId', 'employeeId', 'userId', 'userIds', 'assigneeId', 'approverId',
+  'roles', 'roleIds', 'visibleToRoles', 'allowedDepartmentIds', 'allowedPositionCodes', 'groupId',
+  'formId', 'formDefinitionId', 'workflowId', 'workflowDefinitionId',
+])
+
+export const auditBusinessLabels: Record<string, string> = {
+  code: 'Mã', key: 'Mã', name: 'Tên', fullName: 'Họ và tên', email: 'Email',
+  employeeId: 'Nhân viên liên kết', employeeCode: 'Mã nhân viên',
+  workEmail: 'Email công việc', departmentId: 'Phòng ban', workUnitId: 'Đơn vị làm việc',
+  parentId: 'Đơn vị cấp trên', positionId: 'Chức danh', positionIds: 'Chức danh', positions: 'Chức danh',
+  managerId: 'Quản lý trực tiếp', managerEmployeeId: 'Người quản lý', userId: 'Tài khoản', userIds: 'Tài khoản',
+  assigneeId: 'Người xử lý', approverId: 'Người phê duyệt', roles: 'Vai trò', roleIds: 'Vai trò',
+  visibleToRoles: 'Vai trò được hiển thị', groupId: 'Nhóm biểu mẫu', group: 'Nhóm biểu mẫu',
+  formId: 'Biểu mẫu', formDefinitionId: 'Biểu mẫu liên kết', workflowId: 'Quy trình',
+  workflowDefinitionId: 'Quy trình liên kết', description: 'Mô tả', unitType: 'Loại đơn vị',
+  sortOrder: 'Thứ tự', fields: 'Cấu trúc biểu mẫu', settings: 'Thiết lập biểu mẫu',
+  steps: 'Các bước quy trình', startStepKey: 'Bước bắt đầu', category: 'Phân loại',
+  phone: 'Điện thoại', address: 'Địa chỉ', gender: 'Giới tính', dateOfBirth: 'Ngày sinh',
+  citizenId: 'Số CCCD', hiredAt: 'Ngày vào làm', annualLeaveDays: 'Số ngày nghỉ phép năm',
+  employmentType: 'Loại hợp đồng', isActive: 'Trạng thái', isEnabled: 'Trạng thái bật/tắt',
+  permissionKeys: 'Quyền', permissions: 'Quyền', version: 'Phiên bản', status: 'Trạng thái',
+  title: 'Tiêu đề', label: 'Nhãn hiển thị', type: 'Loại', required: 'Bắt buộc nhập', order: 'Thứ tự',
+  placeholder: 'Gợi ý nhập liệu', helpText: 'Hướng dẫn', defaultValue: 'Giá trị mặc định',
+  options: 'Lựa chọn', value: 'Giá trị', validation: 'Điều kiện kiểm tra', min: 'Tối thiểu', max: 'Tối đa',
+  minLength: 'Độ dài tối thiểu', maxLength: 'Độ dài tối đa', layout: 'Bố cục', columnSpan: 'Độ rộng',
+  stepKey: 'Mã bước', assigneeRule: 'Người xử lý', approvalMode: 'Chế độ phê duyệt',
+  dueInHours: 'Hạn xử lý (giờ)', allowSelfApproval: 'Cho phép tự duyệt', allowReassign: 'Cho phép chuyển giao',
+  allowRevision: 'Cho phép yêu cầu bổ sung', condition: 'Điều kiện', operator: 'Toán tử',
+  source: 'Nguồn', fieldKey: 'Trường dữ liệu', actionConfig: 'Cấu hình hành động',
+  emailNotifications: 'Thông báo qua email', workspace: 'Không gian làm việc',
+  decisionCompleted: 'Kết quả phê duyệt', revisionRequested: 'Yêu cầu bổ sung',
+  defaultPageSize: 'Số dòng mỗi trang', defaultDashboardView: 'Góc nhìn mặc định',
+  sidebarCollapsedByDefault: 'Thu gọn thanh điều hướng mặc định',
+  allowedDepartmentIds: 'Phòng ban được sử dụng', allowedPositionCodes: 'Mã chức danh được sử dụng',
+  accessScope: 'Phạm vi sử dụng', allowSaveDraft: 'Cho phép lưu nháp',
+  allowCancelAfterSubmit: 'Cho phép hủy sau khi gửi', instructions: 'Hướng dẫn', titleTemplate: 'Mẫu tiêu đề',
+  leaveDeduction: 'Trừ phép năm', enabled: 'Bật', allowNegative: 'Cho phép âm',
+  isSystem: 'Vai trò hệ thống', lastLoginAt: 'Đăng nhập gần nhất',
+  autoFill: 'Tự động điền', readOnly: 'Chỉ đọc', formula: 'Công thức',
+  visibilityCondition: 'Điều kiện hiển thị', fileConfig: 'Thiết lập tệp đính kèm',
+  multiple: 'Cho phép chọn nhiều', maxFiles: 'Số tệp tối đa', allowedMimeTypes: 'Loại tệp cho phép',
+  maxFileSizeBytes: 'Dung lượng tối đa (byte)', tableConfig: 'Thiết lập bảng', columns: 'Cột',
+  minRows: 'Số dòng tối thiểu', maxRows: 'Số dòng tối đa', allowAddRows: 'Cho phép thêm dòng',
+  allowRemoveRows: 'Cho phép xóa dòng', actionType: 'Loại hành động', includeInactive: 'Bao gồm ngưng hoạt động',
+  notificationTitle: 'Tiêu đề thông báo', notificationMessage: 'Nội dung thông báo', endResult: 'Kết quả kết thúc',
+  onApproveStepKey: 'Bước khi phê duyệt', onRejectStepKey: 'Bước khi từ chối',
+  onRevisionStepKey: 'Bước khi yêu cầu bổ sung', onTrueStepKey: 'Bước khi đúng',
+  onFalseStepKey: 'Bước khi sai', onNextStepKey: 'Bước tiếp theo', uiPosition: 'Vị trí trên sơ đồ',
+}
+
+export function auditFieldLabel(path: string): string {
+  return path.split('.').map((key) => /^\d+$/.test(key) ? String(Number(key) + 1) : auditBusinessLabels[key] ?? key).join(' / ')
+}
+
+export function flattenAuditSnapshot(snapshot: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(snapshot).flatMap(([key, value]) => {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (auditReferenceKeys.has(key)) return [[path, value]]
+    const structured = value && typeof value === 'object' && (!Array.isArray(value)
+      || value.some((item) => item && typeof item === 'object'))
+    if (structured && Object.keys(value).length) return Object.entries(flattenAuditSnapshot(value as Record<string, unknown>, path))
+    return [[path, value]]
+  }))
+}
+
+export function auditFieldValue(changes: AuditChangesDisplay | undefined, path: string, side: 'before' | 'after', value: unknown, format = auditValue): string {
+  const reference = changes?.references?.[side]?.[path]
+  if (reference != null) {
+    const label = (item: AuditIdentityDisplay) => item.name && item.code && item.name !== item.code
+      ? `${item.name} (${item.code})` : item.name || item.code || 'Chưa có snapshot định danh'
+    return Array.isArray(reference) ? reference.map(label).join(', ') || 'Không có' : label(reference)
+  }
+  if (auditReferenceKeys.has(path.split('.').at(-1) ?? '')) {
+    const label = (item: unknown): string => {
+      if (item && typeof item === 'object' && 'name' in item && typeof item.name === 'string') return item.name
+      if (typeof item === 'string' && !/^[a-f\d]{24}$/i.test(item)) return item
+      return 'Chưa có snapshot định danh'
+    }
+    if (value == null || value === '') return 'Không có'
+    return Array.isArray(value) ? value.map(label).join(', ') || 'Không có' : label(value)
+  }
+  if (path.split('.').at(-1) === 'citizenId' && typeof value === 'string' && value) return `••••••••${value.slice(-4)}`
+  const key = path.split('.').at(-1) ?? path
+  if ((key === 'isActive' || key === 'isEnabled') && typeof value === 'boolean') return value ? 'Hoạt động' : 'Ngưng hoạt động'
+  if ((key === 'dateOfBirth' || key === 'hiredAt') && typeof value === 'string' && Number.isFinite(Date.parse(value))) return formatDate(value)
+  const labels: Record<string, Record<string, string>> = {
+    gender: { MALE: 'Nam', FEMALE: 'Nữ', OTHER: 'Khác' },
+    employmentType: { OFFICIAL: 'Chính thức', FULL_TIME: 'Full-time', PART_TIME: 'Part-time', CONTRACT: 'Thử việc', INTERN: 'Thực tập' },
+    unitType: { COMPANY: 'Công ty', HEADQUARTERS: 'Trụ sở', REGION: 'Khu vực', STORE: 'Cửa hàng', DEPARTMENT: 'Phòng ban', UNCLASSIFIED: 'Chưa phân loại' },
+  }
+  if (typeof value === 'string' && labels[key]?.[value]) return labels[key][value]
+  if ((key === 'permissions' || key === 'permissionKeys') && Array.isArray(value)) return value.map((item) => auditPermissionLabel(String(item))).join(', ') || 'Không có'
+  if (Array.isArray(value)) return value.map((item) => format(item)).join(', ') || 'Không có'
+  if (value && typeof value === 'object') return Object.keys(value).length ? JSON.stringify(value) : 'Không có'
+  return format(value)
 }
 
 export interface AuditFieldDisplay {
@@ -214,12 +321,24 @@ export function auditPermissionLabel(permissionKey: string): string {
 
 function auditActorLabel(actor: AuditActorDisplay, currentUserId: string): string {
   if (actor.userId && actor.userId === currentUserId) return 'Bạn'
-  if (actor.fullName) return actor.employeeCode ? `${actor.fullName} (${actor.employeeCode})` : actor.fullName
+  const name = actor.fullName?.trim()
+  const code = actor.employeeCode?.trim()
+  if (name) return code ? `${name} (${code})` : name
   return actor.rolesAtTime?.includes('ADMIN')
     ? 'Quản trị viên'
     : actor.userId
       ? 'Người dùng hệ thống'
       : 'Hệ thống'
+}
+
+export function isMaintenanceAudit(input: Pick<AuditSentenceInput, 'actor' | 'metadata'>): boolean {
+  return !input.actor?.userId?.trim() && input.metadata?.source === 'authorized-atlas-maintenance'
+}
+
+/** Empty means this event intentionally has no named performer. Callers may render an em dash in details. */
+export function auditPerformerLabel(input: Pick<AuditSentenceInput, 'actor' | 'actorLabel' | 'metadata' | 'currentUserId'>): string {
+  if (isMaintenanceAudit(input)) return ''
+  return input.actorLabel?.trim() || (input.actor ? auditActorLabel(input.actor, input.currentUserId ?? '') : 'Hệ thống')
 }
 
 function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | undefined {
@@ -284,8 +403,12 @@ export function formatAuditSentence({
   const phrase = auditActionPhrases[normalizedAction]
     ?? auditActionPhrases[operation]
     ?? 'đã thực hiện thao tác với'
-  const performer = actorLabel?.trim()
-    || (actor ? auditActorLabel(actor, currentUserId) : 'Hệ thống')
+  if (isMaintenanceAudit({ actor, metadata })) {
+    const objectName = resourceName.trim()
+    const sentence = `${phrase} ${auditResourceLabel(resourceType)}${isTechnicalValue(objectName) ? '' : ` "${objectName.replaceAll('"', "'")}"`}.`.trim()
+    return sentence.charAt(0).toLocaleUpperCase('vi-VN') + sentence.slice(1)
+  }
+  const performer = auditPerformerLabel({ actorLabel, actor, metadata, currentUserId })
   if (normalizedAction === 'USER.LOGIN_SUCCEEDED' || normalizedAction === 'AUTH.LOGIN_SUCCESS') {
     return `${performer} đã đăng nhập hệ thống.`
   }
@@ -407,8 +530,7 @@ export interface AuditSentenceParts {
 
 export function formatAuditSentenceParts(input: AuditSentenceInput): AuditSentenceParts {
   const sentence = formatAuditSentence(input)
-  const performer = input.actorLabel?.trim()
-    || (input.actor ? auditActorLabel(input.actor, input.currentUserId ?? '') : 'Hệ thống')
+  const performer = auditPerformerLabel(input)
   if (!performer) {
     return { prefix: '', actor: '', suffix: sentence }
   }
@@ -463,11 +585,16 @@ function areAuditValuesEqual(before: unknown, after: unknown): boolean {
 
 export function auditChangeDetails(changes: AuditChangesDisplay | undefined, fields: AuditFieldDisplay[]): string[] {
   if (!changes?.before || !changes.after) return []
-  return fields.flatMap((field) => {
-    const before = changes.before?.[field.key]
-    const after = changes.after?.[field.key]
+  const beforeSnapshot = flattenAuditSnapshot(changes.before)
+  const afterSnapshot = flattenAuditSnapshot(changes.after)
+  const keys = [...new Set([...fields.map((field) => field.key), ...Object.keys(beforeSnapshot), ...Object.keys(afterSnapshot)])]
+  return keys.flatMap((key) => {
+    if (key === 'roles' && keys.includes('roleIds')) return []
+    if (key === 'employeeCode' && keys.includes('employeeId')) return []
+    const field = fields.find((item) => item.key === key) ?? { key, label: auditFieldLabel(key) }
+    const before = beforeSnapshot[key]
+    const after = afterSnapshot[key]
     if (areAuditValuesEqual(before, after)) return []
-    const format = field.format ?? auditValue
-    return [`${field.label}: ${format(before)} → ${format(after)}`]
+    return [`${field.label}: ${auditFieldValue(changes, key, 'before', before, field.format)} → ${auditFieldValue(changes, key, 'after', after, field.format)}`]
   })
 }

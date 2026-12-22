@@ -35,6 +35,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
   }
 
   private statusFor(exception: unknown): HttpStatus {
+    if (this.isPayloadTooLarge(exception)) return HttpStatus.PAYLOAD_TOO_LARGE;
     if (this.errorName(exception) === 'CastError' || this.errorName(exception) === 'ValidationError') {
       return HttpStatus.BAD_REQUEST;
     }
@@ -45,6 +46,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     body: string | object | undefined,
     exception: unknown,
   ): Required<Pick<ErrorResponse, 'message'>> & Pick<ErrorResponse, 'field' | 'code' | 'errors' | 'details'> {
+    if (this.isPayloadTooLarge(exception)) return { message: 'Dữ liệu yêu cầu vượt quá dung lượng cho phép.', code: 'PAYLOAD_TOO_LARGE' };
     if (typeof body === 'string') return { message: body };
     if (this.isErrorResponse(body)) {
       return {
@@ -66,5 +68,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
   private errorName(value: unknown): string | undefined {
     return value instanceof Error ? value.name : undefined;
+  }
+
+  private isPayloadTooLarge(value: unknown): boolean {
+    return value instanceof Error && 'type' in value && value.type === 'entity.too.large';
   }
 }

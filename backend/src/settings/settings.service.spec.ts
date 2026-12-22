@@ -103,6 +103,20 @@ describe('SettingsService', () => {
     roles: ['EMPLOYEE'],
   };
 
+  it.each([false, true])('given email enabled=%s, when a staff member opens personal settings, then return the delivery flag without system configuration', async (enabled) => {
+    const service = new SettingsService(
+      { findOne: () => leanQuery({ email: { enabled, smtpPassword: 'private-value' } }) } as never,
+      { findById: () => leanQuery({ preferences: {} }) } as never,
+      { find: () => leanQuery([]) } as never,
+      {} as never,
+    );
+    await service.reloadCache();
+    const bundle = await service.getMySettingsBundle(employeeUser, []);
+    expect(bundle.emailDeliveryEnabled).toBe(enabled);
+    expect(bundle.system).toBeUndefined();
+    expect(JSON.stringify(bundle)).not.toMatch(/private-value|smtpPassword|smtpHost/);
+  });
+
   it('given stored SMTP password, when system settings are serialized for response or audit log, then raw password is never exposed and hasSmtpPassword is true', async () => {
     const storedDoc = {
       key: 'GLOBAL',

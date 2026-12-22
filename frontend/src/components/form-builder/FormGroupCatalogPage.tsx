@@ -6,7 +6,7 @@ import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { FilterSelect } from '../ui/FilterSelect'
-import { ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
 import { ActiveStatusBadge } from '../ui/MasterDataStatusBadge'
 import { PageHeader } from '../ui/PageHeader'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -174,6 +174,7 @@ export function FormGroupCatalogPage({
                 <span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
                 {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
               </button>
+              <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
             </div>
             <AdvancedFilterPanel singleField id="form-group-filters" label="Bộ lọc danh sách nhóm biểu mẫu" isOpen={isFilterOpen}>
               <div className="advanced-filter-content">
@@ -190,13 +191,6 @@ export function FormGroupCatalogPage({
                     />
                   </label>
                 </div>
-                {activeFilterCount > 0 && (
-                  <div className="advanced-filter-actions">
-                    <button className="secondary-button compact-button" type="button" onClick={resetFilters}>
-                      Xóa bộ lọc
-                    </button>
-                  </div>
-                )}
               </div>
             </AdvancedFilterPanel>
           </div>

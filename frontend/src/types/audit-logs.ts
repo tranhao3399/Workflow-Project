@@ -1,3 +1,5 @@
+import type { AuditChangesDisplay } from '../utils/audit-display'
+
 export type AuditOutcome = 'SUCCESS' | 'DENIED' | 'FAILED'
 export type AuditModuleFilter = 'AUTH_ACCOUNT' | 'EMPLOYEE' | 'ORGANIZATION' | 'JOB_TITLE' | 'WORKSPACE' | 'WORKFLOW_FORM'
 export type AuditActionGroup = 'LOGIN_LOGOUT' | 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVAL'
@@ -26,10 +28,7 @@ export interface AuditLogRecord {
   description: string
   resource: AuditLogResource
   outcome: AuditOutcome
-  changes?: {
-    before?: Record<string, unknown>
-    after?: Record<string, unknown>
-  }
+  changes?: AuditChangesDisplay
   metadata?: Record<string, unknown>
   context?: {
     ipAddress?: string

@@ -27,6 +27,7 @@ import {
   type FormAccessActorProfile,
 } from '../requests/form-access-scope.helper.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
+import { WorkspaceModule } from '../workspace-modules/schemas/workspace-module.schema.js';
 import type { DashboardRequestStatus, DashboardView } from './dto/dashboard-query.dto.js';
 
 type DashboardTone = 'neutral' | 'warning' | 'success' | 'danger';
@@ -75,6 +76,8 @@ export interface DashboardAuditEvent {
   action: string;
   description: string;
   actor: string;
+  actorDetails?: { userId?: string; fullName?: string; employeeCode?: string };
+  metadata?: { source?: string };
   target?: string;
   resourceType?: string;
   resourceCode?: string;
@@ -103,6 +106,7 @@ const attentionAuditActions = [
 @Injectable()
 export class DashboardService {
   constructor(
+    @InjectModel(WorkspaceModule.name) private readonly workspaceModules: Model<WorkspaceModule>,
     @InjectModel(Employee.name) private readonly employees: Model<Employee>,
     @InjectModel(User.name) private readonly users: Model<User>,
     @InjectModel(Department.name) private readonly departments: Model<Department>,
@@ -152,9 +156,11 @@ export class DashboardService {
         }
       : undefined;
 
+    const canCreateRequest = Boolean(user.employeeId) && Boolean(await this.workspaceModules
+      .exists({ moduleKey: 'MY_REQUESTS', isEnabled: true }).exec());
     const [personal, governance] = await Promise.all([
       hasPersonalSection
-        ? this.myWorkDashboard(user, permissions, actorScopeProfile, requestStatus)
+        ? this.myWorkDashboard(user, permissions, actorScopeProfile, requestStatus, canCreateRequest)
         : Promise.resolve({
             metrics: [] as DashboardMetric[],
             recentRequests: [],
@@ -176,7 +182,7 @@ export class DashboardService {
       },
       activeView,
       hasPersonalSection,
-      canCreateRequest: Boolean(user.employeeId),
+      canCreateRequest,
       canApprove: Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION)),
       ...personal,
       ...governance,
@@ -222,6 +228,7 @@ export class DashboardService {
     permissions: ReadonlySet<string>,
     actorProfile?: FormAccessActorProfile,
     requestStatus: DashboardRequestStatus = 'ALL',
+    canCreateRequest = false,
   ) {
     const userObjectId = new Types.ObjectId(user.id);
     const canViewOwnRequests = Boolean(user.employeeId);
@@ -268,7 +275,7 @@ export class DashboardService {
       canViewApprovals
         ? this.pendingApprovalRows(userObjectId)
         : [],
-      canViewOwnRequests ? this.quickForms(actorProfile) : [],
+      canCreateRequest ? this.quickForms(actorProfile) : [],
     ]);
 
     const approvalRequestIds = approvalRows.map((task) => task.requestId);
@@ -604,6 +611,12 @@ export class DashboardService {
         action: event.action,
         description: event.description,
         actor: actorName ?? target ?? 'Không rõ tài khoản',
+        actorDetails: {
+          userId: event.actor?.userId,
+          fullName: event.actor?.fullName,
+          employeeCode: event.actor?.employeeCode,
+        },
+        ...(typeof event.metadata?.source === 'string' ? { metadata: { source: event.metadata.source } } : {}),
         ...(target ? { target } : {}),
         ...(event.resource?.type ? { resourceType: event.resource.type } : {}),
         ...(event.resource?.code ? { resourceCode: event.resource.code } : {}),

@@ -76,7 +76,7 @@ describe('AuditLogService employee change snapshots', () => {
     expect(changes).toEqual({
       before: {
         gender: 'MALE',
-        citizenId: '079123456789',
+        citizenId: '••••••••6789',
         dateOfBirth: '1996-05-18T00:00:00.000Z',
         address: 'Địa chỉ cũ',
         annualLeaveDays: 12,
@@ -84,7 +84,7 @@ describe('AuditLogService employee change snapshots', () => {
       },
       after: {
         gender: 'FEMALE',
-        citizenId: '079987654321',
+        citizenId: '••••••••4321',
         dateOfBirth: '1997-06-19T00:00:00.000Z',
         address: 'Địa chỉ mới',
         annualLeaveDays: 13,

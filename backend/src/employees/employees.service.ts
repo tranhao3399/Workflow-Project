@@ -1,4 +1,4 @@
-import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { createWithSession, queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import {
   BadRequestException,
   ConflictException,
@@ -330,30 +330,35 @@ export class EmployeesService {
 
   async create(request: RequestWithContext, input: CreateEmployeeDto) {
     await this.ensureWorkUnitAccess(request.user!.id, input.workUnitId);
-    await this.ensureManagerIsValid(input.managerId);
-    const references = {
-      ...(await this.resolveReferences(input.departmentId, input.positionId)),
-      workUnitId: await this.resolveWorkUnit(input.workUnitId),
-    };
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const employee = await this.employeeModel.create({
-          ...input,
-          ...references,
-          employeeCode: await this.employeeCodes.allocateNext(),
-          workEmail: input.workEmail.toLowerCase(),
-          fullNameNormalized: normalizeSearchText(input.fullName),
-          isActive: input.isActive ?? true,
-          createdBy: request.user?.id,
-          updatedBy: request.user?.id,
+        const employeeCode = await this.employeeCodes.allocateNext();
+        const employee = await withSerializedTransaction(this.connection, 'POSITION_REFERENCES', async (session) => {
+          await this.ensureManagerIsValid(input.managerId, undefined, session);
+          const references = {
+            ...(await this.resolveReferences(input.departmentId, input.positionId, session)),
+            workUnitId: await this.resolveWorkUnit(input.workUnitId, session),
+          };
+          const created = await createWithSession(this.employeeModel, {
+            ...input,
+            ...references,
+            employeeCode,
+            workEmail: input.workEmail.toLowerCase(),
+            fullNameNormalized: normalizeSearchText(input.fullName),
+            isActive: input.isActive ?? true,
+            createdBy: request.user?.id,
+            updatedBy: request.user?.id,
+          }, session);
+          await this.audit(
+            request,
+            'EMPLOYEE.CREATED',
+            created,
+            undefined,
+            this.snapshot(created),
+            session,
+          );
+          return created;
         });
-        await this.audit(
-          request,
-          'EMPLOYEE.CREATED',
-          employee,
-          undefined,
-          this.snapshot(employee),
-        );
         return (await this.toDisplayMany([employee.toObject()]))[0];
       } catch (error) {
         if (this.isDuplicateEmployeeCodeError(error)) continue;
@@ -394,8 +399,12 @@ export class EmployeesService {
   async update(request: RequestWithContext, id: string, input: UpdateEmployeeDto) {
     await this.ensureEmployeeAccess(request.user!.id, id);
     const work = (session?: ClientSession) => this.updateInTransaction(request, id, input, session);
-    const updated = input.managerId !== undefined
-      ? await withSerializedTransaction(this.connection, 'EMPLOYEE_HIERARCHY', work)
+    const locks = [
+      ...(input.managerId !== undefined ? ['EMPLOYEE_HIERARCHY'] : []),
+      ...(input.departmentId !== undefined || input.positionId !== undefined ? ['POSITION_REFERENCES'] : []),
+    ];
+    const updated = locks.length
+      ? await withSerializedTransaction(this.connection, locks, work)
       : await work();
     return (await this.toDisplayMany([updated]))[0];
   }
@@ -755,6 +764,7 @@ export class EmployeesService {
         type: 'EMPLOYEE',
         id: employee._id.toString(),
         code: employee.employeeCode,
+        name: employee.fullName,
       },
       ...(before || after
         ? {
