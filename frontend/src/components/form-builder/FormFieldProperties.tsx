@@ -962,7 +962,9 @@ export function FormFieldProperties({
                       disabled={disabled}
                       ariaLabel={`Kiểu dữ liệu cột ${columnIndex + 1}`}
                       value={column.type}
+                      placeholder="Chọn kiểu dữ liệu"
                       options={tableColumnTypes
+                        .filter((type) => type !== 'CURRENCY')
                         .map((type) => ({
                           value: type,
                           label: tableColumnLabels[type],
@@ -1039,7 +1041,7 @@ export function FormFieldProperties({
                             disabled={disabled}
                             compact
                             placeholder="Chọn cột bên dưới hoặc nhập số, + - * /"
-                            emptyHint="Thêm các cột kiểu Số hoặc Tiền tệ khác trong bảng để tính ngang theo từng dòng."
+                            emptyHint="Thêm các cột kiểu Số khác trong bảng để tính ngang theo từng dòng."
                             variables={colVariables}
                             allFields={allFields}
                             currentTableField={field}

@@ -58,7 +58,8 @@ try {
   })
   await command('Runtime.enable')
   await command('Page.enable')
-  await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html` })
+  const scenarioQuery = process.argv.includes('--table-format') ? '?scenario=table-format' : ''
+  await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${scenarioQuery}` })
   let result
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const evaluation = await command('Runtime.evaluate', { expression: '({phase: document.getElementById("result")?.dataset.phase, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })

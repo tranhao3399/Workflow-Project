@@ -14,6 +14,7 @@ import '../src/index.css'
 import '../src/App.css'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const tableFormatOnly = new URLSearchParams(location.search).get('scenario') === 'table-format'
 const formId = '507f1f77bcf86cd799439011'
 const workflowId = '507f1f77bcf86cd799439012'
 const timestamp = '2026-12-20T03:00:00Z'
@@ -205,10 +206,11 @@ async function run() {
   }
   await act(async () => root.render(<FormFieldProperties field={tableField} fieldIndex={0} allFields={[tableField]} issues={[]} disabled={false} onChange={(next) => { tableField = next }} />))
   const typeSelect = document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Kiểu dữ liệu cột 3"]')!
-  check(typeSelect.textContent?.includes('Tiền tệ'), 'Show the actual CURRENCY column type instead of disguising it as NUMBER')
+  check(typeSelect.textContent?.includes('Chọn kiểu dữ liệu'), 'A legacy CURRENCY column must not be mislabeled as NUMBER or TEXT')
   const tableProperties = document.getElementById('root')!.textContent!
   check(!tableProperties.includes('Cho phép thêm dòng') && !tableProperties.includes('Cho phép xóa dòng'), 'Remove the add/remove row configuration switches')
   await act(async () => typeSelect.click())
+  check(![...document.querySelectorAll('[role="option"]')].some((option) => option.textContent?.trim() === 'Tiền tệ'), 'Do not offer CURRENCY for table columns')
   const numberOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.trim() === 'Số')!
   check(numberOption && numberOption.getAttribute('aria-selected') === 'false', 'Make NUMBER a distinct selectable option from CURRENCY')
   await act(async () => numberOption.click())
@@ -230,6 +232,12 @@ async function run() {
     }
   }
   results.push({ scenario: 'table-number-currency-schema-preview-edit-readonly-and-row-limits' })
+  if (tableFormatOnly) {
+    const result = document.getElementById('result')!
+    result.dataset.result = 'passed'
+    result.textContent = JSON.stringify(results)
+    return
+  }
 
   const originalFields = form.fields
   form.fields = [
