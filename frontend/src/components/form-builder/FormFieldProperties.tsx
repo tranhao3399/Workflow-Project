@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Trash2 } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ArrowRight, ChevronDown, Trash2 } from 'lucide-react'
 import {
   formFieldTypes,
   tableColumnTypes,
@@ -41,6 +41,7 @@ interface FormFieldPropertiesProps {
   issues: readonly FormBuilderIssue[]
   disabled: boolean
   systemField?: boolean
+  numericDisplayRevision?: number
   onChange: (field: FormField) => void
 }
 
@@ -90,8 +91,49 @@ export function FormFieldProperties({
   issues,
   disabled,
   systemField = false,
+  numericDisplayRevision = 0,
   onChange,
 }: FormFieldPropertiesProps) {
+  const propertiesRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (disabled || field.type !== 'TABLE' || !field.tableConfig) return
+    const columns = field.tableConfig.columns
+    if (!columns.some((column) => column.formula !== undefined && column.type !== 'NUMBER')) return
+    onChange({
+      ...field,
+      tableConfig: {
+        ...field.tableConfig,
+        columns: columns.map((column) => column.formula !== undefined && column.type !== 'NUMBER'
+          ? { ...column, type: 'NUMBER' } : column),
+      },
+    })
+  }, [disabled, field, onChange])
+  const revealColumnRef = useRef<string | null>(null)
+  const accordionId = useId()
+  const [expandedColumn, setExpandedColumn] = useState<{ fieldKey: string; columnKey: string | null }>(
+    () => ({ fieldKey: field.key, columnKey: field.tableConfig?.columns[0]?.key ?? null }),
+  )
+  const expandedColumnKey = expandedColumn.fieldKey === field.key
+    ? expandedColumn.columnKey : field.tableConfig?.columns[0]?.key ?? null
+  const expandColumn = (columnKey: string | null) => setExpandedColumn({ fieldKey: field.key, columnKey })
+  useLayoutEffect(() => {
+    const panel = propertiesRef.current
+    if (!panel || revealColumnRef.current !== expandedColumnKey) return
+    revealColumnRef.current = null
+    const heading = panel.querySelector<HTMLElement>('.form-builder-table-column-toggle[aria-expanded="true"]')
+    if (!heading) return
+    const panelRect = panel.getBoundingClientRect()
+    const headingRect = heading.getBoundingClientRect()
+    if (headingRect.top < panelRect.top || headingRect.bottom > panelRect.bottom) {
+      panel.scrollTop += headingRect.top - panelRect.top - 12
+    }
+  }, [expandedColumnKey])
+  useLayoutEffect(() => {
+    propertiesRef.current?.querySelectorAll<HTMLInputElement>('input[type="number"]').forEach(normalizeNumericInputDisplay)
+  }, [numericDisplayRevision, field.key])
+  useLayoutEffect(() => {
+    if (propertiesRef.current) propertiesRef.current.scrollTop = 0
+  }, [fieldIndex, allFields.length])
   const path = (suffix: string) => `fields.${fieldIndex}.${suffix}`
   const update = <Key extends keyof FormField>(key: Key, value: FormField[Key]) =>
     onChange({ ...field, [key]: value })
@@ -198,7 +240,9 @@ export function FormFieldProperties({
     hasDateRangeFields
 
   return (
-    <div className="form-builder-properties-body">
+    <div ref={propertiesRef} className="form-builder-properties-body" onBlur={(event) => {
+      if (event.target instanceof HTMLInputElement) normalizeNumericInputDisplay(event.target)
+    }}>
       {/* Cụm 1 — Thiết lập chính */}
       <PropertyField
         label={field.type === 'SECTION' ? 'Nội dung tiêu đề' : 'Nhãn hiển thị'}
@@ -781,12 +825,14 @@ export function FormFieldProperties({
                 className="text-action-button"
                 type="button"
                 disabled={disabled}
-                onClick={() =>
+                onClick={() => {
+                  const column = createTableColumn([])
                   update('tableConfig', {
                     ...field.tableConfig!,
-                    columns: [createTableColumn([])],
+                    columns: [column],
                   })
-                }
+                  expandColumn(column.key)
+                }}
               >
                 Đặt lại cột
               </button>
@@ -794,15 +840,15 @@ export function FormFieldProperties({
                 className="secondary-button compact-button form-builder-add-column-button"
                 type="button"
                 disabled={disabled || field.tableConfig.columns.length >= 30}
-                onClick={() =>
+                onClick={() => {
+                  const column = createTableColumn(field.tableConfig!.columns)
+                  revealColumnRef.current = column.key
                   update('tableConfig', {
                     ...field.tableConfig!,
-                    columns: [
-                      ...field.tableConfig!.columns,
-                      createTableColumn(field.tableConfig!.columns),
-                    ],
+                    columns: [...field.tableConfig!.columns, column],
                   })
-                }
+                  expandColumn(column.key)
+                }}
               >
                 + Thêm cột
               </button>
@@ -870,10 +916,24 @@ export function FormFieldProperties({
           <div className="form-builder-table-columns">
             {field.tableConfig.columns.map((column, columnIndex) => {
               const columnPath = path(`tableConfig.columns.${columnIndex}`)
+              const columnName = column.label.trim() || `Cột ${columnIndex + 1}`
+              const columnSummary = `${tableColumnLabels[column.type]}${column.formula !== undefined ? ' · Tự động tính' : ''}`
+              const isExpanded = expandedColumnKey === column.key
+              const contentId = `${accordionId}-column-${columnIndex}`
               return (
-                <article className="form-builder-table-column" key={`${column.key}-${columnIndex}`}>
+                <article className="form-builder-table-column" key={column.key}>
                   <div className="form-builder-table-column-heading">
-                    <strong>Cột {columnIndex + 1}</strong>
+                    <button
+                      className="form-builder-table-column-toggle"
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={contentId}
+                      title={`${columnName} · ${columnSummary}`}
+                      onClick={() => expandColumn(isExpanded ? null : column.key)}
+                    >
+                      <span><strong>{columnName}</strong><small>{columnSummary}</small></span>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
                     <div className="form-builder-table-column-actions">
                       <button
                         className="icon-action"
@@ -883,7 +943,7 @@ export function FormFieldProperties({
                         disabled={disabled || columnIndex === 0}
                         onClick={() => moveTableColumn(columnIndex, -1)}
                       >
-                        <ArrowLeft size={13} strokeWidth={2} aria-hidden="true" />
+                        <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
                       </button>
                       <button
                         className="icon-action"
@@ -895,7 +955,7 @@ export function FormFieldProperties({
                         }
                         onClick={() => moveTableColumn(columnIndex, 1)}
                       >
-                        <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />
+                        <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
                       </button>
                       <button
                         className="icon-action danger-icon-action"
@@ -903,19 +963,21 @@ export function FormFieldProperties({
                         title="Xóa cột"
                         aria-label={`Xóa cột ${columnIndex + 1}`}
                         disabled={disabled || field.tableConfig!.columns.length <= 1}
-                        onClick={() =>
+                        onClick={() => {
                           update('tableConfig', {
                             ...field.tableConfig!,
                             columns: field
                               .tableConfig!.columns.filter((_, index) => index !== columnIndex)
                               .map((item, index) => ({ ...item, order: (index + 1) * 10 })),
                           })
-                        }
+                          if (isExpanded) expandColumn(null)
+                        }}
                       >
-                        <Trash2 size={13} strokeWidth={2} aria-hidden="true" />
+                        <Trash2 size={14} strokeWidth={2} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
+                  <div id={contentId} className="form-builder-table-column-body" hidden={!isExpanded}>
                   <PropertyField
                     label="Tiêu đề cột"
                     required
@@ -937,6 +999,7 @@ export function FormFieldProperties({
                           columnIndex,
                         )
                         const keyChanged = updatedCol.key !== column.key
+                        if (keyChanged && isExpanded) expandColumn(updatedCol.key)
                         update('tableConfig', {
                           ...field.tableConfig,
                           columns: field.tableConfig.columns.map((item, idx) => {
@@ -955,11 +1018,11 @@ export function FormFieldProperties({
                       }}
                     />
                   </PropertyField>
-                  <PropertyField label="Định dạng dữ liệu được nhập">
+                  <PropertyField label="Kiểu dữ liệu">
                     <FilterSelect
                     menuPortal
                     menuPlacement="auto"
-                      disabled={disabled}
+                      disabled={disabled || column.formula !== undefined}
                       ariaLabel={`Kiểu dữ liệu cột ${columnIndex + 1}`}
                       value={column.type}
                       placeholder="Chọn kiểu dữ liệu"
@@ -1015,16 +1078,17 @@ export function FormFieldProperties({
                         <SettingSwitch
                           checked={isColFormulaMode}
                           disabled={disabled}
-                          label="Tự động tính ngang theo dòng"
+                          label="Tự động tính theo dòng"
                           onChange={(checked) => {
                             if (!checked) {
-                              const nextCol = { ...column }
+                              const nextCol: FormTableColumn = { ...column, type: 'NUMBER' }
                               delete nextCol.formula
                               updateTableColumn(columnIndex, nextCol)
                               return
                             }
                             const nextCol: FormTableColumn = {
                               ...column,
+                              type: 'NUMBER',
                               required: false,
                               formula: column.formula ?? '',
                             }
@@ -1246,6 +1310,7 @@ export function FormFieldProperties({
                       ))}
                     </div>
                   )}
+                  </div>
                 </article>
               )
             })}
@@ -1454,7 +1519,7 @@ function DefaultValueControl({
         placeholder="Nhập giá trị mặc định"
         value={
           typeof field.defaultValue === 'string' || typeof field.defaultValue === 'number'
-            ? String(field.defaultValue)
+            ? field.defaultValue
             : ''
         }
         disabled={disabled}
@@ -2021,6 +2086,13 @@ function clearOptionDefault(field: FormField): FormField {
 
 function optionalNonNegativeNumber(value: string): number | undefined {
   return value === '' ? undefined : Math.max(0, Number(value))
+}
+
+function normalizeNumericInputDisplay(input: HTMLInputElement): void {
+  if (input.type !== 'number' || input.validity.badInput || !Number.isFinite(input.valueAsNumber)) return
+  // Assign even when the DOM value already equals the canonical number: native
+  // number inputs can retain a separate editing buffer such as a visible "1.".
+  input.value = String(input.valueAsNumber)
 }
 
 function optionalNonNegativeInteger(value: string): number | undefined {

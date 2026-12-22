@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
     "test:builder-save-safety": "node scripts/test-builder-save-safety.mjs",
+    "test:form-controls": "node scripts/test-form-controls.mjs",
     "test:request-save-safety": "node scripts/test-request-save-safety.mjs",
     "test:audit-deep-link": "node scripts/test-audit-deep-link.mjs",
     "test:sidebar": "node scripts/test-sidebar-density.mjs",

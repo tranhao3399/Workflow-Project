@@ -10,6 +10,8 @@ import {
   type CSSProperties,
   type ChangeEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
+import { useFloatingPopup } from '../../hooks/useFloatingPopup'
 import {
   createFilePreviewUrl,
   deleteFile,
@@ -484,7 +486,7 @@ function EditableField({
     return <DateTimePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} />
   }
   if (field.type === 'SELECT') {
-    return <FilterSelect ariaLabel={field.label} value={stringValue(value)} placeholder={effectivePlaceholder || 'Chọn một giá trị'} options={activeFieldOptions(field)} disabled={locked} invalid={Boolean(errorId)} onChange={(nextValue) => { if (!locked) onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
+    return <FilterSelect menuPortal menuPlacement="auto" ariaLabel={field.label} value={stringValue(value)} placeholder={effectivePlaceholder || 'Chọn một giá trị'} options={activeFieldOptions(field)} disabled={locked} invalid={Boolean(errorId)} onChange={(nextValue) => { if (!locked) onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
   }
   if (field.type === 'RADIO') {
     return <OptionGroup field={field} value={value} kind="radio" errorId={errorId} onChange={onChange} onBlur={onBlur} />
@@ -611,7 +613,7 @@ function TableCell({
   if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} showUnit={showCurrencyUnit} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} />
-  if (column.type === 'SELECT') return <FilterSelect ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
+  if (column.type === 'SELECT') return <FilterSelect menuPortal menuPlacement="auto" ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
   if (column.type === 'BOOLEAN') return <label className="dynamic-table-boolean"><input aria-label={label} type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} onBlur={onBlur} /><span>{value === true ? 'Có' : 'Không'}</span></label>
   return <input aria-label={label} aria-invalid={invalid} type="text" value={stringValue(value)} placeholder={placeholder} minLength={column.validation?.minLength} maxLength={column.validation?.maxLength} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />
 }
@@ -643,20 +645,26 @@ function OptionGroup({ field, value, kind, errorId, onChange, onBlur }: OptionGr
 function MultiSelectControl({ field, value, errorId, onChange, onBlur }: Omit<OptionGroupProps, 'kind'>) {
   const [isOpen, setIsOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const selected = Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : []
   const options = activeFieldOptions(field)
+  const popup = useFloatingPopup(rootRef, menuRef, isOpen, { estimatedHeight: Math.min(240, options.length * 38 + 10) })
 
   useEffect(() => {
     if (!isOpen) return
     const close = (event: MouseEvent) => {
-      if (rootRef.current?.contains(event.target as Node)) return
+      if (rootRef.current?.contains(event.target as Node) || menuRef.current?.contains(event.target as Node)) return
       setIsOpen(false)
       onBlur()
     }
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setIsOpen(false); rootRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus(); onBlur() }
+    }
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
   }, [isOpen, onBlur])
 
   return (
@@ -700,8 +708,8 @@ function MultiSelectControl({ field, value, errorId, onChange, onBlur }: Omit<Op
         </span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
       </div>
-      {isOpen && (
-        <div className="dynamic-multi-select-menu" role="listbox" aria-label={field.label} aria-multiselectable="true">
+      {isOpen && createPortal(
+        <div ref={menuRef} style={popup.style} className="dynamic-multi-select-menu" role="listbox" aria-label={field.label} aria-multiselectable="true">
           {options.map((option) => {
             const checked = selected.includes(option.value)
             return (
@@ -723,7 +731,7 @@ function MultiSelectControl({ field, value, errorId, onChange, onBlur }: Omit<Op
             )
           })}
         </div>
-      )}
+      , document.body)}
     </div>
   )
 }

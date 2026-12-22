@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useFloatingPopup } from '../../hooks/useFloatingPopup'
 import { SanitizedInput } from './SanitizedInput'
 
 interface DatePickerProps {
@@ -17,8 +18,6 @@ interface DatePickerProps {
   embedded?: boolean
   onBlur?: () => void
 }
-
-interface PopupPosition { top: number; left: number; width: number }
 
 const weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
 const months = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6', 'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12']
@@ -58,7 +57,7 @@ export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaIn
   const [showMonthPicker, setShowMonthPicker] = useState(false)
   const [yearDraft, setYearDraft] = useState(String((selectedDate ?? today).getFullYear()))
   const [error, setError] = useState('')
-  const [position, setPosition] = useState<PopupPosition | null>(null)
+  const popupPosition = useFloatingPopup(rootRef, popupRef, isOpen, { minWidth: 300, maxHeight: Infinity, estimatedHeight: 340, margin: 12, gap: 6 })
   const earliest = dateFromValue(minDate)
   const latest = dateFromValue(maxDate) ?? (ariaLabel.toLowerCase().includes('sinh') ? today : undefined)
   const showToday = showTodayProp && !ariaLabel.toLowerCase().includes('sinh')
@@ -76,18 +75,17 @@ export function DatePicker({ value, onChange, ariaLabel, ariaDescribedBy, ariaIn
   }, [value])
   useEffect(() => {
     if (!isOpen) return
-    const updatePosition = () => { const rect = rootRef.current?.getBoundingClientRect(); if (!rect) return; const width = Math.min(Math.max(rect.width, 300), window.innerWidth - 24); const estimatedHeight = 300; const hasRoomBelow = window.innerHeight - rect.bottom >= estimatedHeight + 12; const top = hasRoomBelow ? rect.bottom + 6 : Math.max(12, rect.top - estimatedHeight - 6); const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - width - 12)); setPosition({ top, left, width }) }
     const outside = (event: MouseEvent) => { const target = event.target as Node; if (!rootRef.current?.contains(target) && !popupRef.current?.contains(target)) { setIsOpen(false); onBlur?.() } }
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setIsOpen(false); onBlur?.() } }
-    updatePosition(); window.addEventListener('resize', updatePosition); window.addEventListener('scroll', updatePosition, true); document.addEventListener('mousedown', outside); document.addEventListener('keydown', escape)
-    return () => { window.removeEventListener('resize', updatePosition); window.removeEventListener('scroll', updatePosition, true); document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
+    document.addEventListener('mousedown', outside); document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape) }
   }, [isOpen, onBlur])
   const unavailable = (date: Date) => { const time = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); return Boolean((earliest && time < earliest.getTime()) || (latest && time > latest.getTime())) }
   const commitTyped = (raw: string) => { if (!raw.trim()) { setError(''); onChange(undefined); return }; const next = parseDate(raw); const date = dateFromValue(next); if (!date || unavailable(date)) { setError(earliest && date && date < earliest ? 'Ngày đã chọn không được nhỏ hơn ngày bắt đầu.' : latest && date && date > latest ? 'Không thể chọn ngày vượt quá giới hạn cho phép.' : 'Vui lòng nhập ngày theo định dạng dd/MM/yyyy.'); return }; setError(''); setDisplayValue(formatDate(next)); onChange(next) }
   const selectDate = (date: Date) => { if (unavailable(date)) return; const next = toDateOnly(date); setDisplayValue(formatDate(next)); setError(''); onChange(next); setIsOpen(false); setShowMonthPicker(false) }
   const open = () => { if (disabled) return; setVisibleMonth(selectedDate ?? today); setYearDraft(String((selectedDate ?? today).getFullYear())); setShowMonthPicker(false); setIsOpen(true) }
   const days = useMemo(() => calendarDays(visibleMonth), [visibleMonth])
-  const popup = isOpen && position ? createPortal(<div className="date-picker-popover" ref={popupRef} role="dialog" aria-label={`Chọn ${ariaLabel}`} style={{ top: position.top, left: position.left, width: position.width }}>
+  const popup = isOpen ? createPortal(<div className="date-picker-popover" ref={popupRef} role="dialog" aria-label={`Chọn ${ariaLabel}`} style={popupPosition.style}>
     <div className="date-picker-header"><button className="date-picker-nav" type="button" aria-label="Tháng trước" onClick={() => setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}>‹</button><button className="date-picker-title" type="button" onClick={() => setShowMonthPicker((current) => !current)}>{months[visibleMonth.getMonth()]} năm {visibleMonth.getFullYear()}</button><button className="date-picker-nav" type="button" aria-label="Tháng sau" onClick={() => setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}>›</button></div>
     {showMonthPicker ? <div className="date-picker-month-panel"><div className="date-picker-year-controls"><button type="button" aria-label="Năm trước" onClick={() => { const year = visibleMonth.getFullYear() - 1; setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); setYearDraft(String(year)) }}>−</button><SanitizedInput className="date-picker-year-input" value={yearDraft} inputMode="numeric" maxLength={4} aria-label="Năm" sanitize={(raw) => raw.replace(/\D/g, '').slice(0, 4)} onValueChange={setYearDraft} onBlur={() => { const year = Number(yearDraft); if (year >= 1900 && year <= 9999) setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); else setYearDraft(String(visibleMonth.getFullYear())) }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} /><button type="button" aria-label="Năm sau" onClick={() => { const year = visibleMonth.getFullYear() + 1; setVisibleMonth((current) => new Date(year, current.getMonth(), 1)); setYearDraft(String(year)) }}>+</button></div><div className="date-picker-month-grid">{months.map((month, index) => <button className={index === visibleMonth.getMonth() ? 'is-current' : ''} type="button" key={month} onClick={() => { setVisibleMonth((current) => new Date(current.getFullYear(), index, 1)); setShowMonthPicker(false) }}>{month}</button>)}</div></div> : <><div className="date-picker-weekdays">{weekdays.map((day) => <span key={day}>{day}</span>)}</div><div className="date-picker-days">{days.map((date) => { const selected = Boolean(selectedDate && sameDate(date, selectedDate)); const current = date.getMonth() === visibleMonth.getMonth(); return <button className={['date-picker-day', !current ? 'is-outside-month' : '', selected ? 'is-selected' : '', sameDate(date, today) ? 'is-today' : ''].filter(Boolean).join(' ')} type="button" key={toDateOnly(date)} disabled={unavailable(date)} onClick={() => selectDate(date)}>{date.getDate()}</button> })}</div></>}
     <div className="date-picker-footer">{clearable && <button type="button" onClick={() => { setDisplayValue(''); setError(''); onChange(undefined); setIsOpen(false) }}>Xóa ngày</button>}{showToday && <button type="button" disabled={unavailable(today)} onClick={() => selectDate(today)}>Hôm nay</button>}</div>

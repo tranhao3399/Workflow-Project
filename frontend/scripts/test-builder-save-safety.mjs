@@ -8,7 +8,16 @@ import { createServer } from 'vite'
 
 const browser = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((path) => path && existsSync(path))
 if (!browser) throw new Error('Set BROWSER_PATH to a Chrome/Chromium/Edge executable.')
-const output = fileURLToPath(new URL('../../../outputs/builder-save-safety.png', import.meta.url))
+const inspectorScrollOnly = process.argv.includes('--properties-scroll')
+const builderUiOnly = process.argv.includes('--builder-ui')
+const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
+const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
+if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
+const viewport = viewportMatch
+  ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) }
+  : inspectorScrollOnly || builderUiOnly ? { width: 1440, height: 900 } : undefined
+const outputName = builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
+const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
 const profile = await mkdtemp(join(profileRoot, 'workflow-builder-save-safety-'))
@@ -58,12 +67,21 @@ try {
   })
   await command('Runtime.enable')
   await command('Page.enable')
-  const scenarioQuery = process.argv.includes('--table-format') ? '?scenario=table-format' : ''
+  await command('Emulation.setFocusEmulationEnabled', { enabled: true })
+  if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
+  const scenarioQuery = builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
   await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${scenarioQuery}` })
   let result
+  const handledHoverPhases = new Set()
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const evaluation = await command('Runtime.evaluate', { expression: '({phase: document.getElementById("result")?.dataset.phase, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })
     result = evaluation.result.value
+    if (result?.phase?.startsWith('builder-ui-hover-') && !handledHoverPhases.has(result.phase)) {
+      handledHoverPhases.add(result.phase)
+      const target = await command('Runtime.evaluate', { expression: '(() => { const rect = document.querySelector("[data-builder-ui-hover]").getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2} })()', returnByValue: true })
+      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target.result.value })
+      await command('Runtime.evaluate', { expression: "window.dispatchEvent(new Event('builder-ui:hovered'))" })
+    }
     if (result?.status === 'passed' || result?.status === 'failed') break
     if (browserErrors.length) throw new Error(browserErrors.join('\n'))
     await pause(100)

@@ -46,7 +46,7 @@ export function FormulaEditorPanel({
   onChange,
 }: FormulaEditorPanelProps) {
   const slots = useMemo(() => parseFormulaToEditorSlots(value), [value])
-  const slotRefs = useRef<Array<HTMLInputElement | null>>([])
+  const slotRefs = useRef<Array<HTMLTextAreaElement | null>>([])
   const activeSelectionRef = useRef<{ slotIndex: number; caretPos: number }>({
     slotIndex: slots.textSlots.length - 1,
     caretPos: (slots.textSlots.at(-1) ?? '').length,
@@ -125,7 +125,7 @@ export function FormulaEditorPanel({
     }
   }
 
-  function recordSelection(slotIndex: number, input: HTMLInputElement) {
+  function recordSelection(slotIndex: number, input: HTMLTextAreaElement) {
     activeSelectionRef.current = {
       slotIndex,
       caretPos: input.selectionStart ?? input.value.length,
@@ -169,8 +169,12 @@ export function FormulaEditorPanel({
     onChange(buildFormulaFromEditorSlots(nextTextSlots, nextTags))
   }
 
-  function handleSlotKeyDown(slotIndex: number, event: KeyboardEvent<HTMLInputElement>) {
+  function handleSlotKeyDown(slotIndex: number, event: KeyboardEvent<HTMLTextAreaElement>) {
     const input = event.currentTarget
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      return
+    }
     const start = input.selectionStart ?? 0
     const end = input.selectionEnd ?? 0
 
@@ -327,7 +331,7 @@ export function FormulaEditorPanel({
   function handleContainerMouseDown(event: MouseEvent<HTMLDivElement>) {
     if (disabled) return
     const target = event.target as HTMLElement
-    if (target.tagName === 'INPUT' || target.closest('button')) return
+    if (target.tagName === 'TEXTAREA' || target.closest('button')) return
     event.preventDefault()
     const lastIdx = slots.textSlots.length - 1
     const lastInput = slotRefs.current[lastIdx]
@@ -387,12 +391,14 @@ export function FormulaEditorPanel({
                     }`}
                     data-value={sizerText}
                   >
-                    <input
+                    <textarea
                       ref={(el) => {
                         slotRefs.current[slotIndex] = el
                       }}
-                      type="text"
-                      size={1}
+                      rows={1}
+                      wrap="soft"
+                      spellCheck={false}
+                      title={slotText || placeholder}
                       className="form-builder-formula-slot-input"
                       value={slotText}
                       disabled={disabled}
@@ -422,7 +428,7 @@ export function FormulaEditorPanel({
                       className={`form-builder-formula-input-tag${
                         tagAfter.kind === 'SUM' ? ' is-sum' : ''
                       }${tagMeta.isMissing ? ' is-missing' : ''}`}
-                      title={tagMeta.tooltip}
+                      title={`${tagMeta.text}\n${tagMeta.tooltip}`}
                     >
                       <span className="form-builder-formula-input-tag-text">
                         {tagMeta.text}

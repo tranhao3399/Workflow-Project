@@ -1,0 +1,185 @@
+import { act, useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { FormFieldProperties } from '../src/components/form-builder/FormFieldProperties'
+import { FormulaEditorPanel } from '../src/components/form-builder/FormulaTokenInput'
+import { DynamicFormRenderer } from '../src/components/dynamic-form/DynamicFormRenderer'
+import { DefinitionChangeHistory } from '../src/components/DefinitionChangeHistory'
+import { evaluateFormCalculations } from '../src/utils/form-calculation'
+import type { FormDefinition, FormField } from '../src/types/workflow'
+import '../src/index.css'
+import '../src/App.css'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const root = createRoot(document.getElementById('root')!)
+const result = document.getElementById('result')!
+const check = (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+const click = (node: HTMLElement) => act(async () => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); node.click() })
+async function enter(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+async function nativeInput(phase: string) {
+  await act(async () => {
+    const done = new Promise<void>((resolve) => window.addEventListener('form-controls:native-entered', () => resolve(), { once: true }))
+    result.dataset.phase = phase
+    await done
+  })
+}
+function numberControl(label: string) {
+  const property = [...document.querySelectorAll('.form-builder-property-field')].find((node) => node.querySelector(':scope > span')?.textContent?.trim() === label)
+  const input = property?.querySelector<HTMLInputElement>('input[type="number"]')
+  check(input, `Missing numeric property ${label}`)
+  return input!
+}
+const baseField: FormField = { key: 'amount', label: 'Số tiền', type: 'NUMBER', required: false, order: 1, defaultValue: 1, validation: { min: 0, max: 1000 } }
+let numericModel = baseField
+export function NumericProperties() {
+  const [field, setField] = useState(baseField)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => { numericModel = field }, [field])
+  return <div style={{ width: Math.min(336, innerWidth - 32) }}><FormFieldProperties field={field} allFields={[field]} fieldIndex={0} issues={[]} disabled={false} numericDisplayRevision={revision} onChange={setField} /><button id="saved-revision" type="button" onClick={() => setRevision((value) => value + 1)}>Nhận kết quả lưu</button></div>
+}
+async function numbers() {
+  await act(async () => root.render(<NumericProperties />))
+  for (const label of ['Giá trị mặc định', 'Giá trị tối thiểu', 'Giá trị tối đa']) {
+    const input = numberControl(label)
+    await enter(input, '1.2500')
+    check(input.value === '1.2500', `${label}: preserve decimal drafts while focused`)
+    const stored = JSON.stringify(numericModel)
+    check(document.activeElement === input, `Numeric input must keep focus while typing: ${document.activeElement?.outerHTML}`)
+    await act(async () => input.blur())
+    check(input.value === '1.25' && JSON.stringify(numericModel) === stored, `${label}: normalize on blur without changing business values`)
+    await enter(input, '1.000')
+    await click(document.getElementById('saved-revision')!)
+    check(input.value === '1', `${label}: normalize after a save returning the same number`)
+  }
+  const input = numberControl('Giá trị tối thiểu')
+  await enter(input, '')
+  await nativeInput('native-number-start')
+  check(numericModel.validation?.min === 1, 'Native 1. must retain numeric 1')
+  await nativeInput('native-number-end')
+  check(input.value === '1.5' && numericModel.validation?.min === 1.5, 'Typing fractional digits must not be interrupted')
+  await act(async () => input.blur())
+  await enter(input, '')
+  await nativeInput('native-number-blur')
+  await act(async () => input.blur())
+  check(input.value === '1', 'Native 1. must display canonical 1 on blur')
+  await enter(input, '')
+  await act(async () => input.blur())
+  check(input.value === '' && numericModel.validation?.min === undefined, 'Optional limits must remain empty')
+}
+
+const longName = 'Khoản phân bổ chi phí cho toàn bộ hệ thống cửa hàng và các đơn vị kinh doanh '.repeat(2)
+const table: FormField = { key: 'items', label: longName, type: 'TABLE', required: false, order: 1, tableConfig: { minRows: 1, maxRows: 3, allowAddRows: true, allowRemoveRows: true, columns: [{ key: 'amount', label: 'SốTiềnĐềNghịThanhToánKhôngKhoảngTrắng'.repeat(4), type: 'NUMBER', required: false, order: 1 }] } }
+let formulaValue = ''
+export function FormulaHarness({ width }: { width: number }) {
+  const [value, setValue] = useState('SUM([items].[amount])+[allocation]*2')
+  useEffect(() => { formulaValue = value }, [value])
+  return <div id="formula-panel" style={{ width }}><FormulaEditorPanel label="Công thức" value={value} disabled={false} placeholder="Nhập công thức" emptyHint="" allFields={[table, { ...baseField, key: 'allocation', label: longName }]} variables={[{ id: 'sum', label: longName, token: 'SUM([items].[amount])', kind: 'SUM' }]} onChange={setValue} /></div>
+}
+async function formulas() {
+  for (const width of [Math.min(336, innerWidth - 32), 240]) {
+    await act(async () => root.render(<FormulaHarness key={width} width={width} />))
+    await act(async () => { await document.fonts.ready })
+    const panel = document.getElementById('formula-panel')!
+    const editor = panel.querySelector<HTMLElement>('.form-builder-formula-chip-input')!
+    check(editor.getBoundingClientRect().height > 60, 'Formula editor must grow with long names')
+    for (const chip of panel.querySelectorAll<HTMLElement>('.form-builder-formula-input-tag')) {
+      const text = chip.querySelector<HTMLElement>('.form-builder-formula-input-tag-text')!
+      const remove = chip.querySelector<HTMLElement>('button')!
+      check(text.getBoundingClientRect().height > 20, 'Long tokens must wrap')
+      check(chip.title.includes(text.textContent!) && chip.title.includes('['), 'Tooltip must include full labels and syntax')
+      check(remove.getBoundingClientRect().width >= 16 && remove.getBoundingClientRect().right <= chip.getBoundingClientRect().right + 1, 'Token removal must remain visible')
+    }
+    check(panel.scrollWidth <= panel.clientWidth && editor.scrollWidth <= editor.clientWidth, 'Formula editor must not scroll horizontally')
+    check(formulaValue === 'SUM([items].[amount])+[allocation]*2', 'Layout must preserve formula syntax')
+    const slot = editor.querySelector<HTMLTextAreaElement>('.form-builder-formula-slot-input')!
+    await enter(slot, `${Array.from({ length: 40 }, () => '1').join('+')}+`)
+    await settle()
+    check(slot.scrollHeight <= slot.clientHeight + 1, 'Operators must wrap and expand their input')
+    const fields: FormField[] = [table, { ...baseField, key: 'allocation' }, { ...baseField, key: 'total', formula: formulaValue }]
+    check(evaluateFormCalculations(fields, { items: [{ amount: 150 }], allocation: 3 }).total === 196, 'Wrapped formulas must preserve calculation results')
+    await click(editor.querySelector<HTMLElement>('.form-builder-formula-input-tag-remove')!)
+    check(!formulaValue.includes('SUM('), 'Deleting a wrapped token must work')
+  }
+}
+
+let longHistory = false
+window.fetch = async () => new Response(JSON.stringify({ data: [{ _id: 'history-row', occurredAt: '2026-12-22T08:00:00Z', action: 'FORM.UPDATED', actor: {}, resource: { type: 'FORM_DEFINITION', name: 'Mua sắm' }, outcome: 'SUCCESS', changes: { before: { name: 'Tên cũ' }, after: { name: 'Tên mới', ...(longHistory ? { description: longName.repeat(30) } : {}) } } }], pagination: { page: 1, totalPages: 1, total: 1, limit: 5 } }), { headers: { 'Content-Type': 'application/json' } })
+async function historyTable() {
+  for (const long of [false, true]) {
+    longHistory = long
+    await act(async () => root.render(<div style={{ width: Math.min(720, innerWidth - 32) }}><DefinitionChangeHistory key={String(long)} resourceId="fixture" resourceType="FORM_DEFINITION" resourceName="Mua sắm" /></div>))
+    await settle()
+    await click(document.querySelector<HTMLElement>('.definition-history-details > summary')!)
+    const wrap = document.querySelector<HTMLElement>('.definition-history-detail-scroll')!
+    check(Math.abs(wrap.clientWidth - wrap.querySelector('table')!.getBoundingClientRect().width) < 2, `History table must fill available width without an empty scrollbar gutter (long=${long}, wrap=${wrap.clientWidth}, table=${wrap.querySelector('table')!.getBoundingClientRect().width})`)
+    check(wrap.scrollWidth <= wrap.clientWidth, 'History must not scroll horizontally')
+    if (long) check(wrap.scrollHeight > wrap.clientHeight && wrap.clientHeight <= 320, 'Long changes still need bounded vertical scrolling')
+  }
+}
+
+const options = Array.from({ length: 12 }, (_, index) => ({ value: `OPT_${index}`, label: `Lựa chọn ${index + 1}`, order: index, isActive: true }))
+const selectField: FormField = { key: 'choice', label: 'Lựa chọn', type: 'SELECT', required: false, order: 1, options }
+const dateField: FormField = { key: 'date', label: 'Ngày nhận', type: 'DATE', required: false, order: 2 }
+const definition = (fields: FormField[]): FormDefinition => ({ id: 'controls-fixture', code: 'CONTROLS', name: 'Kiểm tra', version: 1, status: 'DRAFT', fields, settings: {}, createdAt: '', updatedAt: '' })
+function popupFits(menu: HTMLElement) {
+  const rect = menu.getBoundingClientRect()
+  check(rect.left >= 0 && rect.right <= innerWidth + 1 && rect.top >= 0 && rect.bottom <= innerHeight + 1, 'Floating popup must fit the viewport')
+  check(menu.parentElement === document.body, 'Popup must be portalled outside the table')
+}
+async function popups() {
+  for (const mode of ['edit', 'preview'] as const) {
+    const fields: FormField[] = [{ ...table, key: `table_${mode}`, label: 'Chi tiết', tableConfig: { ...table.tableConfig!, columns: [{ ...selectField, type: 'SELECT' }, { ...dateField, type: 'DATE' }] } }]
+    await act(async () => root.render(<div style={{ width: Math.min(620, innerWidth - 32), paddingTop: innerHeight - 200 }}><DynamicFormRenderer key={mode} mode={mode} formDefinition={definition(fields)} /></div>))
+    const scroll = document.querySelector<HTMLElement>('.dynamic-table-scroll')!
+    scroll.style.maxHeight = '120px'
+    scroll.querySelector('table')!.style.minWidth = '720px'
+    await act(async () => scroll.scrollIntoView({ block: 'end', behavior: 'instant' }))
+    const trigger = scroll.querySelector<HTMLElement>('[role="combobox"]')!
+    const row = scroll.querySelector('tbody tr')!
+    const before = [row.getBoundingClientRect().height, scroll.clientHeight, scroll.scrollHeight, scroll.scrollWidth]
+    await click(trigger)
+    await settle()
+    const menu = document.querySelector<HTMLElement>('.filter-select-menu[role="listbox"]')!
+    popupFits(menu)
+    check(menu.getBoundingClientRect().bottom <= trigger.getBoundingClientRect().top + 1, 'Dropdown near the viewport bottom must open upward')
+    check(JSON.stringify(before) === JSON.stringify([row.getBoundingClientRect().height, scroll.clientHeight, scroll.scrollHeight, scroll.scrollWidth]), 'Opening dropdown must not change rows or table scroll ranges')
+    await act(async () => { scroll.scrollLeft = 60; scroll.dispatchEvent(new Event('scroll', { bubbles: true })) })
+    await settle()
+    popupFits(menu)
+    await click(menu.querySelector<HTMLElement>('[role="option"]')!)
+    check(!document.querySelector('.filter-select-menu'), 'Selecting an option must close its menu')
+    await click(scroll.querySelector<HTMLElement>('.date-picker-trigger')!)
+    await settle()
+    const calendar = document.querySelector<HTMLElement>('.date-picker-popover')!
+    popupFits(calendar)
+    check(row.getBoundingClientRect().height === before[0], 'Date popup must not change row height')
+    await click(calendar.querySelector<HTMLElement>('.date-picker-day:not(:disabled)')!)
+    check(!document.querySelector('.date-picker-popover'), 'Selecting a date must close the calendar')
+
+    await act(async () => root.render(<div style={{ width: Math.min(400, innerWidth - 32), paddingTop: innerHeight - 160 }}><div id="multi-table" style={{ overflow: 'auto', maxHeight: 120 }}><table style={{ width: '100%' }}><tbody><tr><td><DynamicFormRenderer key={`multi-${mode}`} mode={mode} formDefinition={definition([{ ...selectField, type: 'MULTI_SELECT' }])} /></td></tr></tbody></table></div></div>))
+    await act(async () => document.getElementById('multi-table')!.scrollIntoView({ block: 'end', behavior: 'instant' }))
+    await click(document.querySelector<HTMLElement>('.dynamic-multi-select-trigger')!)
+    await settle()
+    const multiMenu = document.querySelector<HTMLElement>('.dynamic-multi-select-menu')!
+    popupFits(multiMenu)
+    await click(multiMenu.querySelector<HTMLElement>('[role="option"]')!)
+    check(document.querySelectorAll('.dynamic-multi-select-chip').length === 1 && document.querySelector('.dynamic-multi-select-menu'), 'Multi-select must retain selection and stay open')
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    check(!document.querySelector('.dynamic-multi-select-menu'), 'Escape must close multi-select')
+  }
+}
+async function run() {
+  await numbers()
+  await formulas()
+  await historyTable()
+  await popups()
+  result.dataset.result = 'passed'
+  result.textContent = JSON.stringify({ viewport: innerWidth, numericDraftAndSavedValues: true, formulaWrapAndCalculation: true, historyTableEdges: true, tablePortalsEditAndPreview: true })
+}
+void run().catch((error: unknown) => { result.dataset.result = 'failed'; result.textContent = String(error) })

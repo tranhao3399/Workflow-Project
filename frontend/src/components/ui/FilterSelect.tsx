@@ -60,6 +60,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
     setOpensUpward(shouldOpenUpward)
 
     if (menuPortal) {
+      const width = Math.min(rect.width, Math.max(0, window.innerWidth - 16))
       const availableHeight = Math.max(
         80,
         (shouldOpenUpward ? spaceAbove : spaceBelow) - 12,
@@ -71,8 +72,8 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
         top: shouldOpenUpward
           ? Math.max(8, rect.top - renderedHeight - 4)
           : rect.bottom + 4,
-        left: Math.max(8, rect.left),
-        width: rect.width,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        width,
         maxHeight: renderedHeight,
       })
     }

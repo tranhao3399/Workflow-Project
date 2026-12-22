@@ -143,6 +143,13 @@ async function run() {
   await act(async () => root.render(formEditor()))
   await settle()
   assert(document.querySelector('.form-builder-info-card') && document.querySelector('.definition-history-section'), 'The saved form editor must include its history block')
+  const infoTitle = document.querySelector('.form-builder-info-title')!
+  assert(infoTitle.children.length === 1 && infoTitle.firstElementChild?.tagName === 'H2', 'The information heading must contain only the section title')
+  const infoToggle = document.querySelector<HTMLButtonElement>('.form-builder-info-toggle')!
+  await act(async () => infoToggle.click())
+  assert(infoToggle.getAttribute('aria-expanded') === 'false' && infoTitle.children.length === 1, 'Collapsing must not add a duplicate code or group name')
+  await act(async () => infoToggle.click())
+  assert(infoToggle.getAttribute('aria-expanded') === 'true' && document.getElementById('form-builder-general-information'), 'Expanding must retain the general information controls')
   await act(async () => root.render(<div />))
   await act(async () => root.render(formEditor(true)))
   await settle()

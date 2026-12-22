@@ -1,10 +1,14 @@
-import { act, createRef } from 'react'
+import { act, createRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OverviewDashboard } from '../src/components/Dashboard'
 import { WorkflowBuilderEditorPage } from '../src/components/workflow-builder/WorkflowBuilderEditorPage'
 import { FormBuilderEditorPage } from '../src/components/form-builder/FormBuilderEditorPage'
+import { FormBuilderRequestPreview } from '../src/components/form-builder/FormBuilderRequestPreview'
 import { FormGroupForm } from '../src/components/form-builder/FormGroupForm'
 import { FormFieldProperties } from '../src/components/form-builder/FormFieldProperties'
+import { AppShell } from '../src/components/ui/AppShell'
+import { createField } from '../src/utils/form-builder'
+import { formFieldTypes } from '../src/types/workflow'
 import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/components/dynamic-form/DynamicFormRenderer'
 import { RequestMonitoringPage } from '../src/components/requests/RequestMonitoringPage'
 import { defaultWorkflowBpmnXml } from '../src/components/workflow-builder/bpmn-workflow'
@@ -15,6 +19,8 @@ import '../src/App.css'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const tableFormatOnly = new URLSearchParams(location.search).get('scenario') === 'table-format'
+const inspectorScrollOnly = new URLSearchParams(location.search).get('scenario') === 'properties-scroll'
+const builderUiOnly = new URLSearchParams(location.search).get('scenario') === 'builder-ui'
 const formId = '507f1f77bcf86cd799439011'
 const workflowId = '507f1f77bcf86cd799439012'
 const timestamp = '2026-12-20T03:00:00Z'
@@ -24,14 +30,18 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 let failSave = false
 let groupLoadStatus = 404
 const monitoringQueries: URLSearchParams[] = []
+const apiCalls: { path: string; method: string }[] = []
 let finishSave: (() => void) | undefined
 let sentName: string | undefined
 let finishFormSave: (() => void) | undefined
 let sentFormName: string | undefined
+let sentFormPayload: Partial<FormDefinition> | undefined
 let dirty = false
 window.addEventListener('workflow:unsaved-change', (event) => { dirty = (event as CustomEvent<{ isDirty?: boolean } | boolean>).detail === true })
 window.fetch = async (input, options) => {
   const path = new URL(String(input), location.origin).pathname.replace(/^\/api/, '')
+  apiCalls.push({ path, method: options?.method?.toUpperCase() ?? 'GET' })
+  if (path === '/auth/me') return response({ data: { id: 'preview-user', fullName: 'Preview Viewer', email: 'preview@example.invalid', roles: [], permissions: [] } })
   if (path === `/workflow-definitions/${workflowId}` && options?.method === 'PATCH') {
     const body = JSON.parse(String(options.body)) as Partial<WorkflowDefinition>
     sentName = body.name
@@ -41,6 +51,7 @@ window.fetch = async (input, options) => {
   if (path === `/form-definitions/${formId}` && options?.method === 'PATCH') {
     const body = JSON.parse(String(options.body)) as Partial<FormDefinition>
     sentFormName = body.name
+    sentFormPayload = body
     return new Promise<Response>((resolve) => { finishFormSave = () => resolve(failSave ? response({ message: 'Không thể lưu biểu mẫu.' }, 500) : response({ data: { ...form, ...body } })) })
   }
   if (path === `/form-definitions/${formId}`) return response({ data: form })
@@ -68,7 +79,306 @@ async function waitFor(checkValue: () => boolean) { for (let i = 0; i < 100; i +
 async function setName(value: string) {
   await act(async () => { const input = document.querySelector<HTMLInputElement>('[data-workflow-property="name"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
+export function TablePropertiesHarness({ initialField, onChange }: { initialField: FormField; onChange: (field: FormField) => void }) {
+  const [field, setField] = useState(initialField)
+  return <FormFieldProperties field={field} fieldIndex={0} allFields={[field]} issues={[]} disabled={false} onChange={(next) => { setField(next); onChange(next) }} />
+}
+async function checkInspectorLayout() {
+  const originalFields = form.fields
+  const footer = document.createElement('div')
+  footer.style.height = '600px'
+  document.body.append(footer)
+  const findCanvasField = (label: string) => [...document.querySelectorAll<HTMLElement>('.form-builder-canvas-field')].find((item) => item.textContent?.includes(label))!
+  const properties = () => document.querySelector<HTMLElement>('.form-builder-properties-body')!
+  const pane = () => document.querySelector<HTMLElement>('.form-builder-properties-pane')!
+  const paint = async () => {
+    await settle()
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  }
+  const rect = (element: Element) => element.getBoundingClientRect()
+  const near = (left: number, right: number) => Math.abs(left - right) < 2
+  try {
+    form.fields = [
+      { key: 'simple_scroll', label: 'Trường kiểm tra cuộn', type: 'TEXT', required: false, order: 1 },
+      { key: 'table_scroll', label: 'Bảng kiểm tra cuộn', type: 'TABLE', required: true, order: 2, tableConfig: {
+        minRows: 1, maxRows: 20, allowAddRows: true, allowRemoveRows: true,
+        columns: Array.from({ length: 10 }, (_, index) => ({ key: `scroll_column_${index}`, label: `Cột ${index + 1}`, type: 'NUMBER' as const, required: false, order: index + 1 })),
+      } },
+      ...Array.from({ length: 32 }, (_, index): FormField => ({ key: `scroll_field_${index}`, label: `Trường nội dung ${index + 1}`, type: 'TEXT', required: false, order: index + 3 })),
+    ]
+    await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} />))
+    await waitFor(() => Boolean(findCanvasField('Bảng kiểm tra cuộn')))
+    await act(async () => findCanvasField('Bảng kiểm tra cuộn').click())
+    const layout = document.querySelector<HTMLElement>('.form-builder-editor-layout')!
+    const palette = document.querySelector<HTMLElement>('.form-builder-palette-pane')!
+    const paletteBody = document.querySelector<HTMLElement>('.form-builder-palette-body')!
+    const canvas = document.querySelector<HTMLElement>('.form-builder-canvas-content')!
+    const body = properties()
+    const inspector = pane()
+    const headings = [...layout.querySelectorAll<HTMLElement>('.form-builder-pane-heading')]
+    await act(async () => window.scrollTo({ top: scrollY + rect(innerWidth > 860 ? layout : inspector).top - 12, behavior: 'instant' }))
+    await paint()
+    const layoutHeight = rect(layout).height
+    check(canvas.scrollHeight > canvas.clientHeight && body.scrollHeight > body.clientHeight && paletteBody.scrollHeight > paletteBody.clientHeight, 'Long form, properties and palette must each have an internal scrollbar')
+    check(near(rect(inspector).top, rect(inspector.parentElement!).top) && near(rect(inspector).bottom, rect(inspector.parentElement!).bottom), 'Properties must fill their column without a blank strip')
+    check(near(rect(palette).top, rect(palette.parentElement!).top) && near(rect(palette).bottom, rect(palette.parentElement!).bottom), 'Palette must fill its column without a blank strip')
+    if (innerWidth > 1140) {
+      check(layoutHeight <= 840 && near(rect(palette).height, layoutHeight) && near(rect(inspector).height, layoutHeight) && near(rect(canvas.parentElement!).height, layoutHeight), 'All three desktop columns must share a bounded height')
+    }
+    check(document.documentElement.scrollWidth <= innerWidth + 1, 'The builder must not overflow the viewport horizontally')
+    const advanced = body.querySelector<HTMLDetailsElement>('.form-builder-advanced-section')!
+    check(advanced === body.lastElementChild && getComputedStyle(advanced).position === 'static', 'Advanced settings must remain the final normal-flow property section')
+    const pageTop = scrollY
+    const headerTops = headings.map((heading) => rect(heading).top)
+    const canvasScroll = canvas.scrollTop
+    const paletteScroll = paletteBody.scrollTop
+    const advancedTop = rect(advanced).top
+    await act(async () => { body.scrollTop = 150 })
+    check(body.scrollTop > 0 && near(advancedTop - rect(advanced).top, body.scrollTop), 'Scrolling properties must move its contents normally')
+    check(scrollY === pageTop && canvas.scrollTop === canvasScroll && paletteBody.scrollTop === paletteScroll, 'Property scrolling must not move the page or other columns')
+    check(headings.every((heading, index) => near(rect(heading).top, headerTops[index])), 'Column headings must stay in place while properties scroll')
+    await act(async () => { advanced.open = true; body.scrollTop = body.scrollHeight })
+    const keyInput = advanced.querySelector<HTMLInputElement>('input')!
+    check(rect(keyInput).top >= rect(body).top - 1 && rect(keyInput).bottom <= rect(body).bottom + 1, 'The last advanced input must be fully reachable')
+    const propertyScroll = body.scrollTop
+    await act(async () => { canvas.scrollTop = canvas.scrollHeight })
+    check(canvas.scrollTop > canvasScroll && rect(findCanvasField('Trường nội dung 32')).bottom <= rect(canvas).bottom + 1, 'Canvas scrolling must reach the last field')
+    check(scrollY === pageTop && body.scrollTop === propertyScroll && paletteBody.scrollTop === paletteScroll, 'Canvas scrolling must not move the page or side columns')
+    await act(async () => { paletteBody.scrollTop = paletteBody.scrollHeight })
+    check(paletteBody.scrollTop > 0 && body.scrollTop === propertyScroll && scrollY === pageTop, 'Palette scrolling must stay inside the palette')
+    const topsBeforePageScroll = headings.map((heading) => rect(heading).top)
+    const offsets = [paletteBody.scrollTop, canvas.scrollTop, body.scrollTop]
+    await act(async () => window.scrollTo({ top: pageTop + 100, behavior: 'instant' }))
+    await paint()
+    const pageDelta = scrollY - pageTop
+    check(pageDelta > 0 && headings.every((heading, index) => near(topsBeforePageScroll[index] - rect(heading).top, pageDelta)), 'Both side columns must move with the builder when the page scrolls; neither may follow the viewport')
+    check([paletteBody.scrollTop, canvas.scrollTop, body.scrollTop].every((value, index) => value === offsets[index]), 'Page scrolling must preserve all three internal scroll positions')
+
+    const count = document.querySelectorAll('.form-builder-canvas-field').length
+    const addTable = [...document.querySelectorAll<HTMLButtonElement>('.form-builder-palette button')].find((button) => button.textContent?.trim() === 'Bảng dữ liệu')!
+    const pageBeforeAdd = scrollY
+    const layoutTopBeforeAdd = rect(layout).top
+    await act(async () => addTable.click())
+    await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === count + 1)
+    await paint()
+    const added = [...document.querySelectorAll<HTMLElement>('.form-builder-canvas-field')].at(-1)!
+    check(near(rect(layout).height, layoutHeight) && near(rect(layout).top, layoutTopBeforeAdd), `Adding fields must keep the builder size and visible position, including when the dirty header wraps ${JSON.stringify({ heightBefore: layoutHeight, heightAfter: rect(layout).height, topBefore: layoutTopBeforeAdd, topAfter: rect(layout).top, pageBefore: pageBeforeAdd, pageAfter: scrollY })}`)
+    const pageAfterAdd = scrollY
+    check(rect(added).top >= rect(canvas).top - 1 && rect(added).bottom <= rect(canvas).bottom + 1, 'The newly added field must be visible inside the canvas')
+    check(properties() === body && body.scrollTop === 0, 'A new field must show its properties from the top')
+    const newAdvanced = body.querySelector<HTMLDetailsElement>('.form-builder-advanced-section')!
+    await act(async () => { newAdvanced.open = true; body.scrollTop = body.scrollHeight })
+    const newKeyInput = newAdvanced.querySelector<HTMLInputElement>('input')!
+    newKeyInput.focus({ preventScroll: true })
+    const previousScroll = body.scrollTop
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(newKeyInput, 'new_table_key')
+      newKeyInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    check(document.activeElement === newKeyInput && newKeyInput.value === 'new_table_key' && body.scrollTop === previousScroll, 'Editing the current key must preserve focus and inspector scrolling')
+    await act(async () => findCanvasField('Trường kiểm tra cuộn').click())
+    check(body.scrollTop === 0 && scrollY === pageAfterAdd, 'Selecting another field must reset its properties without scrolling the page')
+    const history = document.querySelector<HTMLElement>('.definition-history-section')!
+    await act(async () => history.scrollIntoView({ block: 'end', behavior: 'instant' }))
+    await paint()
+    check(rect(inspector).bottom <= rect(history).top + 1 && rect(palette).bottom <= rect(history).top + 1, 'Neither side column may cover history when scrolling past the builder')
+    return [{ scenario: 'bounded-three-columns-independent-scroll-no-sticky-new-field-visible', viewport: { width: innerWidth, height: innerHeight } }]
+  } finally {
+    form.fields = originalFields
+    footer.remove()
+  }
+}
+
+async function checkBuilderUi() {
+  const longLabel = 'Tên hạng mục mua sắm dành cho toàn bộ cửa hàng và đơn vị kinh doanh trong doanh nghiệp'
+  const originalFields = form.fields
+  const table: FormField = { key: 'purchase_items', label: 'Danh sách hạng mục', type: 'TABLE', required: true, order: 1, tableConfig: {
+    minRows: 1, maxRows: 20, allowAddRows: true, allowRemoveRows: true, columns: [
+      { key: 'item_name', label: longLabel, type: 'TEXT', required: true, order: 10, validation: { minLength: 0, maxLength: 160 } },
+      { key: 'quantity', label: 'Số lượng', type: 'NUMBER', required: true, order: 20, validation: { min: 1 } },
+      { key: 'price', label: 'Đơn giá', type: 'NUMBER', required: true, order: 30 },
+      { key: 'total', label: 'Thành tiền', type: 'CURRENCY', required: false, order: 40, formula: '[quantity]*[price]' },
+      { key: 'choice', label: 'Loại hạng mục', type: 'SELECT', required: false, order: 50, options: [{ value: 'A', label: 'Loại A', order: 1 }] },
+      { key: 'date', label: 'Ngày nhận', type: 'DATE', required: false, order: 60 },
+      { key: 'unnamed', label: '', type: 'TEXT', required: false, order: 70 },
+    ],
+  } }
+  form.fields = [table]
+  for (const type of formFieldTypes.filter((type) => type !== 'TABLE')) {
+    const field = createField(type, form.fields)
+    form.fields.push({ ...field, label: `Kiểm tra ${type}` })
+  }
+  const chooseField = async (index: number) => act(async () => document.querySelector<HTMLElement>(`.form-builder-canvas-field[data-field-index="${index}"]`)!.click())
+  const toggles = () => [...document.querySelectorAll<HTMLButtonElement>('.form-builder-table-column-toggle')]
+  const expanded = () => toggles().filter((button) => button.getAttribute('aria-expanded') === 'true')
+  const selectColumn = async (index: number) => act(async () => toggles()[index].click())
+  const setInput = async (input: HTMLInputElement, value: string) => act(async () => {
+    input.focus({ preventScroll: true })
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  let hoverSequence = 0
+  const hover = async (element: HTMLElement) => act(async () => {
+    document.querySelector('[data-builder-ui-hover]')?.removeAttribute('data-builder-ui-hover')
+    element.dataset.builderUiHover = 'true'
+    element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    const done = new Promise<void>((resolve) => window.addEventListener('builder-ui:hovered', () => resolve(), { once: true }))
+    document.getElementById('result')!.dataset.phase = `builder-ui-hover-${++hoverSequence}`
+    await done
+    await new Promise((resolve) => setTimeout(resolve, 170))
+  })
+  try {
+    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
+    await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
+    await chooseField(0)
+    const layout = document.querySelector<HTMLElement>('.form-builder-editor-layout')!
+    const sizes = getComputedStyle(layout).gridTemplateColumns.split(' ').map(parseFloat)
+    check(sizes.length === 3 && Math.abs(sizes[0] - (innerWidth >= 1600 ? 210 : 180)) < 1 && Math.abs(sizes[2] - (innerWidth >= 1600 ? 350 : 300)) < 1, `Responsive three-column widths: ${sizes}`)
+    check(document.documentElement.scrollWidth <= innerWidth + 1, 'No horizontal document overflow with the real app shell')
+    check(expanded().length === 1 && toggles()[0].title.includes(longLabel) && toggles()[0].textContent?.includes('Văn bản'), 'Initially open one column and show full label with data type')
+    check(toggles()[6].textContent?.includes('Cột 7'), 'An unnamed column uses its current position')
+    check(toggles()[3].querySelector('small')?.textContent === 'Số · Tự động tính' && toggles()[3].title.includes('Tự động tính'), 'Formula columns include a plain-language calculation summary')
+    check(!toggles()[1].textContent?.includes('Tự động tính'), 'Manual numeric columns do not have a calculation summary')
+    const canvasField = (index: number) => document.querySelector<HTMLElement>(`.form-builder-canvas-field[data-field-index="${index}"]`)!
+    const visibleTools = () => [...document.querySelectorAll<HTMLElement>('.form-builder-field-floating-actions')].filter((toolbar) => getComputedStyle(toolbar).visibility === 'visible')
+    await chooseField(1)
+    await hover(canvasField(0))
+    check(canvasField(0).matches(':hover') && !canvasField(0).classList.contains('is-selected'), 'The real pointer must hover a different, unselected field')
+    check(visibleTools().length === 1 && visibleTools()[0].closest('.form-builder-canvas-field') === canvasField(1), 'Hovering another field must not reveal a second toolbar')
+    check(getComputedStyle(canvasField(0)).borderColor !== getComputedStyle(canvasField(1)).borderColor, 'Hovered and selected fields have distinct border colors')
+    await chooseField(0)
+    check(visibleTools().length === 1 && visibleTools()[0].closest('.form-builder-canvas-field') === canvasField(0), 'Clicking a hovered field transfers the single visible toolbar')
+    check(canvasField(0).draggable, 'Fields must retain drag capability')
+    await act(async () => {
+      canvasField(0).dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() }))
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    check(document.querySelector('.form-builder-canvas-list.is-dragging-active') && visibleTools().length === 0, 'Dragging still starts normally and temporarily hides editing tools')
+    await act(async () => canvasField(0).dispatchEvent(new DragEvent('dragend', { bubbles: true })))
+    check(visibleTools().length === 1, 'Editing tools return to the selected field after dragging')
+    const actions = [...document.querySelectorAll<HTMLButtonElement>('.form-builder-table-column-actions button')]
+    check(actions.every((button) => button.title && getComputedStyle(button).borderTopWidth === '0px' && getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)'), 'Column ghost actions have no normal-state border or background and retain tooltips')
+    check(actions[0].disabled && Number(getComputedStyle(actions[0]).opacity) < 1, 'Unavailable move actions remain visibly disabled')
+    const rightAction = actions[1]
+    await hover(rightAction)
+    check(getComputedStyle(rightAction).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Ghost actions gain a light hover background')
+    const removeAction = actions[2]
+    await hover(removeAction)
+    const removeColor = getComputedStyle(removeAction).color
+    check(removeColor !== getComputedStyle(rightAction).color && getComputedStyle(removeAction).backgroundColor !== 'rgba(0, 0, 0, 0)', 'Delete retains its danger color and light hover background')
+    await act(async () => rightAction.focus({ preventScroll: true }))
+    check(getComputedStyle(rightAction).outlineStyle !== 'none', 'Keyboard focus remains visible on ghost actions')
+    check(new Set(actions.map((button) => `${button.getBoundingClientRect().width}x${button.getBoundingClientRect().height}`)).size === 1 && actions.every((button) => button.querySelector('svg')?.getAttribute('width') === '14'), 'Column actions share icon and hit-area dimensions')
+    await selectColumn(0)
+    check(expanded().length === 0, 'All accordion columns can be collapsed')
+    await selectColumn(1)
+    await selectColumn(2)
+    check(expanded().length === 1 && expanded()[0] === toggles()[2], 'Opening a second column closes the previous one')
+    const nameInput = document.querySelector<HTMLInputElement>('.form-builder-table-column-body:not([hidden]) input')!
+    await setInput(nameInput, 'Đơn giá dự kiến')
+    await act(async () => nameInput.blur())
+    await selectColumn(2)
+    await selectColumn(2)
+    check(document.querySelector<HTMLInputElement>('.form-builder-table-column-body:not([hidden]) input')!.value === 'Đơn giá dự kiến', 'Collapsing must preserve edited column values')
+    const card = expanded()[0].closest('.form-builder-table-column')!
+    await act(async () => card.querySelectorAll<HTMLButtonElement>('.form-builder-table-column-actions button')[0].click())
+    check(expanded().length === 1 && expanded()[0] === toggles()[1] && expanded()[0].textContent?.includes('Đơn giá dự kiến'), 'Move columns by stable identity while keeping the moved column open')
+    await act(async () => document.querySelector<HTMLButtonElement>('.form-builder-add-column-button')!.click())
+    check(expanded().length === 1 && expanded()[0] === toggles().at(-1), 'Adding a column opens only the new column')
+    const added = expanded()[0].closest('.form-builder-table-column')!
+    await act(async () => added.querySelector<HTMLButtonElement>('.danger-icon-action')!.click())
+    check(toggles().length === 7 && expanded().length === 0, 'Deleting the expanded column leaves remaining column state intact')
+    await selectColumn(0)
+    const type = document.querySelector<HTMLButtonElement>('.form-builder-table-column-body:not([hidden]) [role="combobox"]')!
+    const body = document.querySelector<HTMLElement>('.form-builder-properties-body')!
+    await act(async () => { body.scrollTop += type.getBoundingClientRect().top - body.getBoundingClientRect().top - 100 })
+    await act(async () => type.click())
+    await settle()
+    const menu = document.querySelector<HTMLElement>('.filter-select-menu')!
+    const menuRect = menu.getBoundingClientRect()
+    check(menu.parentElement === document.body && menuRect.top >= 0 && menuRect.bottom <= innerHeight + 1 && menuRect.right <= innerWidth + 1, 'Column dropdown escapes the scrolling panel and stays inside the viewport')
+    await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+    await selectColumn(6)
+    const unnamedInput = document.querySelector<HTMLInputElement>('.form-builder-table-column-body:not([hidden]) input')!
+    await setInput(unnamedInput, 'Ghi chú')
+    await act(async () => unnamedInput.blur())
+    const save = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Lưu')!
+    await act(async () => save.click())
+    await waitFor(() => Boolean(finishFormSave))
+    check(sentFormPayload?.fields?.[0].tableConfig?.columns.map((column) => column.key).join(',') === 'item_name,price,quantity,total,choice,date,unnamed', 'Saving must retain all machine keys and the intended order')
+    check(sentFormPayload?.fields?.[0].tableConfig?.columns.find((column) => column.key === 'total')?.formula === '[quantity]*[price]', 'Reordering and disclosure must not rewrite formulas')
+    await act(async () => finishFormSave!())
+    await settle()
+    for (let index = 1; index < form.fields.length; index += 1) {
+      await chooseField(index)
+      check(document.querySelector<HTMLInputElement>('.form-builder-properties-body input')?.value === form.fields[index].label, `Other field properties still load: ${form.fields[index].type}`)
+      check(document.documentElement.scrollWidth <= innerWidth + 1, `No document overflow for ${form.fields[index].type}`)
+    }
+    await chooseField(0)
+    const reset = [...document.querySelectorAll<HTMLButtonElement>('.form-builder-table-config-actions button')].find((button) => button.textContent === 'Đặt lại cột')!
+    await act(async () => reset.click())
+    check(toggles().length === 1 && expanded().length === 1, 'Reset restores and expands the default column')
+    // Leave a representative saved configuration in the screenshot.
+    await act(async () => root.render(<div />))
+    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui-screenshot" onNotify={noop} formDefinitionId={formId} canCreate canUpdate onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
+    await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
+    await chooseField(0)
+    await act(async () => document.querySelector('.form-builder-editor-layout')!.scrollIntoView({ block: 'start' }))
+    return [{ scenario: 'responsive-accordion-stable-column-keys-formulas-and-all-field-types', hoverAndSelection: true, columnGhostActions: true, calculationSummary: true, viewport: { width: innerWidth, height: innerHeight }, columns: sizes }]
+  } finally { form.fields = originalFields }
+}
+
+async function checkRequestPreview() {
+  const callsBeforePreview = apiCalls.length
+  const previewForm: FormDefinition = { ...form, fields: [
+    { key: 'reason', label: 'Nội dung đề nghị', type: 'TEXT', required: true, order: 1 },
+    { key: 'items', label: 'Danh sách hạng mục', type: 'TABLE', required: true, order: 2, tableConfig: {
+      minRows: 1, maxRows: 3, allowAddRows: true, allowRemoveRows: true, columns: [{ key: 'name', label: 'Tên hạng mục', type: 'TEXT', required: true, order: 1 }],
+    } },
+    { key: 'attachment', label: 'Tệp kiểm tra', type: 'FILE', required: false, order: 3 },
+  ] }
+  await act(async () => root.render(<FormBuilderRequestPreview formDefinition={previewForm} createdAt={timestamp} />))
+  await settle()
+  const chatter = () => document.querySelector<HTMLElement>('.form-preview-sidebar')!
+  const historyTab = () => [...chatter().querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent?.includes('Lịch sử'))!
+  check(historyTab().textContent?.includes('(0)') && !chatter().querySelector('.request-timeline li') && !chatter().textContent?.includes('tạo phiếu nháp'), 'Preview must not claim a request was created or fabricate any history entries')
+  check(chatter().textContent?.includes('Chưa có lịch sử thao tác trong chế độ xem trước.'), 'Preview must explain why no request history exists')
+  const reason = document.querySelector<HTMLInputElement>('.form-preview-sheet [aria-label="Nội dung đề nghị"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(reason, 'Thử nhập trong bản xem trước')
+    reason.dispatchEvent(new Event('input', { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('.dynamic-table-add')!.click()
+  })
+  check(reason.value === 'Thử nhập trong bản xem trước' && document.querySelectorAll('tbody tr').length === 2, 'Preview must retain local form interactions')
+  check(document.querySelector<HTMLInputElement>('.form-preview-sheet input[type="file"]')?.disabled, 'Preview must not upload attachments')
+  await act(async () => [...chatter().querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent?.includes('Bình luận'))!.click())
+  const comment = chatter().querySelector<HTMLTextAreaElement>('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(comment, 'Bình luận thử')
+    comment.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const send = chatter().querySelector<HTMLButtonElement>('.request-comment-box-actions button')!
+  check(send.disabled, 'Preview must not enable sending comments even when text has been entered')
+  await act(async () => send.click())
+  await act(async () => historyTab().click())
+  check(historyTab().textContent?.includes('(0)') && !chatter().querySelector('.request-timeline li'), 'Form and comment interactions must not add request history in preview')
+  check(apiCalls.slice(callsBeforePreview).every((call) => call.method === 'GET'), 'Preview interactions must not create requests, upload files, post comments or write audit logs')
+  return [{ scenario: 'request-preview-no-fabricated-history-no-api-writes-comment-send-disabled' }]
+}
+
 async function run() {
+  if (builderUiOnly) {
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify(await checkBuilderUi())
+    result.dataset.result = 'passed'
+    return
+  }
+  if (inspectorScrollOnly) {
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify(await checkInspectorLayout())
+    result.dataset.result = 'passed'
+    return
+  }
   const results: unknown[] = []
   const data: DashboardData = {
     profile: { fullName: 'Review' }, activeView: 'SYSTEM', hasPersonalSection: false, canCreateRequest: false, metrics: [],
@@ -204,18 +514,32 @@ async function run() {
       ],
     },
   }
-  await act(async () => root.render(<FormFieldProperties field={tableField} fieldIndex={0} allFields={[tableField]} issues={[]} disabled={false} onChange={(next) => { tableField = next }} />))
-  const typeSelect = document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Kiểu dữ liệu cột 3"]')!
-  check(typeSelect.textContent?.includes('Chọn kiểu dữ liệu'), 'A legacy CURRENCY column must not be mislabeled as NUMBER or TEXT')
+  let readonlyChanges = 0
+  await act(async () => root.render(<FormFieldProperties field={tableField} fieldIndex={0} allFields={[tableField]} issues={[]} disabled onChange={() => { readonlyChanges += 1 }} />))
+  check(readonlyChanges === 0 && tableField.tableConfig?.columns[2].type === 'CURRENCY', 'Viewing a read-only legacy definition must not change saved configuration')
+  await act(async () => root.render(<TablePropertiesHarness initialField={tableField} onChange={(next) => { tableField = next }} />))
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.form-builder-table-column-toggle')[2].click())
+  const typeSelect = () => document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Kiểu dữ liệu cột 3"]')!
+  const formulaSwitch = () => [...document.querySelectorAll<HTMLButtonElement>('.form-builder-table-column-body:not([hidden]) [role="switch"]')].find((button) => button.textContent === 'Tự động tính theo dòng')!
+  check(typeSelect().disabled && typeSelect().textContent?.includes('Số'), 'A legacy calculated currency column must become NUMBER with its data type locked')
+  check(tableField.tableConfig?.columns[2].type === 'NUMBER' && tableField.tableConfig.columns[2].formula === '[quantity] * [price]', 'Normalize the editable draft without losing formulas or machine keys')
   const tableProperties = document.getElementById('root')!.textContent!
   check(!tableProperties.includes('Cho phép thêm dòng') && !tableProperties.includes('Cho phép xóa dòng'), 'Remove the add/remove row configuration switches')
-  await act(async () => typeSelect.click())
+  await act(async () => formulaSwitch().click())
+  check(!typeSelect().disabled && tableField.tableConfig?.columns[2].type === 'NUMBER' && tableField.tableConfig.columns[2].formula === undefined, 'Disabling calculation unlocks data type and retains NUMBER')
+  await act(async () => typeSelect().click())
   check(![...document.querySelectorAll('[role="option"]')].some((option) => option.textContent?.trim() === 'Tiền tệ'), 'Do not offer CURRENCY for table columns')
-  const numberOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.trim() === 'Số')!
-  check(numberOption && numberOption.getAttribute('aria-selected') === 'false', 'Make NUMBER a distinct selectable option from CURRENCY')
-  await act(async () => numberOption.click())
-  check(tableField.tableConfig?.columns[2].type === 'NUMBER', 'Selecting Số must save NUMBER in the schema')
-  check(tableField.tableConfig?.columns[2].formula === '[quantity] * [price]', 'Changing numeric format must preserve the row formula')
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.trim() === 'Văn bản')!.click())
+  check(tableField.tableConfig?.columns[2].type === 'TEXT', 'Users can select another data type after disabling calculation')
+  await act(async () => typeSelect().click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((option) => option.textContent?.trim() === 'Số')!.click())
+  await act(async () => formulaSwitch().click())
+  check(typeSelect().disabled && tableField.tableConfig?.columns[2].type === 'NUMBER' && tableField.tableConfig.columns[2].formula === '', 'Enabling calculation forces NUMBER and locks the selector before a formula is entered')
+  const variableButtons = [...document.querySelectorAll<HTMLButtonElement>('.form-builder-formula-var-chip')]
+  await act(async () => variableButtons.find((button) => button.title.includes('[quantity]'))!.click())
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.form-builder-formula-op-chip')].find((button) => button.textContent === '*')!.click())
+  await act(async () => variableButtons.find((button) => button.title.includes('[price]'))!.click())
+  check(tableField.tableConfig?.columns[2].formula?.replace(/\s/g, '') === '[quantity]*[price]', 'Locked NUMBER columns retain formula editing and reference insertion')
   const numericTableForm: FormDefinition = { ...form, fields: [tableField] }
   for (const mode of ['preview', 'edit', 'readonly'] as const) {
     await act(async () => root.render(<DynamicFormRenderer key={`numeric-table-${mode}`} mode={mode} formDefinition={numericTableForm} initialValues={{ purchase_items: [{ quantity: 2, price: 1500.25 }] }} />))
@@ -239,56 +563,10 @@ async function run() {
     return
   }
 
-  const originalFields = form.fields
-  form.fields = [
-    { key: 'simple_scroll', label: 'Trường kiểm tra cuộn', type: 'TEXT', required: false, order: 1 },
-    { ...tableField, key: 'table_scroll', label: 'Bảng kiểm tra cuộn', order: 2, tableConfig: {
-      ...tableField.tableConfig!, columns: Array.from({ length: 10 }, (_, index) => ({
-        key: `scroll_column_${index}`, label: `Cột ${index + 1}`, type: 'NUMBER' as const, required: false, order: index + 1,
-      })),
-    } },
-    ...Array.from({ length: 32 }, (_, index): FormField => ({ key: `scroll_field_${index}`, label: `Trường nội dung ${index + 1}`, type: 'TEXT', required: false, order: index + 3 })),
-  ]
-  await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} />))
-  await waitFor(() => Boolean(document.querySelector('.form-builder-properties-pane')))
-  const palettePane = document.querySelector<HTMLElement>('.form-builder-palette .form-builder-sticky-pane')!
-  const paletteBody = document.querySelector<HTMLElement>('.form-builder-palette-body')!
-  check(getComputedStyle(palettePane).position === 'sticky' && getComputedStyle(paletteBody).overflowY === 'auto', 'Keep the left field palette sticky and independently scrollable')
-  for (const label of ['Trường kiểm tra cuộn', 'Bảng kiểm tra cuộn']) {
-    await act(async () => window.scrollTo({ top: 0, behavior: 'instant' }))
-    const canvasField = [...document.querySelectorAll<HTMLElement>('.form-builder-canvas-field')].find((item) => item.textContent?.includes(label))!
-    check(canvasField, `Missing scroll test field ${label}`)
-    await act(async () => canvasField.click())
-    const pane = document.querySelector<HTMLElement>('.form-builder-properties-pane')!
-    const body = pane.querySelector<HTMLElement>('.form-builder-properties-body')!
-    const advanced = body.querySelector<HTMLDetailsElement>('.form-builder-advanced-section')!
-    check(getComputedStyle(pane).position === 'static' && getComputedStyle(pane).maxHeight === 'none', `${label}: inspector must use natural document positioning and height`)
-    check([pane, body].every((node) => getComputedStyle(node).overflowY === 'visible' && getComputedStyle(node).overflowX === 'visible'), `${label}: remove nested inspector scroll areas`)
-    check(advanced === body.lastElementChild, `${label}: advanced settings must remain the final property section`)
-    await act(async () => advanced.querySelector<HTMLElement>('summary')!.click())
-    check(advanced.open, `${label}: advanced settings must expand`)
-    await act(async () => advanced.querySelector<HTMLElement>('summary')!.click())
-    check(!advanced.open, `${label}: advanced settings must collapse`)
-    if (label.startsWith('Bảng')) check(body.scrollHeight > innerHeight, 'Exercise a table inspector taller than the viewport')
-    const initialTop = pane.getBoundingClientRect().top
-    const initialScroll = window.scrollY
-    await act(async () => window.scrollTo({ top: initialTop + 200, behavior: 'instant' }))
-    await settle()
-    const delta = window.scrollY - initialScroll
-    check(delta > 0 && Math.abs(pane.getBoundingClientRect().top - (initialTop - delta)) < 2, `${label}: inspector must move with the page instead of sticking`)
-    check(pane.scrollTop === 0 && body.scrollTop === 0, `${label}: inspector must not use its own scroll position`)
-    const history = document.querySelector<HTMLElement>('.definition-history-section')!
-    await act(async () => history.scrollIntoView({ block: 'end', behavior: 'instant' }))
-    await settle()
-    const historyRect = history.getBoundingClientRect()
-    check(historyRect.top >= 0 && historyRect.bottom <= innerHeight + 1, `${label}: page scrolling must reach change history`)
-    check(pane.getBoundingClientRect().bottom <= historyRect.top, `${label}: inspector must end above change history without overlapping it`)
-    check(getComputedStyle(palettePane).position === 'sticky' && getComputedStyle(paletteBody).overflowY === 'auto', 'Inspector changes must not affect the palette scroll policy')
-  }
-  form.fields = originalFields
-  results.push({ scenario: 'natural-inspector-scroll-simple-and-long-table-advanced-last-history-visible-palette-preserved' })
+  results.push(...await checkRequestPreview())
+  results.push(...await checkInspectorLayout())
   const result = document.getElementById('result')!
   result.dataset.result = 'passed'
   result.textContent = JSON.stringify(results)
 }
-void run().catch((error: unknown) => { const result = document.getElementById('result')!; result.dataset.result = 'failed'; result.textContent = String(error) })
+void run().catch((error: unknown) => { const result = document.getElementById('result')!; result.dataset.result = 'failed'; result.textContent = error instanceof Error ? error.stack ?? error.message : String(error) })

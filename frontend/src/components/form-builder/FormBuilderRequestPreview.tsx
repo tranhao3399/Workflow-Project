@@ -3,7 +3,6 @@ import { MessageSquareText } from 'lucide-react'
 import { getCurrentUser } from '../../services/auth.service'
 import type { AuthUser } from '../../types/auth'
 import type { FormAutoFillSource, FormDefinition } from '../../types/workflow'
-import { formatDateTime } from '../../utils/formatters'
 import { DynamicFormRenderer } from '../dynamic-form'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import './form-builder-preview.css'
@@ -35,7 +34,6 @@ function resolvePreviewAutoFill(
   createdAt: string,
 ): {
   hasEmployeeProfile: boolean
-  actorName: string
   values: Partial<Record<FormAutoFillSource, unknown>>
 } {
   const hasEmployeeProfile = Boolean(user?.employeeId || user?.employeeCode)
@@ -48,7 +46,6 @@ function resolvePreviewAutoFill(
   if (!hasEmployeeProfile || !user) {
     return {
       hasEmployeeProfile: false,
-      actorName: user?.fullName || 'Nguyễn Minh Anh',
       values: {
         ...baseValues,
         ...fallbackSampleAutoFill,
@@ -61,7 +58,6 @@ function resolvePreviewAutoFill(
 
   return {
     hasEmployeeProfile: true,
-    actorName: user.fullName || user.email,
     values: {
       ...baseValues,
       REQUESTER_EMPLOYEE_CODE: user.employeeCode || 'NV-001',
@@ -168,7 +164,7 @@ export function FormBuilderRequestPreview({
                 className={chatterTab === 'HISTORY' ? 'is-active' : undefined}
                 onClick={() => setChatterTab('HISTORY')}
               >
-                Lịch sử thao tác (1)
+                Lịch sử thao tác (0)
               </button>
               <button
                 type="button"
@@ -198,7 +194,8 @@ export function FormBuilderRequestPreview({
                   <button
                     type="button"
                     className="primary-button compact-button"
-                    disabled={!comment.trim()}
+                    disabled
+                    title="Không thể gửi bình luận trong chế độ xem trước."
                   >
                     Gửi
                   </button>
@@ -207,18 +204,9 @@ export function FormBuilderRequestPreview({
               <p className="request-history-empty">Chưa có bình luận nào.</p>
             </div>
           ) : (
-            <ol className="request-timeline">
-              <li className="is-tone-info">
-                <span className="request-timeline-marker" aria-hidden="true" />
-                <div>
-                  <span className="request-timeline-summary">
-                    <strong className="request-timeline-actor">{previewAutoFill.actorName}</strong>
-                    {' tạo phiếu nháp'}
-                  </span>
-                  <time>{formatDateTime(createdAt, 'date-first')}</time>
-                </div>
-              </li>
-            </ol>
+            <p className="request-history-empty">
+              Chưa có lịch sử thao tác trong chế độ xem trước.
+            </p>
           )}
         </SurfaceCard>
       </aside>

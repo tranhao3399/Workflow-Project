@@ -109,7 +109,6 @@ import { FormFieldProperties } from './FormFieldProperties';
 import { FormBuilderRequestPreview } from './FormBuilderRequestPreview';
 import { FormGroupFormModal } from './FormGroupFormModal';
 import { DefinitionChangeHistory } from '../DefinitionChangeHistory';
-
 interface FormBuilderEditorPageProps {
   formDefinitionId?: string;
   initialGroupId?: string;
@@ -251,6 +250,7 @@ export function FormBuilderEditorPage({
   const [loadError, setLoadError] = useState(false);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [savingMode, setSavingMode] = useState<SaveMode | null>(null);
+  const [numericDisplayRevision, setNumericDisplayRevision] = useState(0);
   const [isCloning, setIsCloning] = useState(false);
   const [isReverting, setIsReverting] = useState(false);
   const [isDuplicating, setIsDuplicating] = useState(false);
@@ -282,6 +282,7 @@ export function FormBuilderEditorPage({
   const duplicateCodeInputRef = useRef<HTMLInputElement>(null);
   const duplicateNameInputRef = useRef<HTMLInputElement>(null);
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const canvasContentRef = useRef<HTMLDivElement>(null);
   const dragSourceRef = useRef<DragSource | null>(null);
   const dragFrameRef = useRef<number | null>(null);
 
@@ -738,6 +739,22 @@ export function FormBuilderEditorPage({
     el.style.height = `${Math.max(el.scrollHeight, 52)}px`;
   }, [draft.description, isInfoCollapsed]);
 
+  useEffect(() => {
+    const canvas = canvasContentRef.current;
+    if (!canvas || selectedIndex === null) return;
+    const selected = canvas.querySelector<HTMLElement>(`[data-field-index="${selectedIndex}"]`);
+    if (!selected) return;
+    const bounds = canvas.getBoundingClientRect();
+    const fieldBounds = selected.getBoundingClientRect();
+    const top = fieldBounds.top - bounds.top - canvas.clientTop;
+    const bottom = fieldBounds.bottom - bounds.top - canvas.clientTop;
+    if (top < 12 || fieldBounds.height > canvas.clientHeight - 24) {
+      canvas.scrollTop += top - 12;
+    } else if (bottom > canvas.clientHeight - 12) {
+      canvas.scrollTop += bottom - canvas.clientHeight + 12;
+    }
+  }, [selectedIndex, draft.fields.length, tab]);
+
   const previewDefinition = useMemo<FormDefinition>(
     () => ({
       id: definition?.id ?? 'preview',
@@ -1024,6 +1041,7 @@ export function FormBuilderEditorPage({
       setDraft(next);
       setOriginalFingerprint(fingerprint(next));
       setShowValidation(false);
+      setNumericDisplayRevision((revision) => revision + 1);
       setTouchedFields({});
       window.dispatchEvent(
         new CustomEvent('workflow:unsaved-change', { detail: false }),
@@ -1273,10 +1291,6 @@ export function FormBuilderEditorPage({
     ? 'Tạo biểu mẫu'
     : (definition?.name ?? 'Chi tiết biểu mẫu');
 
-  const currentGroupLabel =
-    formGroups.find((group) => group.id === draft.groupId)?.name
-    ?? (definition?.group?.id === draft.groupId ? definition.group?.name : undefined);
-  const collapsedSummaryText = `${draft.code.trim() || 'CHƯA CÓ MÃ'} · ${currentGroupLabel || 'Chưa chọn nhóm'}`;
 
   return (
     <>
@@ -1478,11 +1492,6 @@ export function FormBuilderEditorPage({
         >
           <div className="form-builder-info-title">
             <h2>Thông tin biểu mẫu</h2>
-            {isInfoCollapsed && (
-              <p className="form-builder-info-collapsed-summary">
-                {collapsedSummaryText}
-              </p>
-            )}
           </div>
           <button
             className="form-builder-info-toggle"
@@ -1970,7 +1979,7 @@ export function FormBuilderEditorPage({
               className="form-builder-palette"
               aria-label="Thư viện loại trường"
             >
-              <div className="form-builder-sticky-pane">
+              <div className="form-builder-palette-pane">
                 <div className="form-builder-pane-heading is-compact">
                   <div>
                     <h2>Loại trường</h2>
@@ -2053,7 +2062,7 @@ export function FormBuilderEditorPage({
                 <h2>Bố cục biểu mẫu</h2>
               </div>
 
-              <div className="form-builder-canvas-content">
+              <div className="form-builder-canvas-content" ref={canvasContentRef}>
                 <div
                   className={`form-builder-sheet${
                     dropIndicator?.kind === 'SHEET_END' &&
@@ -2506,10 +2515,7 @@ export function FormBuilderEditorPage({
               </div>
             </main>
 
-            <aside
-              className="form-builder-properties"
-              aria-label="Thuộc tính trường"
-            >
+            <aside className="form-builder-properties" aria-label="Thuộc tính trường">
               <div className="form-builder-properties-pane">
                 <div className="form-builder-pane-heading is-compact">
                   <div className="form-builder-inspector-heading-title">
@@ -2528,6 +2534,7 @@ export function FormBuilderEditorPage({
                     issues={propertyIssues}
                     disabled={!isEditable || isSaving}
                     systemField={isSystemRequestField(selectedField)}
+                    numericDisplayRevision={numericDisplayRevision}
                     onChange={(field) => updateField(selectedIndex, field)}
                   />
                 ) : (
@@ -2851,7 +2858,7 @@ function CanvasFieldPreview({ field }: { field: FormField }) {
           <span className="form-builder-mock-table-grid">
             <span className="form-builder-mock-table-head">
               {columns.map((column, columnIndex) => (
-                <span key={`${column.key}-${columnIndex}`}>
+                <span key={`${column.key}-${columnIndex}`} title={column.label || `Cột ${columnIndex + 1}`}>
                   {column.label || `Cột ${columnIndex + 1}`}
                   {column.required ? <b> *</b> : null}
                 </span>
