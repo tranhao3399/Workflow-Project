@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CircleAlert, CircleX, MessageSquareText, RotateCcw, X } from 'lucide-react'
+import { Check, CircleAlert, CircleX, Flag, MessageSquareText, RotateCcw, X } from 'lucide-react'
 import {
   addRequestComment,
   createRequest,
@@ -862,7 +862,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
                       ? <X size={11} strokeWidth={2.8} />
                       : step.state === 'warning'
                         ? <RotateCcw size={11} strokeWidth={2.6} />
-                        : step.state === 'skipped' ? '—' : index + 1}
+                        : step.state === 'ended'
+                          ? <Flag size={11} strokeWidth={2.6} />
+                          : step.state === 'skipped' ? '—' : index + 1}
                 </span>
                 <span className="request-progress-copy">
                   <strong title={step.label}>{step.label}</strong>
@@ -1168,7 +1170,7 @@ function buildRequestProgressFooter(
     const occurredAt = occurredAtRaw ? formatDateTime(occurredAtRaw, 'date-first') : undefined
     return {
       tone: 'danger',
-      label: 'Đã từ chối',
+      label: 'Lý do từ chối',
       message: latestRejection?.comment?.trim() || 'Không có lý do cụ thể',
       meta: [
         latestRejection ? actorName(latestRejection) : undefined,

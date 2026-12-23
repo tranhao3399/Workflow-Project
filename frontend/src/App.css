@@ -12695,15 +12695,15 @@ td strong,
   gap: 9px;
   margin: 2px -20px -13px;
   padding: 11px 20px;
-  border-top: 1px solid var(--erp-warning-border);
+  border-top: 1px solid var(--erp-warning-tint-border);
   border-radius: 0 0 calc(var(--erp-radius) - 1px) calc(var(--erp-radius) - 1px);
-  background: var(--erp-warning-soft);
+  background: var(--erp-warning-tint);
   color: var(--erp-warning);
 }
 .request-progress-footer.is-danger {
   border-top-color: var(--erp-danger-border);
-  background: var(--erp-danger-soft);
-  color: var(--erp-danger);
+  background: var(--erp-danger-tint);
+  color: var(--erp-danger-hover);
 }
 .request-progress-footer > svg {
   flex: 0 0 auto;

@@ -21,11 +21,14 @@
   --erp-success-border: #bbf7d0;
   --erp-warning: #b45309;
   --erp-warning-soft: #ffedd5;
+  --erp-warning-tint: #fffbeb;
+  --erp-warning-tint-border: #fde68a;
   --erp-warning-soft-strong: #fef3c7;
   --erp-warning-border: #fed7aa;
   --erp-danger: #dc2626;
   --erp-danger-hover: #b91c1c;
   --erp-danger-soft: #fee2e2;
+  --erp-danger-tint: #fef2f2;
   --erp-danger-border: #fecaca;
   --erp-auth-subtle: #dbeafe;
   --erp-radius: 9px;

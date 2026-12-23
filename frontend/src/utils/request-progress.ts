@@ -5,7 +5,7 @@ export interface ProgressStepItem {
   key: string
   label: string
   sublabel?: string
-  state: 'done' | 'current' | 'warning' | 'danger' | 'pending' | 'skipped'
+  state: 'done' | 'current' | 'warning' | 'danger' | 'pending' | 'skipped' | 'ended'
 }
 
 export function orderedRequestHistory(history: readonly ApprovalHistory[]): ApprovalHistory[] {
@@ -130,7 +130,7 @@ export function buildWorkflowProgressSteps(
   steps.push(request.status === requestStatus.approved
     ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã phê duyệt', state: 'done' }
     : request.status === requestStatus.rejected
-      ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã từ chối', state: 'danger' }
+      ? { key: '__END__', label: 'Đã kết thúc', state: 'ended' }
       : request.status === requestStatus.cancelled
         ? { key: '__END__', label: 'Kết thúc', sublabel: 'Đã hủy', state: 'danger' }
         : request.status === requestStatus.voided

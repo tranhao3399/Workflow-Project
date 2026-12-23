@@ -224,7 +224,13 @@ async function run() {
     if (status === 'REVISION_REQUESTED' || status === 'REJECTED') {
       const tone = status === 'REVISION_REQUESTED' ? 'warning' : 'danger'
       check(footer?.classList.contains(`is-${tone}`), 'Decision reason uses the matching warning or danger tone')
-      check(getComputedStyle(footer).backgroundColor === resolvedColor(token(`--erp-${tone}-soft`)), 'The existing progress footer uses the shared pale semantic background')
+      check(getComputedStyle(footer).backgroundColor === resolvedColor(token(`--erp-${tone}-tint`)), 'The existing progress footer uses the lighter semantic background')
+      check(getComputedStyle(footer).backgroundColor === resolvedColor(tone === 'warning' ? '#FFFBEB' : '#FEF2F2'), 'Use the requested pale alert backgrounds')
+      check(getComputedStyle(footer).borderTopColor === resolvedColor(tone === 'warning' ? '#FDE68A' : '#FECACA'), 'Keep the matching subtle alert border')
+      const alertColor = resolvedColor(tone === 'warning' ? '#B45309' : '#B91C1C')
+      check(getComputedStyle(footer.querySelector('strong')!).color === alertColor && getComputedStyle(footer.querySelector('svg')!).color === alertColor, 'Title and icon use the requested semantic foreground')
+      check(getComputedStyle(footer.querySelector('p')!).color === resolvedColor(token('--erp-text')), 'Reason text keeps the normal body color')
+      check(footer.querySelector('strong')?.textContent === (tone === 'warning' ? 'Yêu cầu bổ sung' : 'Lý do từ chối'), 'Only rename the rejection alert heading')
       check(Boolean(footer.querySelector('svg')) && footer.querySelector('p')?.textContent === longReason, 'Show a semantic icon and the complete reason')
       check(footer.querySelector('small')?.textContent?.includes('Người xử lý') && !footer.textContent?.includes(accountingName), 'Actor/time belong to a smaller secondary line without repeating the step name')
       check(!document.querySelector('.request-progress-header')?.textContent?.includes('23/12/2026'), 'Do not duplicate the decision timestamp above the progress steps')
@@ -235,7 +241,11 @@ async function run() {
     } else check(!footer, 'Active/successful/draft requests do not gain a decision alert')
     if (status === 'REJECTED') {
       check(!document.querySelector('.request-progress-step.is-pending, .request-progress-step.is-current'), 'Rejected requests have no waiting steps')
-      check(document.querySelector('.request-progress-step:last-child')?.classList.contains('is-danger'), 'Rejected workflow ends in red, never as a successful approval')
+      const end = document.querySelector<HTMLElement>('.request-progress-step:last-child')!
+      check(end.classList.contains('is-ended') && Boolean(end.querySelector('svg.lucide-flag')), 'Lifecycle completion uses a neutral flag rather than another rejection icon')
+      check(end.querySelector('strong')?.textContent === 'Đã kết thúc' && !end.querySelector('small'), 'Completion does not repeat the rejected decision label')
+      check(getComputedStyle(end.querySelector('strong')!).color === resolvedColor(token('--erp-muted')), 'Lifecycle completion stays neutral')
+      check(document.querySelectorAll('.request-progress-step.is-danger').length === 1, 'Only the actual rejection decision is marked in red')
     }
     if (status === 'APPROVED') check(!document.querySelector('.request-progress-step.is-done strong[title="Kế toán kiểm tra chứng từ"]'), 'Skipped/unexecuted approval steps do not get a success check')
     check(document.documentElement.scrollWidth <= innerWidth + 1, `No document overflow at ${innerWidth}px for ${status}`)

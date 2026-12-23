@@ -28,10 +28,10 @@ describe('request progress presentation', () => {
     expect(progress.some((step) => step.state === 'current')).toBe(false)
   })
 
-  it('ends rejected requests in red with no hypothetical pending or successful future approvals', () => {
+  it('separates the red rejection decision from neutral lifecycle completion without pending future approvals', () => {
     const progress = buildWorkflowProgressSteps(record('REJECTED'), [firstApproval, event('ACCOUNTING', 'REJECTED', 2)])
     expect(progress.find((step) => step.key === 'ACCOUNTING')?.state).toBe('danger')
-    expect(progress.at(-1)).toMatchObject({ key: '__END__', state: 'danger', sublabel: 'Đã từ chối' })
+    expect(progress.at(-1)).toEqual({ key: '__END__', state: 'ended', label: 'Đã kết thúc' })
     expect(progress.some((step) => step.state === 'pending' || step.state === 'current')).toBe(false)
     expect(progress.some((step) => step.key === 'DIRECTOR')).toBe(false)
   })
