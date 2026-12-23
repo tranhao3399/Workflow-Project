@@ -7,10 +7,9 @@ import { useVisiblePolling } from '../../hooks/useVisiblePolling'
 import { formatDateTime } from '../../utils/formatters'
 import {
   emitNotificationUnreadDelta,
-  emitNotificationUnreadExact,
   emitNotificationsRefresh,
 } from '../../utils/notification-events'
-import { notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
+import { commentNotificationCount, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 import { ErrorState, LoadingState } from '../DataStates'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -246,10 +245,12 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     }
     setBusyId(item._id)
     try {
-      const updated = await setNotificationRead(item._id, true)
+      const updated = await setNotificationRead(item._id, true, commentNotificationCount(item))
       setItems((current) => current.map((entry) => entry._id === updated._id ? updated : entry))
-      setUnreadCount((current) => (current === null ? null : Math.max(0, current - 1)))
-      emitNotificationUnreadDelta(-1, [updated._id])
+      if (updated.isRead) {
+        setUnreadCount((current) => (current === null ? null : Math.max(0, current - 1)))
+        emitNotificationUnreadDelta(-1, [updated._id])
+      } else emitNotificationsRefresh()
       const systemNotification = toSystemNotification(updated)
       if (openAfter && resolveNotificationTarget(systemNotification)) {
         onOpenNotification(systemNotification)
@@ -268,10 +269,9 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
     setIsMarkingAll(true)
     try {
       const result = await markAllNotificationsRead()
-      setUnreadCount(0)
       await latestLoad.current?.()
-      emitNotificationUnreadExact(0, true)
-      onNotify(result.updatedCount > 0 ? 'Đã đánh dấu tất cả thông báo là đã đọc.' : 'Không có thông báo chưa đọc.')
+      emitNotificationsRefresh()
+      onNotify(result.updatedCount > 0 ? `Đã đánh dấu ${result.updatedCount} thông báo là đã đọc.` : 'Không có thông báo nào được cập nhật.')
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
     } finally {
@@ -314,8 +314,8 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
           }}
         >
           <div className="notification-center-main">
-            <span className="notification-kind">{notificationTypeLabel(item.type)}</span>
-            <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.createdAt}>{formatDateTime(item.createdAt, 'date-first')}</time></span>
+            <span className="notification-kind">{notificationTypeLabel(item.type, item.data)}</span>
+            <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.lastActivityAt ?? item.createdAt}>{formatDateTime(item.lastActivityAt ?? item.createdAt, 'date-first')}</time></span>
             {!item.isRead && <span className="notification-unread-marker" aria-label="Chưa đọc" />}
           </div>
           {!item.isRead && <button className="text-action-button notification-read-action" type="button" disabled={busyId === item._id} onClick={(event) => { event.stopPropagation(); void markRead(item) }}>{busyId === item._id ? 'Đang cập nhật...' : 'Đánh dấu đã đọc'}</button>}

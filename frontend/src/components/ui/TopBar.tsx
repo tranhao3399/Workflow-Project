@@ -13,9 +13,10 @@ import { formatRole } from '../../utils/formatters'
 import {
   emitNotificationUnreadDelta,
   emitNotificationUnreadExact,
+  emitNotificationsRefresh,
   type NotificationUnreadSyncDetail,
 } from '../../utils/notification-events'
-import { notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
+import { commentNotificationCount, notificationTypeLabel, resolveNotificationTarget } from '../../utils/notification-target'
 
 interface TopBarProps {
   user: AuthUser
@@ -177,11 +178,13 @@ export function TopBar({
     if (busyNotificationId) return
     setBusyNotificationId(notification.id)
     try {
-      const current = notification.isRead ? notification : await updateNotificationRead(notification.id, true)
+      const current = notification.isRead ? notification : await updateNotificationRead(notification.id, true, commentNotificationCount(notification))
       if (!notification.isRead) {
         setNotifications((items) => items.map((item) => item.id === current.id ? current : item))
-        setUnreadNotificationCount((count) => Math.max(0, count - 1))
-        emitNotificationUnreadDelta(-1, [current.id])
+        if (current.isRead) {
+          setUnreadNotificationCount((count) => Math.max(0, count - 1))
+          emitNotificationUnreadDelta(-1, [current.id])
+        } else emitNotificationsRefresh()
       }
       if (resolveNotificationTarget(current)) {
         setIsNotificationsOpen(false)
@@ -199,9 +202,10 @@ export function TopBar({
     setIsMarkingAll(true)
     try {
       await markAllNotificationsRead()
-      setNotifications((items) => items.map((item) => ({ ...item, isRead: true })))
-      setUnreadNotificationCount(0)
-      emitNotificationUnreadExact(0, true)
+      const summary = await getNotificationSummary()
+      setNotifications(summary.items)
+      setUnreadNotificationCount(summary.unreadCount)
+      emitNotificationUnreadExact(summary.unreadCount)
     } catch (error) {
       onNotify(error instanceof Error ? error.message : 'Không thể cập nhật thông báo.', 'error')
     } finally {
@@ -253,7 +257,7 @@ export function TopBar({
                 <span className="notification-content">
                   <strong>{notification.title}</strong>
                   <span>{notification.description}</span>
-                  <time dateTime={notification.createdAt}>{`${notification.relativeTime} · ${notificationTypeLabel(notification.type)}`}</time>
+                  <time dateTime={notification.lastActivityAt ?? notification.createdAt}>{`${notification.relativeTime} · ${notificationTypeLabel(notification.type, notification.data)}`}</time>
                 </span>
               </button>
             ))}</div>

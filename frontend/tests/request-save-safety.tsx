@@ -1,6 +1,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RequestDetailPage } from '../src/components/requests/RequestDetailPage'
+import { NotificationCenterPage } from '../src/components/notifications/NotificationCenterPage'
+import { TopBar } from '../src/components/ui/TopBar'
+import { resolveNotificationTarget } from '../src/utils/notification-target'
+import type { AuthUser } from '../src/types/auth'
+import type { NotificationRecord, SystemNotification } from '../src/types/notifications'
 import type { ApprovalHistory } from '../src/types/workflow'
 import '../src/index.css'
 import '../src/App.css'
@@ -10,13 +15,14 @@ const id = '64b64b64b64b64b64b64b641'
 const actor = '64b64b64b64b64b64b64b642'
 type Scenario = 'draft' | 'revision' | 'compose-save' | 'compose-submit' | 'failed-save'
 let scenario: Scenario = 'draft'
+let commentAccess = true
 const snapshot = { id: 'review-form', code: 'REVIEW', name: 'Review form', version: 1, settings: {}, fields: [{ key: 'reason', label: 'Review reason', type: 'TEXT', required: false, order: 1 }] }
 const record = () => ({
   id, requestNo: 'REVIEW-000001', title: 'Review save', status: scenario === 'revision' ? 'REVISION_REQUESTED' : 'DRAFT',
   requesterUserId: actor, requesterEmployeeId: actor,
   requesterSnapshot: { fullName: 'Review employee', employeeCode: 'REVIEW', departmentName: 'Review department' },
   formVersion: 1, workflowVersion: 1, formSnapshot: snapshot, workflowSnapshot: { steps: [] }, formData: { reason: 'Initial' },
-  availableActions: { canEdit: true, canDelete: true, canSubmit: true }, definitionVersion: { status: 'CURRENT' },
+  availableActions: { canEdit: true, canDelete: true, canSubmit: true, canComment: scenario === 'revision' && commentAccess }, definitionVersion: { status: 'CURRENT' },
   createdAt: '2026-12-21T03:00:00Z', updatedAt: '2026-12-21T03:00:00Z',
 })
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(status === 200 ? { data } : data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -26,6 +32,10 @@ let navigation: string | undefined
 let dirty = false
 let reviewComments = false
 let sentComment: string | undefined
+let denyRequest = false
+let raceNotificationRead = false
+let lastReadPayload: { isRead: boolean; commentCount?: number } | undefined
+let notificationRows: NotificationRecord[] = []
 const history: ApprovalHistory[] = [
   { _id: 'created', requestId: id, sequenceNo: 1, action: 'CREATED', actorUserId: actor, actorSnapshot: { fullName: 'Trần Minh Hào' }, occurredAt: '2026-12-23T00:00:00Z', createdAt: '2026-12-23T00:00:00Z' },
   ...[
@@ -36,7 +46,25 @@ const history: ApprovalHistory[] = [
 ]
 window.addEventListener('workflow:unsaved-change', (event) => { dirty = (event as CustomEvent).detail === true })
 window.fetch = async (input, options) => {
-  const path = new URL(String(input), location.origin).pathname.replace(/^\/api/, '')
+  const url = new URL(String(input), location.origin)
+  const path = url.pathname.replace(/^\/api/, '')
+  if (path === '/notifications') {
+    const rows = notificationRows.filter((row) => !url.searchParams.has('isRead') || row.isRead === (url.searchParams.get('isRead') === 'true'))
+    return Response.json({ data: rows, pagination: { total: rows.length, page: 1, limit: Number(url.searchParams.get('limit') ?? 10), totalPages: rows.length ? 1 : 0 } })
+  }
+  if (path === '/notifications/read-all') {
+    if (raceNotificationRead) notificationRows = notificationRows.map((row) => ({ ...row, data: { ...row.data, commentCount: Number(row.data?.commentCount) + 1 } }))
+    else notificationRows = notificationRows.map((row) => ({ ...row, isRead: true }))
+    return response({ updatedCount: raceNotificationRead ? 0 : 1 })
+  }
+  if (/^\/notifications\/[^/]+\/read$/.test(path)) {
+    lastReadPayload = JSON.parse(String(options?.body))
+    notificationRows = notificationRows.map((row) => raceNotificationRead
+      ? { ...row, data: { ...row.data, commentCount: Number(row.data?.commentCount) + 1 }, isRead: false }
+      : { ...row, isRead: true })
+    return response(notificationRows[0])
+  }
+  if (denyRequest && (path === `/requests/${id}` || path === `/requests/${id}/history`)) return response({ message: 'Bạn không còn quyền truy cập phiếu.' }, 403)
   if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
   if (path === `/requests/${id}/history`) return response(reviewComments ? history : [])
   if (path === `/requests/${id}/comments` && options?.method === 'POST') {
@@ -103,6 +131,7 @@ async function run() {
     results.push({ scenario, lockedDuringSave: true, submittedValue: sent?.formData.reason, dirtyAfterCompletion: dirty })
   }
   reviewComments = true
+  scenario = 'revision'
   await act(async () => root.render(<RequestDetailPage key="comments-review" requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('.request-timeline')))
   const chatterTab = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('.request-chatter-tabs button')].find((button) => button.textContent?.startsWith(text))!
@@ -145,6 +174,75 @@ async function run() {
   await act(async () => chatterTab('Bình luận').click())
   check(document.querySelectorAll('.request-comment-item').length === 4, 'Switching tabs preserves the submitted comment')
   results.push({ scenario: 'comments-layout-send-and-history-tabs', viewport: { width: innerWidth, height: innerHeight }, passed: true })
+
+  for (const readonlyScenario of ['draft', 'observer'] as const) {
+    scenario = readonlyScenario === 'draft' ? 'draft' : 'revision'
+    commentAccess = false
+    await act(async () => root.render(<RequestDetailPage key={`readonly-comments-${readonlyScenario}`} requestId={id} initialChatterTab="COMMENT" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(document.querySelector('.request-comment-list')))
+    check(!document.querySelector('.request-comment-box'), `${readonlyScenario}: readable comments do not grant permission to post`)
+    check(document.querySelectorAll('.request-comment-item').length === 3, 'Read-only viewers retain existing comments and history')
+  }
+  scenario = 'revision'
+  commentAccess = true
+  results.push({ scenario: 'draft-and-observer-cannot-post-comments', passed: true })
+
+  const authUser: AuthUser = { id: actor, fullName: 'Trần Minh Hào', email: 'review@example.test', role: 'EMPLOYEE', department: 'Mua hàng', isActive: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' }
+  let openedNotificationPath: string | undefined
+  const openNotification = (notification: SystemNotification) => { openedNotificationPath = resolveNotificationTarget(notification)?.path }
+  const resetNotifications = () => {
+    openedNotificationPath = undefined; lastReadPayload = undefined
+    notificationRows = [{ _id: '64b64b64b64b64b64b64b643', targetType: 'PERSONAL', type: 'COMMENT', title: '5 bình luận mới trên phiếu.', description: 'Phiếu có bình luận mới.', isRead: false, resource: { type: 'REQUEST', id }, data: { action: 'COMMENTED', requestId: id, commentCount: 5 }, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-12-23T00:00:00Z', lastActivityAt: '2026-12-23T00:00:00Z' }]
+  }
+  for (const surface of ['bell', 'center'] as const) {
+    for (const racing of [false, true]) {
+      resetNotifications(); raceNotificationRead = racing
+      await act(async () => root.render(surface === 'bell'
+        ? <TopBar key={`${surface}-${racing}`} user={authUser} isLoggingOut={false} onLogout={async () => undefined} onOpenMyAccount={noop} onOpenSettings={noop} canViewNotifications onOpenNotifications={noop} onOpenNotification={openNotification} onNotify={noop} searchQuery="" onSearchChange={noop} searchResults={[]} onSearchSelect={noop} isMobileSearchActive={false} onMobileSearchOpen={noop} onMobileSearchClose={noop} />
+        : <NotificationCenterPage key={`${surface}-${racing}`} onOpenNotification={openNotification} onNotify={noop} />))
+      if (surface === 'bell') {
+        await waitFor(() => document.querySelector('.notification-badge')?.textContent === '1')
+        await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click())
+        await waitFor(() => Boolean(document.querySelector('.notification-item')))
+        check(document.querySelector('.notification-item time')?.textContent?.includes('Bình luận'), 'Bell classifies comment notifications naturally')
+        await act(async () => document.querySelector<HTMLButtonElement>('.notification-item')!.click())
+      } else {
+        await waitFor(() => Boolean(document.querySelector('.notification-center-main')))
+        check(document.querySelector('.notification-kind')?.textContent === 'Bình luận', 'Notification center uses the same comment classification')
+        await act(async () => document.querySelector<HTMLElement>('.notification-center-main')!.click())
+      }
+      await waitFor(() => Boolean(openedNotificationPath))
+      await settle()
+      check(lastReadPayload?.isRead === true && lastReadPayload.commentCount === 5, `${surface}: acknowledge exactly the displayed comment version`)
+      check(openedNotificationPath === `/requests/${id}?tab=comments`, `${surface}: route to the matching request comments tab`)
+      if (surface === 'bell') check((document.querySelector('.notification-badge')?.textContent ?? '0') === (racing ? '1' : '0'), 'Bell counts unread groups, and never clears a newer comment after a read race')
+      else check(Boolean(document.querySelector('.notification-unread-marker')) === racing, 'Notification center retains the unread state returned by a concurrent read')
+      if (racing) {
+        if (surface === 'bell') {
+          await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click())
+          await waitFor(() => Boolean(document.querySelector('.notification-popover-header button')))
+        }
+        const markAll = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.startsWith('Đánh dấu tất cả'))!
+        await act(async () => markAll.click())
+        await waitFor(() => Number(notificationRows[0].data?.commentCount) === 7 && !markAll.disabled)
+        if (surface === 'bell') check(document.querySelector('.notification-badge')?.textContent === '1', 'Mark-all must reload the real unread count when a new comment arrives')
+        else check(Boolean(document.querySelector('.notification-unread-marker')), 'Mark-all must not force a concurrently updated comment group to read on the notification page')
+      }
+    }
+  }
+  raceNotificationRead = false
+  await act(async () => root.render(<RequestDetailPage key="notification-comments-target" requestId={id} initialChatterTab="COMMENT" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+  await waitFor(() => Boolean(document.querySelector('.request-comment-list')))
+  await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
+  check(chatterTab('Bình luận').classList.contains('is-active'), 'Request notification targets open the comments tab without an extra click')
+  const commentsTop = document.getElementById('request-comments')!.getBoundingClientRect().top
+  check(commentsTop >= -1 && commentsTop < innerHeight, 'Scroll to comments only after request data has loaded')
+  denyRequest = true
+  await act(async () => root.render(<RequestDetailPage key="denied-comment-notification" requestId={id} initialChatterTab="COMMENT" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+  await waitFor(() => Boolean(document.querySelector('.permission-denied-state')))
+  check(!document.querySelector('.request-comment-list'), 'A notification never bypasses request permission errors')
+  denyRequest = false
+  results.push({ scenario: 'comment-notification-bell-center-versioned-read-deep-link-and-permission-denial', passed: true })
   const target = document.getElementById('result')!
   target.dataset.result = 'passed'
   target.textContent = JSON.stringify(results, null, 2)

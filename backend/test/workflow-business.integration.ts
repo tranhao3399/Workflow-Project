@@ -139,6 +139,67 @@ describe('Workflow business integration', () => {
     return app;
   }
 
+  it('keeps future approvers out, retains previous participants and preserves automatic handoff access through a real multi-step workflow', async () => {
+    const fixture = await seedPublishedFixture();
+    await reviewPermissions(fixture.outsiderUserId, APPROVAL_PERMISSIONS);
+    const ownerRecord = (await model<User>(User.name).findById(fixture.requesterUserId))!;
+    const handoff = await model<User>(User.name).create({ displayName: 'Người tiếp nhận', email: 'handoff@example.test', passwordHash: 'integration-test-hash', roleIds: ownerRecord.roleIds, isActive: true });
+    await model<WorkflowDefinition>(WorkflowDefinition.name).updateOne({ _id: fixture.workflowId }, { $set: {
+      startStepKey: 'REVIEW', steps: [
+        { stepKey: 'REVIEW', name: 'Duyệt cấp một', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [fixture.approverUserId], includeInactive: false }, onNextStepKey: 'SECOND' },
+        { stepKey: 'SECOND', name: 'Duyệt cấp hai', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [fixture.outsiderUserId], includeInactive: false }, onNextStepKey: 'HANDOFF' },
+        { stepKey: 'HANDOFF', name: 'Thông báo tiếp nhận', type: 'ACTION', actionConfig: { actionType: 'SEND_NOTIFICATION', assigneeRule: { type: 'SPECIFIC_USER', userIds: [handoff.id], includeInactive: false } }, onNextStepKey: 'END' },
+        { stepKey: 'END', name: 'Hoàn tất', type: 'END', endResult: 'APPROVED' },
+      ],
+    } });
+    const submitted = await createSubmittedRequest(fixture);
+    await expect(requestsService.findOne(fixture.outsiderUserId, submitted.requestId, [])).rejects.toMatchObject({ status: 404 });
+    const comment = (id: string, actor: SafeUser) => requestsService.addComment(requestContext(actor, [], 'POST', '/comments'), id, submitted.requestId, 'Trao đổi nghiệp vụ', []);
+    await comment(fixture.requesterUserId, fixture.requester);
+    expect(await model<Notification>(Notification.name).countDocuments({ recipientUserId: fixture.outsiderUserId, type: 'COMMENT' })).toBe(0);
+    await approvalsService.approve(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.approverUserId, submitted.taskId, undefined, APPROVAL_PERMISSIONS);
+    const previousView = await requestsService.findOne(fixture.approverUserId, submitted.requestId, APPROVAL_PERMISSIONS);
+    expect(previousView.availableActions).toMatchObject({ canComment: true, canApprove: false });
+    await expect(approvalsService.approve(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.approverUserId, submitted.taskId, undefined, APPROVAL_PERMISSIONS)).rejects.toMatchObject({ status: 409 });
+    await comment(fixture.requesterUserId, fixture.requester);
+    expect(await model<Notification>(Notification.name).countDocuments({ recipientUserId: fixture.outsiderUserId, type: 'COMMENT' })).toBe(1);
+    const second = (await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: submitted.requestId, status: 'PENDING' }))!;
+    await approvalsService.approve(requestContext(fixture.outsider, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.outsiderUserId, second.id, undefined, APPROVAL_PERMISSIONS);
+    const received = await requestsService.findOne(handoff.id, submitted.requestId, []);
+    expect(received.status).toBe('APPROVED');
+    expect(received.availableActions).toMatchObject({ canComment: true, canApprove: false });
+    const before = (await model<Request>(Request.name).findById(submitted.requestId))!.toObject();
+    await comment(fixture.requesterUserId, fixture.requester);
+    const handoffNotice = await model<Notification>(Notification.name).findOne({ recipientUserId: handoff._id, type: 'COMMENT' });
+    expect(handoffNotice?.data?.commentCount).toBe(1);
+    await comment(handoff.id, { ...fixture.outsider, id: handoff.id, email: handoff.email });
+    const after = (await model<Request>(Request.name).findById(submitted.requestId))!;
+    expect(after.notifiedUserIds?.map(String)).toEqual(before.notifiedUserIds?.map(String));
+    expect(after.notifiedUserIds?.map(String)).toContain(handoff.id);
+    expect(after.formData).toEqual(before.formData);
+    expect(after.status).toBe('APPROVED');
+    await expect(requestsService.history(handoff.id, submitted.requestId, [])).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ action: 'COMMENTED' })]));
+  });
+
+  it('uses the deciding revision task for comments and returns to current assignees after a real resubmission', async () => {
+    const fixture = await seedPublishedFixture();
+    const submitted = await createSubmittedRequest(fixture);
+    await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'), fixture.approverUserId, submitted.taskId, 'Bổ sung chứng từ', APPROVAL_PERMISSIONS);
+    const ownerView = await requestsService.findOne(fixture.requesterUserId, submitted.requestId, []);
+    expect(ownerView.status).toBe('REVISION_REQUESTED');
+    expect(ownerView.availableActions.canComment).toBe(true);
+    await requestsService.addComment(requestContext(fixture.requester, [], 'POST', '/comments'), fixture.requesterUserId, submitted.requestId, 'Cần bổ sung chứng từ nào?', []);
+    expect((await model<Notification>(Notification.name).findOne({ recipientUserId: fixture.approverUserId, type: 'COMMENT' }))?.data?.commentCount).toBe(1);
+    await requestsService.addComment(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/comments'), fixture.approverUserId, submitted.requestId, 'Bổ sung báo giá.', APPROVAL_PERMISSIONS);
+    expect((await model<Notification>(Notification.name).findOne({ recipientUserId: fixture.requesterUserId, type: 'COMMENT' }))?.data?.commentCount).toBe(1);
+    await requestsService.resubmit(requestContext(fixture.requester, [], 'POST', '/resubmit'), fixture.requesterUserId, submitted.requestId, []);
+    const resubmitted = await requestsService.findOne(fixture.requesterUserId, submitted.requestId, []);
+    expect(resubmitted.status).toBe('IN_PROGRESS');
+    await requestsService.addComment(requestContext(fixture.requester, [], 'POST', '/comments'), fixture.requesterUserId, submitted.requestId, 'Đã gửi bổ sung.', []);
+    expect((await model<Notification>(Notification.name).findOne({ recipientUserId: fixture.approverUserId, type: 'COMMENT' }))?.data?.commentCount).toBe(2);
+    expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ requestId: submitted.requestId, status: 'PENDING', revisionRound: 1 })).toBe(1);
+  });
+
   it.each(['code', 'name', 'description', 'fields', 'settings'])('given form PATCH %s null, when calling the protected endpoint, then return 400 without changing the form', async (field) => {
     const fixture = await seedPublishedFixture();
     await model<FormDefinition>(FormDefinition.name).updateOne({ _id: fixture.formId }, { $set: { status: 'DRAFT' } });

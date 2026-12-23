@@ -409,11 +409,12 @@ export class RequestQueryService {
         }
       }
     }
-    const [currentApprovalTaskId, definitionVersion, progressByRequest, currentApprovers] = await Promise.all([
+    const [currentApprovalTaskId, definitionVersion, progressByRequest, currentApprovers, canComment] = await Promise.all([
       this.accessPolicy.currentApprovalTaskId(stored, userId, permissionKeys),
       this.getDefinitionVersion(stored),
       loadApprovalProgressMap(this.approvalTasks, [stored]),
       this.loadCurrentStepApprovers(stored),
+      this.accessPolicy.canComment(stored, userId),
     ]);
     let availableActions = this.accessPolicy.availableActions(
       stored,
@@ -421,6 +422,7 @@ export class RequestQueryService {
       permissionKeys,
       Boolean(currentApprovalTaskId),
       definitionVersion,
+      canComment,
     );
     if (availableActions.canRecreate && definitionVersion.currentForm) {
       const currentForm = await this.forms

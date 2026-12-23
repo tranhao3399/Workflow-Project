@@ -11,6 +11,8 @@ import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsService } from './notifications.service.js';
+import { CommentNotificationsService } from './comment-notifications.service.js';
+import { CommentNotificationReceipt, CommentNotificationReceiptSchema } from './schemas/comment-notification-receipt.schema.js';
 import { Notification, NotificationSchema } from './schemas/notification.schema.js';
 import { NotificationRead, NotificationReadSchema } from './schemas/notification-read.schema.js';
 
@@ -22,6 +24,7 @@ import { NotificationRead, NotificationReadSchema } from './schemas/notification
     PassportModule.register({ defaultStrategy: 'jwt' }),
     MongooseModule.forFeature([
       { name: Notification.name, schema: NotificationSchema },
+      { name: CommentNotificationReceipt.name, schema: CommentNotificationReceiptSchema },
       { name: NotificationRead.name, schema: NotificationReadSchema },
       { name: ApprovalTask.name, schema: ApprovalTaskSchema },
       { name: User.name, schema: UserSchema },
@@ -31,7 +34,7 @@ import { NotificationRead, NotificationReadSchema } from './schemas/notification
     ]),
   ],
   controllers: [NotificationsController],
-  providers: [NotificationsService],
+  providers: [NotificationsService, CommentNotificationsService],
   exports: [NotificationsService],
 })
 export class NotificationsModule {}

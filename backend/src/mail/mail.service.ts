@@ -31,7 +31,7 @@ export interface RequestNotificationEmailPayload {
 const MAX_EMAIL_SUBJECT_TOPIC_LENGTH = 42;
 
 const notificationAccentStyles: Record<
-  NotificationType,
+  Exclude<NotificationType, 'COMMENT'>,
   { subjectTag: string; color: string }
 > = {
   APPROVAL: { subjectTag: 'Cần phê duyệt', color: '#1d4ed8' },
@@ -65,6 +65,7 @@ export class MailService {
   }
 
   isRequestNotificationEmailEnabled(type: NotificationType): boolean {
+    if (type === 'COMMENT') return false;
     const emailSettings = this.settingsService?.getCached().email;
     if (!emailSettings) return true;
     if (!emailSettings.enabled) return false;
@@ -395,7 +396,7 @@ export class MailService {
     ) {
       return { subjectTag: 'Đã phê duyệt', color: '#15803d' };
     }
-    return notificationAccentStyles[payload.type] ?? notificationAccentStyles.SYSTEM;
+    return payload.type === 'COMMENT' ? notificationAccentStyles.SYSTEM : notificationAccentStyles[payload.type];
   }
 
   private resolveDecisionNoteBlock(

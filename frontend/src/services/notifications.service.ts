@@ -20,11 +20,12 @@ export function toSystemNotification(item: NotificationRecord): SystemNotificati
     title: item.title,
     description: item.description,
     isRead: item.isRead,
-    relativeTime: relativeTime(item.createdAt),
+    relativeTime: relativeTime(item.lastActivityAt ?? item.createdAt),
     link: item.link,
     resource: item.resource,
     data: item.data,
     createdAt: item.createdAt,
+    lastActivityAt: item.lastActivityAt,
   }
 }
 
@@ -51,13 +52,13 @@ export async function getNotificationSummary(): Promise<NotificationSummary> {
   }
 }
 
-export async function updateNotificationRead(id: string, isRead: boolean): Promise<SystemNotification> {
-  const response = await apiClient<ApiDataResponse<NotificationRecord>>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: JSON.stringify({ isRead }) })
+export async function updateNotificationRead(id: string, isRead: boolean, commentCount?: number): Promise<SystemNotification> {
+  const response = await apiClient<ApiDataResponse<NotificationRecord>>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: JSON.stringify({ isRead, ...(commentCount === undefined ? {} : { commentCount }) }) })
   return toSystemNotification(response.data)
 }
 
-export async function setNotificationRead(id: string, isRead: boolean): Promise<NotificationRecord> {
-  return (await apiClient<ApiDataResponse<NotificationRecord>>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: JSON.stringify({ isRead }) })).data
+export async function setNotificationRead(id: string, isRead: boolean, commentCount?: number): Promise<NotificationRecord> {
+  return (await apiClient<ApiDataResponse<NotificationRecord>>(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH', body: JSON.stringify({ isRead, ...(commentCount === undefined ? {} : { commentCount }) }) })).data
 }
 
 export async function markAllNotificationsRead(): Promise<MarkAllNotificationsReadResult> {

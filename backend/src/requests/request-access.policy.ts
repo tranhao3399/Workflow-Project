@@ -70,12 +70,38 @@ export class RequestAccessPolicy {
     if (!hasTask) throw this.notFound();
   }
 
+  /** Viewing and participating in a discussion are separate from approval authority. */
+  async canComment(
+    request: Parameters<RequestAccessPolicy['requireReadAccess']>[0],
+    userId: string,
+    session?: ClientSession,
+  ): Promise<boolean> {
+    if (!['IN_PROGRESS', 'REVISION_REQUESTED', 'APPROVED', 'REJECTED'].includes(request.status)) return false;
+    if (request.requesterUserId.toString() === userId || request.notifiedUserIds?.some((id) => id.toString() === userId)) return true;
+    const task = this.tasks.exists({ requestId: request._id, assigneeUserId: userId });
+    if (session) task.session(session);
+    return Boolean(await task);
+  }
+
+  async requireCommentAccess(
+    request: Parameters<RequestAccessPolicy['requireReadAccess']>[0],
+    userId: string,
+    permissionKeys: readonly string[],
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.requireReadAccess(request, userId, permissionKeys);
+    if (!await this.canComment(request, userId, session)) {
+      throw new ForbiddenException('Bạn không được phép bình luận trên phiếu này.');
+    }
+  }
+
   availableActions(
     request: StoredRequest,
     userId: string,
     permissionKeys: readonly string[],
     hasPendingTask: boolean,
     definitionVersion: RequestDefinitionVersion,
+    hasCommentAccess = false,
   ): AvailableActions {
     const permissions = new Set(permissionKeys);
     const owner = request.requesterUserId.toString() === userId;
@@ -87,6 +113,7 @@ export class RequestAccessPolicy {
       hasPendingTask &&
       permissions.has(APPROVAL_HANDLE_PERMISSION);
     return {
+      canComment: hasCommentAccess,
       canEdit: owner && editable,
       canSubmit:
         owner &&

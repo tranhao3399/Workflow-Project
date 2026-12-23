@@ -4,6 +4,9 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash, randomUUID } from 'node:crypto';
 import { ClientSession, Model, Types, type Connection, type QueryFilter } from 'mongoose';
 import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { groupedCommentVersion } from './comment-notification.helper.js';
+import { CommentNotificationsService, type CommentNotificationInput } from './comment-notifications.service.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
@@ -25,7 +28,7 @@ import {
 } from './schemas/notification.schema.js';
 import { NotificationRead } from './schemas/notification-read.schema.js';
 
-type NotificationResult = Notification & { _id: Types.ObjectId; resolvedIsRead?: boolean };
+type NotificationResult = Notification & { _id: Types.ObjectId; resolvedIsRead?: boolean; sortActivityAt?: Date };
 type SessionWithEndedEvent = ClientSession & {
   once?: (event: 'ended', listener: () => void) => unknown;
 };
@@ -80,6 +83,7 @@ export class NotificationsService {
     @Optional() private readonly organizationScope?: OrganizationScopeService,
     @Optional() @InjectConnection() private readonly connection?: Connection,
     @Optional() @InjectModel(ApprovalTask.name) private readonly approvalTasks?: Model<ApprovalTask>,
+    @Optional() private readonly commentNotifications?: CommentNotificationsService,
   ) {}
 
   async findAll(user: SafeUser, query: ListNotificationsDto) {
@@ -89,7 +93,8 @@ export class NotificationsService {
       { $lookup: { from: 'notification_reads', let: { notificationId: '$_id' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$notificationId', '$$notificationId'] }, { $eq: ['$userId', userId] }] } } }], as: 'readReceipts' } },
       { $addFields: { resolvedIsRead: { $cond: [{ $eq: ['$targetType', 'PERSONAL'] }, '$isRead', { $gt: [{ $size: '$readReceipts' }, 0] }] } } },
       ...(query.isRead === undefined ? [] : [{ $match: { resolvedIsRead: query.isRead } }]),
-      { $sort: { createdAt: -1 as const } },
+      { $addFields: { sortActivityAt: { $ifNull: ['$lastActivityAt', '$createdAt'] } } },
+      { $sort: { sortActivityAt: -1 as const, _id: -1 as const } },
       { $facet: { data: [{ $skip: (query.page - 1) * query.limit }, { $limit: query.limit }], total: [{ $count: 'value' }] } },
     ];
     const [result] = await this.notifications.aggregate<{ data: NotificationResult[]; total: Array<{ value: number }> }>(pipeline).exec();
@@ -322,12 +327,35 @@ export class NotificationsService {
     }
   }
 
-  async updateRead(user: SafeUser, id: string, isRead: boolean) {
+  async createComment(input: CommentNotificationInput, session: ClientSession) {
+    if (!this.commentNotifications) throw new Error('Comment notification service is unavailable.');
+    return this.commentNotifications.create(input, session);
+  }
+
+  async updateRead(user: SafeUser, id: string, isRead: boolean, commentCount?: number) {
     const item = await this.findVisible(user, id);
     if (item.targetType === 'PERSONAL') {
-      const updated = await this.notifications.findByIdAndUpdate(id, isRead
-        ? { $set: { isRead: true, readAt: new Date() } }
-        : { $set: { isRead: false }, $unset: { readAt: 1 } }, { returnDocument: 'after' }).lean().exec();
+      const version = groupedCommentVersion(item);
+      if (version !== undefined && isRead) {
+        if (item.isRead) return this.toResponse(item, true);
+        const updated = await this.notifications.findOneAndUpdate({
+          _id: item._id, recipientUserId: user.id, isRead: false,
+          'data.commentCount': commentCount ?? version,
+        }, { $set: { isRead: true, readAt: new Date() } }, { returnDocument: 'after' }).lean().exec();
+        // A newer comment won the race: leave it unread and return the current version.
+        return updated ? this.toResponse(updated, true) : this.findOne(user, id);
+      }
+      let updated: NotificationResult | null;
+      try {
+        updated = await this.notifications.findByIdAndUpdate(id, isRead
+          ? { $set: { isRead: true, readAt: new Date() } }
+          : { $set: { isRead: false }, $unset: { readAt: 1 } }, { returnDocument: 'after' }).lean().exec();
+      } catch (error) {
+        if (item.type === 'COMMENT' && isMongoDuplicateKeyError(error)) {
+          throw new ConflictException('Phiếu này đã có thông báo bình luận chưa đọc mới hơn.');
+        }
+        throw error;
+      }
       if (!updated) throw new NotFoundException('Không tìm thấy thông báo.');
       return this.toResponse(updated, updated.isRead);
     }
@@ -347,21 +375,32 @@ export class NotificationsService {
     const activeFilter = {
       $or: [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
     };
-    const [personalResult, broadcasts] = await Promise.all([
+    const grouped = { type: 'COMMENT' as const, 'data.commentCount': { $gte: 1 } };
+    const [personalResult, broadcasts, commentSnapshots] = await Promise.all([
       this.notifications.updateMany(
         {
           targetType: 'PERSONAL',
           recipientUserId: userId,
           isRead: false,
+          $nor: [grouped],
           ...activeFilter,
         },
         { $set: { isRead: true, readAt: now } },
       ).exec(),
       this.notifications.find({ targetType: 'BROADCAST', ...activeFilter }).select({ _id: 1 }).lean().exec(),
+      this.notifications.find({ targetType: 'PERSONAL', recipientUserId: userId, isRead: false, ...grouped, ...activeFilter })
+        .select({ _id: 1, data: 1 }).lean().exec(),
     ]);
+    const commentResult = commentSnapshots.length ? await this.notifications.bulkWrite(commentSnapshots.map((item) => ({
+      updateOne: {
+        filter: { _id: item._id, recipientUserId: userId, isRead: false, 'data.commentCount': item.data?.commentCount },
+        update: { $set: { isRead: true, readAt: now } },
+      },
+    })), { ordered: false }) : { modifiedCount: 0 };
+    const personalUpdatedCount = personalResult.modifiedCount + commentResult.modifiedCount;
 
     if (broadcasts.length === 0) {
-      return { updatedCount: personalResult.modifiedCount };
+      return { updatedCount: personalUpdatedCount };
     }
 
     const broadcastResult = await this.reads.bulkWrite(
@@ -375,7 +414,7 @@ export class NotificationsService {
       { ordered: false },
     );
     return {
-      updatedCount: personalResult.modifiedCount + broadcastResult.upsertedCount,
+      updatedCount: personalUpdatedCount + broadcastResult.upsertedCount,
     };
   }
 
@@ -408,6 +447,8 @@ export class NotificationsService {
         targetType: 'PERSONAL',
         recipientUserId,
         isRead: false,
+        type: { $ne: 'COMMENT' },
+        'data.action': { $ne: 'COMMENTED' },
         $or: targets,
       },
       { $set: { isRead: true, readAt: new Date() } },
@@ -462,7 +503,7 @@ export class NotificationsService {
   }
 
   private isCommentNotification(input: CreatePersonalNotificationInput): boolean {
-    return this.dataString(input.data, 'action')?.toUpperCase() === 'COMMENTED';
+    return input.type === 'COMMENT' || this.dataString(input.data, 'action')?.toUpperCase() === 'COMMENTED';
   }
 
   private isUserEmailPreferenceEnabled(
@@ -492,7 +533,7 @@ export class NotificationsService {
   }
 
   private toResponse(item: NotificationResult, isRead: boolean) {
-    const { resolvedIsRead: _resolved, emailDelivery: _delivery, recipientUserId, message, ...rest } = item;
+    const { resolvedIsRead: _resolved, sortActivityAt: _sort, emailDelivery: _delivery, recipientUserId, message, ...rest } = item;
     return { ...rest, ...(recipientUserId ? { userId: recipientUserId } : {}), description: message, isRead };
   }
 
@@ -547,6 +588,7 @@ export class NotificationsService {
     input: CreatePersonalNotificationInput,
     session?: ClientSession,
   ): void {
+    if (this.isCommentNotification(input)) return;
     const resourceType = input.resource?.type.trim().toUpperCase();
     if (!resourceType || !REQUEST_EMAIL_RESOURCE_TYPES.has(resourceType)) return;
     if (!this.mailService || !this.users) return;

@@ -13,10 +13,21 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   SLA: 'Thời hạn',
   WORKFLOW: 'Quy trình',
   SYSTEM: 'Hệ thống',
+  COMMENT: 'Bình luận',
 }
 
-export function notificationTypeLabel(type: NotificationType): string {
+export function isCommentNotification(item: { type: NotificationType; data?: Record<string, unknown> }): boolean {
+  return item.type === 'COMMENT' || (typeof item.data?.action === 'string' && item.data.action.toUpperCase() === 'COMMENTED')
+}
+
+export function notificationTypeLabel(type: NotificationType, data?: Record<string, unknown>): string {
+  if (isCommentNotification({ type, data })) return TYPE_LABELS.COMMENT
   return TYPE_LABELS[type] ?? type
+}
+
+export function commentNotificationCount(item: { type: NotificationType; data?: Record<string, unknown> }): number | undefined {
+  const count = item.data?.commentCount
+  return item.type === 'COMMENT' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 1 ? count : undefined
 }
 
 function dataString(data: Record<string, unknown> | undefined, key: string): string | undefined {
@@ -35,9 +46,15 @@ function safeInternalPath(link: string | undefined): string | undefined {
 }
 
 export function resolveNotificationTarget(notification: SystemNotification): NotificationTarget | null {
+  const commentTarget = (path: string) => {
+    if (!isCommentNotification(notification)) return path
+    const url = new URL(path, window.location.origin)
+    url.searchParams.set('tab', 'comments')
+    return `${url.pathname}${url.search}`
+  }
   const resource = notification.resource
   if (resource?.type === notificationResourceTypes.request) {
-    return { path: `/requests/${resource.id}`, requestId: resource.id }
+    return { path: commentTarget(`/requests/${resource.id}`), requestId: resource.id }
   }
 
   if (resource?.type === notificationResourceTypes.approvalTask) {
@@ -57,7 +74,7 @@ export function resolveNotificationTarget(notification: SystemNotification): Not
     const requestMatch = /^\/requests\/([^/]+)$/.exec(url.pathname)
     if (requestMatch) {
       return {
-        path,
+        path: commentTarget(path),
         requestId: requestMatch[1],
         taskId: url.searchParams.get('taskId') ?? undefined,
       }
@@ -67,7 +84,7 @@ export function resolveNotificationTarget(notification: SystemNotification): Not
 
   const fallbackRequestId = dataString(notification.data, 'requestId')
   if (fallbackRequestId) {
-    return { path: `/requests/${fallbackRequestId}`, requestId: fallbackRequestId }
+    return { path: commentTarget(`/requests/${fallbackRequestId}`), requestId: fallbackRequestId }
   }
 
   return null

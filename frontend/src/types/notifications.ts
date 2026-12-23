@@ -1,4 +1,4 @@
-export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM'] as const
+export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM', 'COMMENT'] as const
 
 export type NotificationType = (typeof notificationTypes)[number]
 export const notificationTargetTypes = ['PERSONAL', 'BROADCAST'] as const
@@ -31,6 +31,7 @@ export interface NotificationRecord {
   dedupeKey?: string
   createdAt: string
   updatedAt: string
+  lastActivityAt?: string
 }
 
 export interface CreateNotificationInput {
@@ -62,6 +63,7 @@ export interface SystemNotification {
   resource?: NotificationResource
   data?: Record<string, unknown>
   createdAt: string
+  lastActivityAt?: string
 }
 
 export interface NotificationSummary {

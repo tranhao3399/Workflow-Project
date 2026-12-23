@@ -43,6 +43,7 @@ interface RequestDetailPageProps {
   currentUserId: string
   taskId?: string
   viewContext?: 'requester' | 'approver' | 'monitoring'
+  initialChatterTab?: 'COMMENT' | 'HISTORY'
   onBack: () => void
   onDeleted: () => void
   onOpenRequest: (requestId: string, replace?: boolean) => void
@@ -55,7 +56,7 @@ type AccessError = 'forbidden' | 'not-found' | 'general' | null
 
 const REQUEST_TITLE_MAX_LENGTH = 150
 
-export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
+export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', initialChatterTab = 'HISTORY', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
   const rendererRef = useRef<DynamicFormRendererHandle>(null)
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [request, setRequest] = useState<RequestRecord | null>(null)
@@ -76,7 +77,8 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const [decisionCommentTouched, setDecisionCommentTouched] = useState(false)
   const [isReassignOpen, setIsReassignOpen] = useState(false)
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false)
-  const [chatterTab, setChatterTab] = useState<'COMMENT' | 'HISTORY'>('HISTORY')
+  const [chatterTab, setChatterTab] = useState<'COMMENT' | 'HISTORY'>(initialChatterTab)
+  const focusedComments = useRef(false)
   const [commentInput, setCommentInput] = useState('')
   const actionMenuRef = useRef<HTMLDivElement | null>(null)
   const commentInputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -184,6 +186,17 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   // Route changes intentionally synchronize the detail state with the API.
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    if (initialChatterTab !== 'COMMENT' || chatterTab !== 'COMMENT' || isLoading || accessError || !request || focusedComments.current) return
+    const section = document.getElementById('request-comments')
+    if (!section) return
+    const frame = requestAnimationFrame(() => {
+      section.scrollIntoView({ block: 'start', behavior: 'instant' })
+      focusedComments.current = true
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [accessError, chatterTab, initialChatterTab, isLoading, request])
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: isDirty }))
@@ -574,7 +587,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   }
 
   async function submitComment() {
-    if (!request || mutation) return
+    if (!request?.availableActions.canComment || mutation) return
     const trimmed = commentInput.trim()
     if (!trimmed) return
     setMutation('comment')
@@ -941,7 +954,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     </SurfaceCard>
 
     {showChatter && (
-      <SurfaceCard className="request-history-card">
+      <SurfaceCard className="request-history-card" id="request-comments">
         <header className="request-chatter-heading">
           <div className="request-chatter-heading-title">
             <MessageSquareText size={16} aria-hidden="true" />
@@ -972,7 +985,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
 
         {chatterTab === 'COMMENT' ? (
           <div className="request-chatter-panel">
-            <div className="request-comment-box">
+            {request.availableActions.canComment && <div className="request-comment-box">
               <textarea
                 ref={commentInputRef}
                 rows={2}
@@ -998,7 +1011,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
                   {mutation === 'comment' ? 'Đang gửi...' : 'Gửi'}
                 </button>
               </div>
-            </div>
+            </div>}
 
             {commentEntries.length === 0 ? (
               <p className="request-history-empty">Chưa có bình luận nào.</p>

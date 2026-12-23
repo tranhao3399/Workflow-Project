@@ -437,23 +437,12 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                   <tr
                     className="request-row"
                     key={item.id}
-                    tabIndex={0}
-                    onClick={() => onOpenRequest(item.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        onOpenRequest(item.id)
-                      }
-                    }}
                   >
                     <td>
                       <button
                         className="master-code-link"
                         type="button"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onOpenRequest(item.id)
-                        }}
+                        onClick={() => onOpenRequest(item.id)}
                       >
                         {item.requestNo}
                       </button>

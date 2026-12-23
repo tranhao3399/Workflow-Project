@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -22,6 +23,8 @@ import { evaluateFormCalculations } from '../form-definitions/form-calculation.h
 import { FormDefinition } from '../form-definitions/schemas/form-definition.schema.js';
 import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
+import { withCommentNotificationRetries } from '../notifications/comment-notification.helper.js';
+import { User } from '../users/schemas/user.schema.js';
 import { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { WorkflowHistoryService } from '../workflow-runtime/workflow-history.service.js';
 import { WorkflowRuntimeService } from '../workflow-runtime/workflow-runtime.service.js';
@@ -87,6 +90,7 @@ export class RequestsService {
     private readonly snapshots: RequestSnapshotFactory,
     private readonly draftMigration: RequestDraftMigrationService,
     private readonly requestNumbers: RequestNumberService,
+    @InjectModel(User.name) private readonly users: Model<User>,
   ) {}
 
   availableForms(userId?: string) {
@@ -128,10 +132,10 @@ export class RequestsService {
     comment: string,
     permissionKeys: readonly string[] = [],
   ) {
-    return this.inTransaction(async (session) => {
+    return withCommentNotificationRetries(() => this.inTransaction(async (session) => {
       const request = await this.requests.findById(id).session(session).exec();
       if (!request) throw this.accessPolicy.notFound();
-      await this.accessPolicy.requireReadAccess(request as StoredRequest, userId, permissionKeys);
+      await this.accessPolicy.requireCommentAccess(request as StoredRequest, userId, permissionKeys, session);
 
       const actorUserId = new Types.ObjectId(userId);
       let actorSnapshot: { fullName?: string; employeeCode?: string; departmentName?: string; positionName?: string };
@@ -159,24 +163,7 @@ export class RequestsService {
         comment,
       }, session);
 
-      if (request.status !== 'DRAFT') {
-        const recipients = await this.requestParticipantUserIds(request._id, userId, session);
-        if (request.requesterUserId.toString() !== userId) {
-          recipients.add(request.requesterUserId.toString());
-        }
-        const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
-        await this.notifyRequestParticipants(
-          recipients,
-          request,
-          'COMMENT',
-          historyEntry.sequenceNo,
-          'COMMENTED',
-          'Có bình luận mới trên phiếu',
-          `${actorSnapshot.fullName || 'Một người dùng'} đã bình luận trên ${requestSummary}.`,
-          userId,
-          session,
-        );
-      }
+      await this.notifyCommentRecipients(request, historyEntry._id, historyEntry.sequenceNo, userId, actorSnapshot.fullName || 'Một người dùng', session);
 
       await this.recordRequestAudit(
         context,
@@ -190,7 +177,7 @@ export class RequestsService {
       );
 
       return historyEntry.toObject();
-    });
+    }));
   }
 
   async create(
@@ -839,19 +826,48 @@ export class RequestsService {
     return { fields: form.fields };
   }
 
-  private async requestParticipantUserIds(
-    requestId: Types.ObjectId,
+  private async activeCommentRecipientUserIds(
+    request: RequestDocument,
     excludedUserId: string,
     session: ClientSession,
   ): Promise<Set<string>> {
-    const tasks = await this.tasks.find({ requestId })
+    const taskFilter = request.status === 'IN_PROGRESS' && request.currentStepKey
+      ? {
+        requestId: request._id, status: 'PENDING' as const, stepKey: request.currentStepKey,
+        stepRunNo: request.currentStepRunNo, revisionRound: request.revisionRound,
+      }
+      : request.status === 'REVISION_REQUESTED'
+        ? {
+          requestId: request._id, status: 'REVISION_REQUESTED' as const, revisionRound: request.revisionRound,
+          // currentStepKey may already point to the revision target, not the deciding step.
+          ...(request.currentStepRunNo !== undefined ? { stepRunNo: request.currentStepRunNo } : {}),
+        }
+        : undefined;
+    const tasks = taskFilter ? await this.tasks.find(taskFilter)
       .select({ assigneeUserId: 1 })
       .session(session)
       .lean()
-      .exec();
-    return new Set(tasks
-      .map((task) => task.assigneeUserId.toString())
-      .filter((assigneeUserId) => assigneeUserId !== excludedUserId));
+      .exec() : [];
+    const candidates = new Set(tasks.map((task) => task.assigneeUserId.toString()));
+    candidates.add(request.requesterUserId.toString());
+    if (request.status === 'APPROVED' || request.status === 'REJECTED') {
+      for (const id of request.notifiedUserIds ?? []) candidates.add(id.toString());
+    }
+    candidates.delete(excludedUserId);
+    if (!candidates.size) return candidates;
+    const activeUsers = await this.users.find({ _id: { $in: [...candidates] }, isActive: true })
+      .select({ _id: 1 }).session(session).lean().exec();
+    const recipients = new Set<string>();
+    for (const user of activeUsers) {
+      try {
+        // Only state-specific business participants, never all viewers or future BPMN assignees.
+        await this.accessPolicy.requireReadAccess(request as StoredRequest, user._id.toString(), []);
+        recipients.add(user._id.toString());
+      } catch (error) {
+        if (!(error instanceof ForbiddenException) && !(error instanceof NotFoundException)) throw error;
+      }
+    }
+    return recipients;
   }
 
   private async revisionActorUserIds(
@@ -867,39 +883,20 @@ export class RequestsService {
     return new Set(tasks.map((task) => task.assigneeUserId.toString()));
   }
 
-  private async notifyRequestParticipants(
-    recipients: ReadonlySet<string>,
+  private async notifyCommentRecipients(
     request: RequestDocument,
-    stepKey: string,
-    stepRunNo: number,
-    action: 'COMMENTED',
-    title: string,
-    message: string,
+    commentId: Types.ObjectId,
+    sequenceNo: number,
     actorUserId: string,
+    actorName: string,
     session: ClientSession,
   ): Promise<void> {
+    const recipients = await this.activeCommentRecipientUserIds(request, actorUserId, session);
     for (const recipientUserId of recipients) {
-      await this.notifications.createPersonal({
+      await this.notifications.createComment({
         recipientUserId,
-        type: 'SYSTEM',
-        title,
-        message,
-        link: `/requests/${request._id.toString()}`,
-        resource: { type: 'REQUEST', id: request._id },
-        createdByUserId: actorUserId,
-        data: {
-          requestId: request._id.toString(),
-          requestNo: request.requestNo,
-          stepKey,
-          stepRunNo,
-          action,
-        },
-        dedupeKey: this.notificationDedupeKey(
-          request._id,
-          stepKey,
-          stepRunNo,
-          action,
-        ),
+        requestId: request._id, requestNo: request.requestNo, requestTitle: request.title,
+        commentId, sequenceNo, actorUserId, actorName,
       }, session);
     }
   }

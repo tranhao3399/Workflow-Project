@@ -372,6 +372,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const shouldReduceMotion = useShouldReduceMotion()
   const { transition } = useMotionTokens()
   const [activePage, setActivePage] = useState<NavigationKey>(() => getRouteKey(window.location.pathname))
+  const [requestNotificationNavigation, setRequestNotificationNavigation] = useState(0)
   const [selectedUserId, setSelectedUserId] = useState<string | null>(() => getRouteId(window.location.pathname, '/users/'))
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() => getRouteId(window.location.pathname, '/employees/'))
   const [employeeCatalogViewMode, setEmployeeCatalogViewMode] = useState<'LIST' | 'TREE'>('LIST')
@@ -567,6 +568,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
   useEffect(() => {
     function handlePopState() {
+      setRequestNotificationNavigation((version) => version + 1)
       setActivePage(getRouteKey(window.location.pathname))
       setSelectedUserId(getRouteId(window.location.pathname, '/users/'))
       setSelectedEmployeeId(getRouteId(window.location.pathname, '/employees/'))
@@ -1101,6 +1103,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     const navigate = () => {
       setHasUnsavedChanges(false)
       if (target.requestId) {
+        setRequestNotificationNavigation((version) => version + 1)
         const fromParam = new URL(target.path, window.location.origin).searchParams.get('from')
         setRequestOrigin(fromParam === 'approval-inbox' ? 'inbox' : fromParam === 'request-monitoring' ? 'monitoring' : 'own')
         window.history.pushState(null, '', target.path)
@@ -1207,8 +1210,9 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
           : 'requester'
       return (
         <RequestDetailPage
-          key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own')}`}
+          key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own')}:${requestNotificationNavigation}`}
           requestId={selectedRequestId}
+          initialChatterTab={new URLSearchParams(window.location.search).get('tab') === 'comments' ? 'COMMENT' : 'HISTORY'}
           currentUserId={user.id}
           taskId={selectedApprovalTaskId}
           viewContext={detailContext}

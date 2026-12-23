@@ -11625,10 +11625,6 @@ td strong,
 .request-row:hover td {
   background: var(--erp-surface-subtle);
 }
-.request-row:focus-visible {
-  outline: 2px solid var(--erp-primary);
-  outline-offset: -2px;
-}
 .request-table-managed {
   min-width: 960px;
 }
@@ -11659,9 +11655,6 @@ td strong,
 }
 .request-table-managed td:nth-child(1) .master-code-link {
   white-space: nowrap;
-}
-.request-row {
-  cursor: pointer;
 }
 .request-form-version {
   display: block;
@@ -12470,15 +12463,8 @@ td strong,
 .approval-inbox-table td:nth-child(1) .master-code-link {
   white-space: nowrap;
 }
-.approval-inbox-row {
-  cursor: pointer;
-}
 .approval-inbox-row:hover td {
   background: var(--erp-surface-subtle);
-}
-.approval-inbox-row:focus-visible {
-  outline: 2px solid var(--erp-primary);
-  outline-offset: -2px;
 }
 .approval-inbox-row td {
   vertical-align: middle;

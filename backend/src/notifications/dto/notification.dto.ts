@@ -25,4 +25,8 @@ export class CreateNotificationDto {
   @ApiPropertyOptional({ example: 'REQUEST:REQ-001:STEP:MANAGER:ASSIGNED:RUN:1', maxLength: 160 })
   @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value) @IsString() @IsNotEmpty() @MaxLength(160) dedupeKey?: string;
 }
-export class UpdateNotificationReadDto { @ApiProperty({ example: true }) @IsBoolean() isRead: boolean; }
+export class UpdateNotificationReadDto {
+  @ApiProperty({ example: true }) @IsBoolean() isRead: boolean;
+  @ApiPropertyOptional({ description: 'Số bình luận trong phiên bản thông báo người dùng đã nhìn thấy.' })
+  @IsOptional() @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) commentCount?: number;
+}

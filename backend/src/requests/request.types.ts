@@ -4,6 +4,7 @@ import type { Request } from './schemas/request.schema.js';
 export type StoredRequest = Request & { _id: Types.ObjectId; __v?: number };
 
 export interface AvailableActions {
+  canComment: boolean;
   canEdit: boolean;
   canSubmit: boolean;
   canResubmit: boolean;

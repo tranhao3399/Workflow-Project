@@ -185,6 +185,7 @@ describe('RequestQueryService detail mapping', () => {
     };
     const accessPolicy = {
       notFound: vi.fn(),
+      canComment: vi.fn().mockResolvedValue(false),
       requireReadAccess: vi.fn().mockResolvedValue(undefined),
       currentApprovalTaskId: vi.fn().mockResolvedValue(undefined),
       availableActions: vi.fn().mockReturnValue({ canEdit: true }),

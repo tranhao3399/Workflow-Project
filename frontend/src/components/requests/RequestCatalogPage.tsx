@@ -267,16 +267,8 @@ export function RequestCatalogPage({
         <tr
           className="request-row"
           key={item.id}
-          tabIndex={0}
-          onClick={() => onOpen(item.id)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              onOpen(item.id)
-            }
-          }}
         >
-          <td><button className="master-code-link" type="button" onClick={(event) => { event.stopPropagation(); onOpen(item.id) }}>{item.requestNo}</button></td>
+          <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.requestNo}</button></td>
           <td><strong>{item.title}</strong></td>
           <td><RequestStatusBadge status={item.status} /></td>
           <td>{item.currentStepName || '—'}</td>

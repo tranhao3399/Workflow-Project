@@ -21,6 +21,24 @@ function createPolicy(canAccessDepartment: boolean, hasAssignedTask = false) {
 }
 
 describe('RequestAccessPolicy organization scope', () => {
+  it('given a scoped observer, when reading or commenting, then retain read access but forbid posting', async () => {
+    const { policy } = createPolicy(true, false);
+    const userId = new Types.ObjectId().toString();
+    await expect(policy.requireReadAccess(request as never, userId, [])).resolves.toBeUndefined();
+    await expect(policy.requireCommentAccess(request as never, userId, [])).rejects.toMatchObject({ status: 403 });
+    expect(await policy.canComment(request as never, userId)).toBe(false);
+  });
+
+  it('given a previous assignee, when commenting on a submitted request, then allow discussion without granting another decision', async () => {
+    const { policy } = createPolicy(false, true);
+    const userId = new Types.ObjectId().toString();
+    await expect(policy.requireCommentAccess(request as never, userId, [])).resolves.toBeUndefined();
+    const actions = policy.availableActions(request as never, userId, ['APPROVALS.HANDLE'], false, { status: 'SNAPSHOT_LOCKED' }, true);
+    expect(actions.canComment).toBe(true);
+    expect(actions.canApprove).toBe(false);
+    expect(actions.canReject).toBe(false);
+    expect(actions.canReassign).toBe(false);
+  });
   it.each([[], ['REQUESTS.VIEW_ALL']])('given a non-owner with managed scope or global permissions %j, when reading a draft, then return 403 before any scope/task lookup', async (permissions) => {
     const { policy, tasks, scope } = createPolicy(true, true);
     const userId = new Types.ObjectId();
@@ -146,7 +164,7 @@ describe('RequestAccessPolicy organization scope', () => {
     expect(actions.canRequestRevision).toBe(false);
   });
 
-  it('given a user in request.notifiedUserIds outside department scope and without tasks, when opening request, then read-only access is granted', async () => {
+  it('given a user in request.notifiedUserIds outside department scope and without tasks, then allow reading/commenting without approval authority', async () => {
     const ccUserId = new Types.ObjectId();
     const { policy, tasks, scope } = createPolicy(false, false);
     const ccRequest = {
@@ -165,8 +183,10 @@ describe('RequestAccessPolicy organization scope', () => {
       [],
       false,
       { status: 'SNAPSHOT_LOCKED' },
+      await policy.canComment(ccRequest as never, ccUserId.toString()),
     );
     expect(actions).toEqual({
+      canComment: true,
       canEdit: false,
       canSubmit: false,
       canResubmit: false,

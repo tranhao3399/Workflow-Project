@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema, Types } from 'mongoose';
 
-export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM'] as const;
+export const notificationTypes = ['APPROVAL', 'REVISION', 'DECISION', 'SLA', 'WORKFLOW', 'SYSTEM', 'COMMENT'] as const;
 export type NotificationType = (typeof notificationTypes)[number];
 export const notificationTargetTypes = ['PERSONAL', 'BROADCAST'] as const;
 export type NotificationTargetType = (typeof notificationTargetTypes)[number];
@@ -77,9 +77,17 @@ export class Notification {
 
   createdAt: Date;
   updatedAt: Date;
+
+  @Prop() lastActivityAt?: Date;
 }
 
 export const NotificationSchema = SchemaFactory.createForClass(Notification);
+export const commentUnreadIndexKeys = { recipientUserId: 1, 'resource.id': 1 } as const;
+export const commentUnreadIndexOptions = {
+  name: 'uniq_unread_comment_request_recipient', unique: true,
+  partialFilterExpression: { targetType: 'PERSONAL', type: 'COMMENT', isRead: false, 'resource.type': 'REQUEST' },
+} as const;
+NotificationSchema.index(commentUnreadIndexKeys, commentUnreadIndexOptions);
 NotificationSchema.index({ type: 1, 'emailDelivery.status': 1, 'emailDelivery.nextAttemptAt': 1, 'emailDelivery.lockedUntil': 1 });
 NotificationSchema.pre('validate', function validateTarget() {
   if (this.targetType === 'PERSONAL' && !this.recipientUserId) throw new Error('Personal notification requires recipientUserId');

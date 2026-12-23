@@ -379,6 +379,7 @@ export interface RequesterSnapshot {
 }
 
 export interface AvailableActions {
+  canComment?: boolean
   canEdit: boolean
   canSubmit: boolean
   canResubmit: boolean
