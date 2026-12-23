@@ -4109,9 +4109,9 @@ td strong,
 }
 .status-needs_changes,
 .status-revision_requested {
-  color: #334155;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
+  color: var(--erp-warning);
+  background: var(--erp-warning-soft);
+  border: 1px solid var(--erp-warning-border);
   font-weight: 600;
 }
 .status-in_progress {
@@ -12558,7 +12558,7 @@ td strong,
   background: var(--erp-border-strong);
 }
 .request-progress-step.is-done:not(:last-child)::after {
-  background: #86efac;
+  background: var(--erp-success-border);
 }
 .request-progress-dot {
   width: 24px;
@@ -12585,7 +12585,8 @@ td strong,
   font-size: 13px;
   font-weight: 500;
   line-height: 1.3;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .request-progress-copy small {
   font-size: 11.5px;
@@ -12690,45 +12691,44 @@ td strong,
 }
 .request-progress-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin: 2px -20px -13px;
-  padding: 11px 20px;
-  border-top: 1px solid var(--erp-border);
-  border-radius: 0 0 calc(var(--erp-radius) - 1px) calc(var(--erp-radius) - 1px);
-  background: #f8fafc;
-}
-.request-progress-rejection-reason {
-  display: inline-flex;
   align-items: flex-start;
   gap: 9px;
+  margin: 2px -20px -13px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--erp-warning-border);
+  border-radius: 0 0 calc(var(--erp-radius) - 1px) calc(var(--erp-radius) - 1px);
+  background: var(--erp-warning-soft);
+  color: var(--erp-warning);
+}
+.request-progress-footer.is-danger {
+  border-top-color: var(--erp-danger-border);
+  background: var(--erp-danger-soft);
+  color: var(--erp-danger);
+}
+.request-progress-footer > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.request-progress-footer-copy {
   min-width: 0;
-  color: #334155;
+  flex: 1;
   font-size: 13px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
-.request-progress-rejection-reason strong {
-  color: #0f172a;
+.request-progress-footer-copy > strong {
   font-weight: 600;
 }
-.request-progress-rejection-dot {
-  width: 7px;
-  height: 7px;
-  margin-top: 6px;
-  border-radius: 999px;
-  flex: 0 0 7px;
-  background: #ef4444;
-  box-shadow: 0 0 0 3px #fee2e2;
+.request-progress-footer-copy p {
+  margin: 3px 0 0;
+  color: var(--erp-text);
+  white-space: pre-wrap;
 }
-.request-progress-rejection-dot.is-warning {
-  background: #f59e0b;
-  box-shadow: 0 0 0 3px #fef3c7;
-}
-.request-progress-rejection-meta {
-  color: #64748b;
-  font-size: 12px;
+.request-progress-footer-copy small {
+  display: block;
+  margin-top: 4px;
+  color: var(--erp-muted);
+  font-size: 11px;
   line-height: 1.4;
 }
 

@@ -6,7 +6,7 @@ import { TopBar } from '../src/components/ui/TopBar'
 import { resolveNotificationTarget } from '../src/utils/notification-target'
 import type { AuthUser } from '../src/types/auth'
 import type { NotificationRecord, SystemNotification } from '../src/types/notifications'
-import type { ApprovalHistory } from '../src/types/workflow'
+import type { ApprovalHistory, Request as RequestRecord, RequestStatus, WorkflowStep } from '../src/types/workflow'
 import '../src/index.css'
 import '../src/App.css'
 
@@ -16,6 +16,8 @@ const actor = '64b64b64b64b64b64b64b642'
 type Scenario = 'draft' | 'revision' | 'compose-save' | 'compose-submit' | 'failed-save'
 let scenario: Scenario = 'draft'
 let commentAccess = true
+let detailOverride: Partial<RequestRecord> = {}
+let historyOverride: ApprovalHistory[] | undefined
 const snapshot = { id: 'review-form', code: 'REVIEW', name: 'Review form', version: 1, settings: {}, fields: [{ key: 'reason', label: 'Review reason', type: 'TEXT', required: false, order: 1 }] }
 const record = () => ({
   id, requestNo: 'REVIEW-000001', title: 'Review save', status: scenario === 'revision' ? 'REVISION_REQUESTED' : 'DRAFT',
@@ -24,6 +26,7 @@ const record = () => ({
   formVersion: 1, workflowVersion: 1, formSnapshot: snapshot, workflowSnapshot: { steps: [] }, formData: { reason: 'Initial' },
   availableActions: { canEdit: true, canDelete: true, canSubmit: true, canComment: scenario === 'revision' && commentAccess }, definitionVersion: { status: 'CURRENT' },
   createdAt: '2026-12-21T03:00:00Z', updatedAt: '2026-12-21T03:00:00Z',
+  ...detailOverride,
 })
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(status === 200 ? { data } : data), { status, headers: { 'Content-Type': 'application/json' } })
 let finishSave: (() => void) | undefined
@@ -66,7 +69,7 @@ window.fetch = async (input, options) => {
   }
   if (denyRequest && (path === `/requests/${id}` || path === `/requests/${id}/history`)) return response({ message: 'Bạn không còn quyền truy cập phiếu.' }, 403)
   if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
-  if (path === `/requests/${id}/history`) return response(reviewComments ? history : [])
+  if (path === `/requests/${id}/history`) return response(historyOverride ?? (reviewComments ? history : []))
   if (path === `/requests/${id}/comments` && options?.method === 'POST') {
     sentComment = JSON.parse(String(options.body)).comment
     return response({ ...history[1], _id: 'comment-new', sequenceNo: 5, comment: sentComment })
@@ -187,6 +190,61 @@ async function run() {
   commentAccess = true
   results.push({ scenario: 'draft-and-observer-cannot-post-comments', passed: true })
 
+  const longReason = 'Cần kiểm tra chứng từ trước khi tiếp tục.\n' + 'Nội dung giải thích chi tiết. '.repeat(12) + 'X'.repeat(420)
+  const accountingName = 'Kế toán kiểm tra chứng từ'
+  const progressNodes: WorkflowStep[] = [
+    { stepKey: 'FIRST', name: 'Quản lý phê duyệt', type: 'APPROVAL', onNextStepKey: 'ACCOUNTING', onRejectStepKey: 'FAIL' },
+    { stepKey: 'ACCOUNTING', name: 'Kế toán kiểm tra &#10;chứng từ', type: 'APPROVAL', onNextStepKey: 'DIRECTOR', onRejectStepKey: 'FAIL' },
+    { stepKey: 'DIRECTOR', name: 'Giám đốc phê duyệt', type: 'APPROVAL', onNextStepKey: 'END' },
+    { stepKey: 'END', name: 'Hoàn tất', type: 'END', endResult: 'APPROVED' },
+    { stepKey: 'FAIL', name: 'Kết thúc', type: 'END', endResult: 'REJECTED' },
+  ]
+  async function showProgressStatus(status: RequestStatus, legacy = false) {
+    detailOverride = {
+      status, currentStepKey: status === 'REVISION_REQUESTED' ? 'FIRST' : status === 'IN_PROGRESS' ? 'ACCOUNTING' : undefined,
+      completedAt: ['APPROVED', 'REJECTED'].includes(status) ? '2026-12-23T03:00:00Z' : undefined,
+      workflowSnapshot: { id: 'workflow', code: 'REVIEW', version: 1, name: 'Quy trình', startStepKey: 'FIRST', steps: progressNodes },
+      availableActions: { canEdit: false, canSubmit: false, canResubmit: false, canApprove: false, canReject: false, canRequestRevision: false, canDelete: false, canRecreate: false, canComment: status !== 'DRAFT' },
+    }
+    const milestone = (stepKey: string, action: ApprovalHistory['action'], sequenceNo: number): ApprovalHistory => ({ ...history[0], _id: `progress-${sequenceNo}`, stepKey, action, sequenceNo, actorSnapshot: { fullName: 'Người xử lý' }, metadata: { stepName: stepKey === 'ACCOUNTING' ? 'Kế toán kiểm tra &#10;chứng từ' : 'Quản lý phê duyệt' }, comment: longReason })
+    historyOverride = legacy ? [] : [milestone('FIRST', 'APPROVED', 1), ...(status === 'IN_PROGRESS' || status === 'DRAFT' ? [] : [milestone('ACCOUNTING', status === 'APPROVED' ? 'AUTO_SKIPPED' : status, 2)])]
+    await act(async () => root.render(<RequestDetailPage key={`status-${status}-${legacy}`} requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(document.querySelector('.request-detail-form-card')))
+  }
+  const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  const resolvedColor = (color: string) => { const probe = document.createElement('span'); probe.style.color = color; document.body.append(probe); const value = getComputedStyle(probe).color; probe.remove(); return value }
+  for (const status of ['REVISION_REQUESTED', 'REJECTED', 'APPROVED', 'IN_PROGRESS', 'DRAFT'] as const) {
+    await showProgressStatus(status)
+    const badge = document.querySelector<HTMLElement>(`.request-summary-strip .status-${status.toLowerCase()}`)
+      ?? document.querySelector<HTMLElement>(`.status-${status.toLowerCase()}`)
+    check(badge, `Status ${status} must retain the shared status badge`)
+    const colorToken = status === 'REVISION_REQUESTED' ? '--erp-warning' : status === 'REJECTED' ? '--erp-danger' : status === 'APPROVED' ? '--erp-success' : status === 'IN_PROGRESS' ? '--erp-primary' : '--erp-muted'
+    check(getComputedStyle(badge).color === resolvedColor(token(colorToken)), `${status} uses the shared semantic token`)
+    const footer = document.querySelector<HTMLElement>('.request-progress-footer')
+    if (status === 'REVISION_REQUESTED' || status === 'REJECTED') {
+      const tone = status === 'REVISION_REQUESTED' ? 'warning' : 'danger'
+      check(footer?.classList.contains(`is-${tone}`), 'Decision reason uses the matching warning or danger tone')
+      check(getComputedStyle(footer).backgroundColor === resolvedColor(token(`--erp-${tone}-soft`)), 'The existing progress footer uses the shared pale semantic background')
+      check(Boolean(footer.querySelector('svg')) && footer.querySelector('p')?.textContent === longReason, 'Show a semantic icon and the complete reason')
+      check(footer.querySelector('small')?.textContent?.includes('Người xử lý') && !footer.textContent?.includes(accountingName), 'Actor/time belong to a smaller secondary line without repeating the step name')
+      check(!document.querySelector('.request-progress-header')?.textContent?.includes('23/12/2026'), 'Do not duplicate the decision timestamp above the progress steps')
+      check(footer.scrollWidth <= footer.clientWidth + 1 && getComputedStyle(footer.querySelector('p')!).whiteSpace === 'pre-wrap', 'Long words and line breaks fit inside the footer')
+      check(document.querySelector(`.request-progress-step.is-${tone} strong`)?.textContent === accountingName, 'Highlight the actual decision source, not the revision target')
+      check(!document.querySelector('.request-progress-steps')?.textContent?.includes('&#10;'), 'Decode BPMN names in the progress tracker')
+      check(document.querySelector('.request-timeline')?.textContent?.includes(accountingName), 'Use the same decoded name in history')
+    } else check(!footer, 'Active/successful/draft requests do not gain a decision alert')
+    if (status === 'REJECTED') {
+      check(!document.querySelector('.request-progress-step.is-pending, .request-progress-step.is-current'), 'Rejected requests have no waiting steps')
+      check(document.querySelector('.request-progress-step:last-child')?.classList.contains('is-danger'), 'Rejected workflow ends in red, never as a successful approval')
+    }
+    if (status === 'APPROVED') check(!document.querySelector('.request-progress-step.is-done strong[title="Kế toán kiểm tra chứng từ"]'), 'Skipped/unexecuted approval steps do not get a success check')
+    check(document.documentElement.scrollWidth <= innerWidth + 1, `No document overflow at ${innerWidth}px for ${status}`)
+  }
+  await showProgressStatus('REJECTED', true)
+  check(document.querySelector('.request-progress-footer p')?.textContent === 'Không có lý do cụ thể', 'Legacy rejected requests show a compact fallback without inventing an actor')
+  detailOverride = {}; historyOverride = undefined
+  results.push({ scenario: 'decision-progress-colors-long-reasons-legacy-history-and-xml-names', passed: true })
+
   const authUser: AuthUser = { id: actor, fullName: 'Trần Minh Hào', email: 'review@example.test', role: 'EMPLOYEE', department: 'Mua hàng', isActive: true, createdAt: '2026-01-01', updatedAt: '2026-01-01' }
   let openedNotificationPath: string | undefined
   const openNotification = (notification: SystemNotification) => { openedNotificationPath = resolveNotificationTarget(notification)?.path }
@@ -231,6 +289,21 @@ async function run() {
     }
   }
   raceNotificationRead = false
+  for (const surface of ['bell', 'center'] as const) {
+    resetNotifications()
+    notificationRows[0] = { ...notificationRows[0], type: 'APPROVAL', title: 'Bước Kế toán kiểm tra &#10;chứng từ', description: 'Đang chờ tại bước Kế toán kiểm tra &#xA;chứng từ.' }
+    await act(async () => root.render(surface === 'bell'
+      ? <TopBar key={`xml-${surface}`} user={authUser} isLoggingOut={false} onLogout={async () => undefined} onOpenMyAccount={noop} onOpenSettings={noop} canViewNotifications onOpenNotifications={noop} onOpenNotification={openNotification} onNotify={noop} searchQuery="" onSearchChange={noop} searchResults={[]} onSearchSelect={noop} isMobileSearchActive={false} onMobileSearchOpen={noop} onMobileSearchClose={noop} />
+      : <NotificationCenterPage key={`xml-${surface}`} onOpenNotification={openNotification} onNotify={noop} />))
+    if (surface === 'bell') {
+      await waitFor(() => document.querySelector('.notification-badge')?.textContent === '1')
+      await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click())
+    }
+    const selector = surface === 'bell' ? '.notification-content' : '.notification-center-copy'
+    await waitFor(() => Boolean(document.querySelector(selector)))
+    const copy = document.querySelector(selector)!.textContent!
+    check(copy.includes(accountingName) && !copy.includes('&#'), `${surface}: automatic notifications use the same decoded step names as progress and history`)
+  }
   await act(async () => root.render(<RequestDetailPage key="notification-comments-target" requestId={id} initialChatterTab="COMMENT" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('.request-comment-list')))
   await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
@@ -243,6 +316,8 @@ async function run() {
   check(!document.querySelector('.request-comment-list'), 'A notification never bypasses request permission errors')
   denyRequest = false
   results.push({ scenario: 'comment-notification-bell-center-versioned-read-deep-link-and-permission-denial', passed: true })
+  await showProgressStatus(innerWidth <= 600 ? 'REVISION_REQUESTED' : 'REJECTED')
+  window.scrollTo(0, 0)
   const target = document.getElementById('result')!
   target.dataset.result = 'passed'
   target.textContent = JSON.stringify(results, null, 2)

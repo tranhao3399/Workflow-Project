@@ -3,6 +3,7 @@ import type { ApiDataResponse } from './api-client'
 import type { CreateNotificationInput, MarkAllNotificationsReadResult, NotificationRecipientOption, NotificationRecord, NotificationSummary, SystemNotification } from '../types/notifications'
 import type { NotificationFilter, PaginatedResponse } from '../types/workflow'
 import { withQuery } from './query-params'
+import { workflowNotificationText } from '../utils/workflow-display'
 
 function relativeTime(createdAt: string): string {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000))
@@ -17,8 +18,8 @@ export function toSystemNotification(item: NotificationRecord): SystemNotificati
   return {
     id: item._id,
     type: item.type,
-    title: item.title,
-    description: item.description,
+    title: workflowNotificationText(item.type, item.title),
+    description: workflowNotificationText(item.type, item.description),
     isRead: item.isRead,
     relativeTime: relativeTime(item.lastActivityAt ?? item.createdAt),
     link: item.link,

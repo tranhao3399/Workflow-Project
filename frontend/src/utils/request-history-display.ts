@@ -1,4 +1,5 @@
 import type { ApprovalActorSnapshot, ApprovalHistory, WorkflowDefinitionSnapshot } from '../types/workflow'
+import { normalizeWorkflowText } from './workflow-display'
 
 export type RequestTimelineTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger'
 
@@ -81,10 +82,10 @@ export function resolveHistoryStepName(
 ): string | undefined {
   const metadataStepName = item.metadata?.stepName
   if (typeof metadataStepName === 'string' && metadataStepName.trim()) {
-    return metadataStepName.trim()
+    return normalizeWorkflowText(metadataStepName)
   }
   if (!item.stepKey) return undefined
-  return (
+  return normalizeWorkflowText(
     stepNamesByKey.get(item.stepKey.toUpperCase())
     ?? (item.stepKey === options.currentStepKey ? options.currentStepName : undefined)
     ?? item.stepKey

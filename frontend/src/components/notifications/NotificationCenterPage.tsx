@@ -5,6 +5,7 @@ import { createNotification, listNotificationRecipients, listNotifications, mark
 import type { NotificationRecipientOption, NotificationRecord, SystemNotification } from '../../types/notifications'
 import { useVisiblePolling } from '../../hooks/useVisiblePolling'
 import { formatDateTime } from '../../utils/formatters'
+import { workflowNotificationText } from '../../utils/workflow-display'
 import {
   emitNotificationUnreadDelta,
   emitNotificationsRefresh,
@@ -315,7 +316,7 @@ export function NotificationCenterPage({ canCreate = false, hasFullRecipientScop
         >
           <div className="notification-center-main">
             <span className="notification-kind">{notificationTypeLabel(item.type, item.data)}</span>
-            <span className="notification-center-copy"><strong>{item.title}</strong><span>{item.description}</span><time dateTime={item.lastActivityAt ?? item.createdAt}>{formatDateTime(item.lastActivityAt ?? item.createdAt, 'date-first')}</time></span>
+            <span className="notification-center-copy"><strong>{workflowNotificationText(item.type, item.title)}</strong><span>{workflowNotificationText(item.type, item.description)}</span><time dateTime={item.lastActivityAt ?? item.createdAt}>{formatDateTime(item.lastActivityAt ?? item.createdAt, 'date-first')}</time></span>
             {!item.isRead && <span className="notification-unread-marker" aria-label="Chưa đọc" />}
           </div>
           {!item.isRead && <button className="text-action-button notification-read-action" type="button" disabled={busyId === item._id} onClick={(event) => { event.stopPropagation(); void markRead(item) }}>{busyId === item._id ? 'Đang cập nhật...' : 'Đánh dấu đã đọc'}</button>}
