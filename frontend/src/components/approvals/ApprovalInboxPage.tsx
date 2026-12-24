@@ -40,12 +40,13 @@ const pendingDeadlineOptions: FilterSelectOption[] = [
 const processedStatusOptions: FilterSelectOption[] = [
   { value: '', label: 'Tất cả kết quả' },
   { value: approvalTaskStatus.approved, label: workflowStatusLabel(approvalTaskStatus.approved) },
-  { value: approvalTaskStatus.revisionRequested, label: workflowStatusLabel(approvalTaskStatus.revisionRequested) },
+  { value: approvalTaskStatus.revisionRequested, label: 'Đã yêu cầu bổ sung' },
   { value: approvalTaskStatus.rejected, label: workflowStatusLabel(approvalTaskStatus.rejected) },
+  { value: approvalTaskStatus.cancelled, label: 'Đã chuyển giao' },
 ]
 
 const allowedPageSizes = [10, 20, 50]
-const DEFAULT_SORT = 'assignedAt:desc'
+const DEFAULT_SORT = 'dueAt:asc'
 
 function isValidSort(rawSort: string | null): rawSort is string {
   if (!rawSort) return false
@@ -392,7 +393,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable className="admin-table approval-inbox-table" fixedLayout>
+          <DataTable className={`admin-table approval-inbox-table approval-inbox-table--${scope}`} fixedLayout>
             <colgroup>
               <col className="approval-col-code" />
               <col className="approval-col-title" />
@@ -400,18 +401,29 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
               <col className="approval-col-department" />
               <col className="approval-col-step" />
               <col className="approval-col-time" />
-              <col className="approval-col-status" />
+              {scope === 'processed' && <col className="approval-col-status" />}
             </colgroup>
             <thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
-            <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước</SortableTableHeader>
+            <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước phê duyệt</SortableTableHeader>
             {scope === 'processed' ? (
               <SortableTableHeader column="actedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Thời gian xử lý</SortableTableHeader>
             ) : (
               <SortableTableHeader column="dueAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Hạn xử lý</SortableTableHeader>
             )}
-            <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>{scope === 'processed' ? 'Kết quả xử lý' : 'Trạng thái'}</SortableTableHeader>
-          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={7} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
-            return <tr className="approval-inbox-row" key={task.id}><td><button className="master-code-link" type="button" onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td><td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td><td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td><td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td><td><strong>{task.stepName}</strong></td><td>{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td><td><ApprovalTaskStatusBadge status={task.status} /></td></tr>
+            {scope === 'processed' && <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Kết quả xử lý</SortableTableHeader>}
+          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 6 : 7} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
+            return <tr className="approval-inbox-row" key={task.id}>
+              <td><button className="master-code-link" type="button" onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td>
+              <td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td>
+              <td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td>
+              <td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td>
+              <td>{task.stepName}</td>
+              <td className="approval-task-time">{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td>
+              {scope === 'processed' && <td><ApprovalTaskStatusBadge
+                status={task.processingResult === 'REASSIGNED' ? 'PENDING' : task.status}
+                label={task.processingResult === 'REASSIGNED' ? 'Đã chuyển giao' : task.status === 'REVISION_REQUESTED' ? 'Đã yêu cầu bổ sung' : undefined}
+              /></td>}
+            </tr>
           })}</tbody></DataTable>
           <TablePagination currentPage={page} totalPages={totalPages} onPrevious={() => { setPage((value) => Math.max(1, value - 1)); setIsLoading(true) }} onNext={() => { setPage((value) => Math.min(totalPages, value + 1)); setIsLoading(true) }} onPageChange={(value) => { setPage(value); setIsLoading(true) }} rangeLabel={`${rangeStart}–${rangeEnd} trên ${total} phiếu`} pageSize={limit} pageSizes={[10, 20, 50]} onPageSizeChange={(value) => { setLimit(value); setPage(1); setIsLoading(true) }} />
         </>

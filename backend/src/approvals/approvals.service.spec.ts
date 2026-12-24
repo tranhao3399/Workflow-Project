@@ -567,11 +567,12 @@ describe('ApprovalsService inbox request grouping', () => {
         task: { $first: '$$ROOT' },
       },
     });
-    expect(pipeline[6]).toEqual({
+    expect(pipeline).toContainEqual({
       $match: {
-        status: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'] },
+        status: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'CANCELLED'] },
       },
     });
+    expect(pipeline).toContainEqual({ $match: { processingResult: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'REASSIGNED'] } } });
     expect(result.pagination.total).toBe(1);
     expect(result.data[0]?.stepRunNo).toBe(2);
     expect(result.data[0]?.request?.requestNo).toBe('DE_XUAT_MUA_SAM-000002');

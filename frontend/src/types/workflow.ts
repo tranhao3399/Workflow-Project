@@ -609,6 +609,7 @@ export interface ApprovalTask {
   requiredApprovals: number
   revisionRound: number
   status: ApprovalTaskStatus
+  processingResult?: 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED' | 'REASSIGNED'
   assignedAt: string
   dueAt?: string
   actedAt?: string

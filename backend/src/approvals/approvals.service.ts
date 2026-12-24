@@ -49,7 +49,8 @@ type StoredRequest = Request & { _id: Types.ObjectId };
 
 const SCOPE_STATUSES: Readonly<Record<ApprovalInboxScope, readonly ApprovalTaskStatus[]>> = {
   pending: ['PENDING'],
-  processed: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
+  // CANCELLED is included only when a matching REASSIGNED history event exists below.
+  processed: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'CANCELLED'],
   closed: ['CANCELLED', 'SKIPPED', 'EXPIRED'],
   all: ['PENDING', 'APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
 };
@@ -145,7 +146,10 @@ export class ApprovalsService {
     }
 
     const direction: 1 | -1 = query.sortOrder === 'asc' ? 1 : -1;
-    const sort: Record<string, 1 | -1> = { [query.sortBy]: direction, _id: direction };
+    // Undated tasks are lower priority than overdue/upcoming deadlines in either direction.
+    const sort: Record<string, 1 | -1> = query.sortBy === 'dueAt'
+      ? { _hasDeadline: -1, dueAt: direction, _id: direction }
+      : { [query.sortBy]: direction, _id: direction };
     const skip = (query.page - 1) * query.limit;
 
     const pipeline: PipelineStage[] = [
@@ -178,7 +182,32 @@ export class ApprovalsService {
       },
       { $replaceRoot: { newRoot: '$task' } },
       { $unset: ['_isPendingPriority', '_processedRecency'] },
+      ...(query.scope === 'processed' ? [
+        {
+          $lookup: {
+            from: 'approval_histories',
+            let: { taskId: '$_id', taskStatus: '$status' },
+            pipeline: [
+              { $match: { $expr: { $and: [
+                { $eq: ['$$taskStatus', 'CANCELLED'] },
+                { $eq: ['$taskId', '$$taskId'] },
+                { $eq: ['$action', 'REASSIGNED'] },
+                { $eq: ['$actorUserId', new Types.ObjectId(userId)] },
+              ] } } },
+              { $limit: 1 },
+              { $project: { _id: 1 } },
+            ],
+            as: '_reassignment',
+          },
+        },
+        { $set: { processingResult: { $cond: [{ $gt: [{ $size: '$_reassignment' }, 0] }, 'REASSIGNED', '$status'] } } },
+        { $unset: '_reassignment' },
+        { $match: { processingResult: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'REASSIGNED'] } } },
+      ] satisfies PipelineStage[] : []),
       { $match: postGroupMatch },
+      ...(query.sortBy === 'dueAt' ? [
+        { $set: { _hasDeadline: { $cond: [{ $ifNull: ['$dueAt', false] }, 1, 0] } } },
+      ] satisfies PipelineStage[] : []),
       {
         $facet: {
           items: [
@@ -192,7 +221,7 @@ export class ApprovalsService {
     ];
 
     const aggregated = await this.tasks.aggregate<{
-      items: StoredTask[];
+      items: Array<StoredTask & { processingResult?: 'APPROVED' | 'REJECTED' | 'REVISION_REQUESTED' | 'REASSIGNED' }>;
       totalCount: Array<{ count: number }>;
     }>(pipeline).exec();
     const items = aggregated[0]?.items ?? [];
@@ -203,10 +232,10 @@ export class ApprovalsService {
       : [];
     const requestsById = new Map(requests.map((request) => [request._id.toString(), request as StoredRequest]));
     return {
-      data: items.map((task) => this.toTaskResponse(
-        task,
-        requestsById.get(task.requestId.toString()),
-      )),
+      data: items.map((task) => ({
+        ...this.toTaskResponse(task, requestsById.get(task.requestId.toString())),
+        ...(task.processingResult ? { processingResult: task.processingResult } : {}),
+      })),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }

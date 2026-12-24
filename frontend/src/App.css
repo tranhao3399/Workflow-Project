@@ -12408,33 +12408,46 @@ td strong,
 .approval-inbox-table {
   min-width: 1080px;
 }
+.approval-inbox-table th,
+.approval-inbox-table td {
+  padding-right: 12px;
+  padding-left: 12px;
+}
 .approval-inbox-table col.approval-col-code,
 .approval-inbox-table th:nth-child(1) {
-  width: 17%;
+  width: 190px;
 }
 .approval-inbox-table col.approval-col-title,
 .approval-inbox-table th:nth-child(2) {
-  width: 18%;
+  width: auto;
 }
 .approval-inbox-table col.approval-col-requester,
 .approval-inbox-table th:nth-child(3) {
-  width: 13%;
+  width: 120px;
 }
 .approval-inbox-table col.approval-col-department,
 .approval-inbox-table th:nth-child(4) {
-  width: 10%;
+  width: 145px;
 }
 .approval-inbox-table col.approval-col-step,
 .approval-inbox-table th:nth-child(5) {
-  width: 16%;
+  width: 135px;
 }
 .approval-inbox-table col.approval-col-time,
 .approval-inbox-table th:nth-child(6) {
-  width: 13%;
+  width: 140px;
 }
 .approval-inbox-table col.approval-col-status,
 .approval-inbox-table th:nth-child(7) {
-  width: 13%;
+  width: 145px;
+}
+/* Reserve the same total width as time + result so the first five columns stay aligned. */
+.approval-inbox-table--pending col.approval-col-time,
+.approval-inbox-table--pending th:nth-child(6) {
+  width: 285px;
+}
+.approval-inbox-table .approval-task-time {
+  font-variant-numeric: tabular-nums;
 }
 .approval-inbox-table th:nth-child(1),
 .approval-inbox-table td:nth-child(1),
