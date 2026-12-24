@@ -25,7 +25,28 @@ const workflow: WorkflowDefinition = {
   formDefinitionId: formId, status: 'DRAFT', bpmnXml: defaultWorkflowBpmnXml,
   startStepKey: 'START', steps: [], createdBy: 'viewer', createdAt: timestamp, updatedAt: timestamp,
 }
-let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' | 'complex' = 'ok'
+let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' | 'complex' | 'mixed' = 'ok'
+const longDescription = 'Nội dung mô tả dài cần hiển thị đầy đủ. '.repeat(12) + '\n' + 'Chuỗikhôngcókhoảngtrắng'.repeat(30)
+const quantity = { key: 'quantity', label: 'Số lượng', type: 'NUMBER', order: 0 }
+const tableField = { key: 'items', label: 'Bảng chi tiết', type: 'TABLE', order: 0, tableConfig: { columns: [{ key: 'name', label: 'Nội dung', type: 'TEXT' }] } }
+const approvalStep = { stepKey: 'approval', name: 'Trưởng phòng phê duyệt', type: 'APPROVAL', dueInHours: 24, approvalMode: 'ANY' }
+const gateway = { stepKey: 'gateway', name: 'Kiểm tra hạn mức', type: 'CONDITION', condition: { fieldKey: 'amount', operator: 'GREATER_THAN', value: 100 }, onTrueStepKey: 'approval' }
+const mixedFormChanges = [
+  { before: { name: 'Đề nghị mua sắm thiết bị' }, after: { name: 'Đề nghị mua sắm' } },
+  { before: { fields: [] }, after: { fields: [quantity] } },
+  { before: { fields: [tableField] }, after: { fields: [] } },
+  { before: { description: 'Mô tả cũ' }, after: { description: longDescription } },
+  { before: { fields: [quantity] }, after: { fields: [{ ...quantity, validation: { min: 1 } }] } },
+  { before: { name: 'Cũ', status: 'DRAFT' }, after: { name: 'Mới', status: 'PUBLISHED' } },
+]
+const mixedWorkflowChanges = [
+  { before: { steps: [approvalStep] }, after: { steps: [{ ...approvalStep, dueInHours: 48 }] } },
+  { before: { name: 'Duyệt mua sắm thiết bị' }, after: { name: 'Duyệt mua sắm' } },
+  { before: { steps: [approvalStep] }, after: { steps: [{ ...approvalStep, dueInHours: 48, approvalMode: 'ALL' }] } },
+  { before: { steps: [gateway] }, after: { steps: [{ ...gateway, condition: { ...gateway.condition, value: 200 } }] } },
+  { before: { description: 'Mô tả cũ' }, after: { description: longDescription } },
+  { before: { steps: [gateway] }, after: { steps: [{ ...gateway, onTrueStepKey: 'other-step' }] } },
+]
 let release: (() => void) | undefined
 const queries: URL[] = []
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -50,7 +71,10 @@ window.fetch = async (input) => {
     const date = { key: 'date', label: 'Ngày đề xuất', type: 'DATE', order: 20 }
     const priority = { key: 'priority', label: 'Mức độ ưu tiên', type: 'SELECT', order: 30 }
     const items = { key: 'items', label: 'Danh sách hạng mục', type: 'TABLE', order: 40, tableConfig: { columns } }
-    const displayedRecords = mode === 'complex' ? records.map((entry, index) => index === 0 ? {
+    const displayedRecords = mode === 'mixed' ? records.map((entry, index) => ({
+      ...entry, action: `${isForm ? 'FORM' : 'WORKFLOW'}.UPDATED`, resource: { type: isForm ? 'FORM_DEFINITION' : 'WORKFLOW_DEFINITION', name },
+      changes: (isForm ? mixedFormChanges : mixedWorkflowChanges)[index], metadata: {},
+    })) : mode === 'complex' ? records.map((entry, index) => index === 0 ? {
       ...entry, action: 'FORM.UPDATED', resource: { type: 'FORM_DEFINITION', name },
       changes: {
         before: { fields: [department, date, priority, items] },
@@ -78,6 +102,50 @@ const formEditor = (isNew = false) => <FormBuilderEditorPage formDefinitionId={i
 const workflowEditor = (isNew = false) => <WorkflowBuilderEditorPage currentUserId="viewer" workflowDefinitionId={isNew ? undefined : workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage onBack={noop} onOpen={noop} onNotify={noop} />
 const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) }) }
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
+
+async function checkMixedHistory(type: DefinitionResourceType) {
+  mode = 'mixed'
+  const isForm = type === 'FORM_DEFINITION'
+  await act(async () => root.render(history('mixed-' + type, type)))
+  await settle()
+  assert(document.querySelector('.employee-activity-heading h2')?.textContent === 'Lịch sử', 'Use the same history heading as Employees')
+  const entries = [...document.querySelectorAll<HTMLElement>('.activity-log-row')]
+  assert(entries.length === 5, 'Mixed history keeps server pagination')
+  const simpleIndexes = isForm ? [0, 1, 2] : [0, 1]
+  for (const index of simpleIndexes) assert(!entries[index].querySelector('details') && entries[index].querySelector('p')?.textContent?.startsWith('Thay đổi:'), 'Simple changes must be readable without opening a table')
+  assert(entries[0].querySelector('p')?.textContent?.includes(isForm ? 'Đề nghị mua sắm thiết bị → Đề nghị mua sắm' : 'SLA: 24 giờ → 48 giờ'), 'Show both values inline, with units for SLA')
+  if (isForm) {
+    assert(entries[1].querySelector('p')?.textContent?.includes('Đã thêm trường “Số lượng”'), 'Show an added field by label')
+    assert(entries[2].querySelector('p')?.textContent?.includes('Đã xóa trường “Bảng chi tiết”'), 'Show a removed field by label')
+  }
+  const disclosures = [...document.querySelectorAll<HTMLDetailsElement>('.definition-history-details')]
+  assert(disclosures.length >= 2 && disclosures.every(detail => !detail.open && detail.querySelector('summary')?.textContent?.startsWith('Xem chi tiết (')), 'Complex changes start collapsed')
+  for (const detail of disclosures.slice(0, 2)) await act(async () => { detail.querySelector('summary')!.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+  assert(disclosures[0].open && disclosures[1].open && disclosures[0].querySelector('summary')?.textContent === 'Thu gọn chi tiết', 'Each record expands independently and updates its label')
+  for (const detail of disclosures.slice(0, 2)) {
+    const table = detail.querySelector('table')!
+    const cells = [...table.querySelectorAll('th')]
+    const totalWidth = table.getBoundingClientRect().width
+    cells.forEach((cell, index) => assert(Math.abs(cell.getBoundingClientRect().width / totalWidth - (index === 0 ? 0.2 : 0.4)) < 0.025, 'Comparison columns must use 20/40/40 widths'))
+    const scroll = detail.querySelector<HTMLElement>('.definition-history-detail-scroll')!
+    assert(scroll.scrollWidth <= scroll.clientWidth + 1, 'Comparison text must wrap without horizontal scrolling')
+    assert([...table.querySelectorAll('td')].every(cell => getComputedStyle(cell).verticalAlign === 'top'), 'Compare values from the top of each cell')
+  }
+  const descriptionEntry = entries[isForm ? 3 : 4]
+  const descriptionDetail = descriptionEntry.querySelector<HTMLDetailsElement>('details')!
+  if (!descriptionDetail.open) await act(async () => { descriptionDetail.querySelector('summary')!.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+  assert(descriptionDetail.querySelector('tbody tr td:last-child')?.textContent === longDescription, 'Long multiline descriptions must retain their full stored content')
+  for (const time of document.querySelectorAll<HTMLElement>('.activity-log-row time')) {
+    const bounds = time.getBoundingClientRect()
+    assert(/\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/.test(time.textContent ?? '') && time.scrollWidth <= time.clientWidth + 1 && bounds.right <= innerWidth, 'Display the full date and time inside the container')
+  }
+  await act(async () => { disclosures[0].querySelector('summary')!.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+  assert(!disclosures[0].open && disclosures[1].open, 'Collapsing one record must not close another')
+  await act(async () => document.querySelector<HTMLButtonElement>('.employee-activity-more button')!.click())
+  await settle()
+  assert(document.querySelectorAll('.activity-log-row').length === 6 && disclosures[1].open && !document.querySelector('.employee-activity-more'), 'Load more retains existing records and expanded details')
+  assert(document.documentElement.scrollWidth <= innerWidth, 'History must not overflow the page')
+}
 
 async function run() {
   mode = 'deferred'
@@ -131,6 +199,7 @@ async function run() {
   assert((largeEntry.querySelector('p')?.textContent?.length ?? 0) < 220, 'Show a short change summary rather than all property paths')
   assert(largeEntry.querySelector('p')?.textContent?.includes('Xóa 1 trường'), 'Summarize the actual removed field')
   await act(async () => disclosure.querySelector('summary')!.click())
+  await settle()
   const detailScroll = disclosure.querySelector<HTMLElement>('.definition-history-detail-scroll')!
   assert(disclosure.open && detailScroll.clientHeight <= 320 && detailScroll.scrollHeight > detailScroll.clientHeight, 'Expanded detail uses a bounded scroll area')
   const detailRows = [...disclosure.querySelectorAll('tbody tr')]
@@ -138,6 +207,8 @@ async function run() {
   assert(detailRows.some(row => row.textContent?.includes('Trường “Mức độ ưu tiên”') && row.textContent.includes('Đã xóa')), 'Use the field label for the deletion')
   await act(async () => disclosure.querySelector('summary')!.click())
   assert(!disclosure.open && largeEntry.getBoundingClientRect().height < 200, 'Collapse restores the compact history row')
+  await checkMixedHistory('FORM_DEFINITION')
+  await checkMixedHistory('WORKFLOW_DEFINITION')
   mode = 'ok'
 
   await act(async () => root.render(formEditor()))
@@ -163,8 +234,13 @@ async function run() {
   assert(!document.querySelector('.definition-history-section'), 'Do not request history before a workflow has an ID')
   await act(async () => root.render(<div />))
   if (screenshotView === 'changes') mode = 'complex'
-  await act(async () => root.render(screenshotView === 'changes' ? history('screenshot-changes') : screenshotView === 'workflow' ? workflowEditor() : formEditor()))
+  if (screenshotView?.startsWith('history-')) mode = 'mixed'
+  await act(async () => root.render(screenshotView?.startsWith('history-') ? history('screenshot-mixed', screenshotView === 'history-workflow' ? 'WORKFLOW_DEFINITION' : 'FORM_DEFINITION') : screenshotView === 'changes' ? history('screenshot-changes') : screenshotView === 'workflow' ? workflowEditor() : formEditor()))
   await settle()
+  if (screenshotView?.startsWith('history-')) {
+    const detail = document.querySelector<HTMLDetailsElement>('.definition-history-details')!
+    await act(async () => { detail.querySelector('summary')!.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+  }
   await act(async () => { await document.fonts.ready; await new Promise((resolve) => setTimeout(resolve, 80)) })
   assert(document.documentElement.scrollWidth <= window.innerWidth, 'History must fit the editor width')
   assert(document.querySelectorAll('.definition-history-section .activity-log-row').length === 5, 'Final editor screenshot must contain loaded history')

@@ -30,6 +30,9 @@ try {
   for (const scenario of [
     { view: 'form', size: '1440,2600', output },
     { view: 'workflow', size: '1440,1800', output: join(dirname(output), 'definition-history-workflow.png') },
+    { view: 'history-form', size: '1366,768', output: join(dirname(output), 'definition-history-mixed-form.png') },
+    { view: 'history-workflow', size: '1920,1080', output: join(dirname(output), 'definition-history-mixed-workflow.png') },
+    { view: 'history-form', size: '500,900', output: join(dirname(output), 'definition-history-small.png') },
     { view: 'group', size: '1440,1600', output: join(dirname(output), 'form-group-detail.png') },
     { view: 'review-fixes', size: '1440,1200', output: join(dirname(output), 'review-fixes.png') },
     { view: 'notification-audit', size: '1440,1200', output: join(dirname(output), 'notification-audit.png') },

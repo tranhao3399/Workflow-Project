@@ -96,7 +96,7 @@ function formatDepartmentOptionLabel(option: ManagedDepartmentOption): string {
   return `${'\u00A0\u00A0'.repeat(option.depth)}↳ ${option.name}`
 }
 
-function formatCurrentAssignees(item: RequestSummary): { primary: string; secondary?: string; title?: string } {
+function formatCurrentAssignees(item: RequestSummary): { primary: string; title?: string } {
   if (item.status === 'IN_PROGRESS' && item.currentApprovers?.length) {
     const names = item.currentApprovers
     if (names.length <= 2) {
@@ -110,7 +110,6 @@ function formatCurrentAssignees(item: RequestSummary): { primary: string; second
   if (item.status === 'REVISION_REQUESTED') {
     return {
       primary: item.requesterSnapshot.fullName,
-      secondary: 'Chờ người gửi bổ sung',
     }
   }
   return { primary: '—' }
@@ -465,7 +464,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     </td>
                     <td title={assignees.title}>
                       <strong>{assignees.primary}</strong>
-                      {assignees.secondary && <small className="request-form-version">{assignees.secondary}</small>}
                     </td>
                   </tr>
                 )

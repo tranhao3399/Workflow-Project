@@ -20,6 +20,29 @@ const event = (stepKey: string, action: ApprovalHistory['action'], sequenceNo: n
 const firstApproval = event('FIRST', 'APPROVED', 1)
 
 describe('request progress presentation', () => {
+  it.each([
+    { actual: ['SPECIAL'], operator: 'IN', expected: ['SPECIAL'], matches: true },
+    { actual: ['OTHER', 'SPECIAL'], operator: 'IN', expected: ['SPECIAL'], matches: true },
+    { actual: ['OTHER'], operator: 'IN', expected: ['SPECIAL'], matches: false },
+    { actual: ['SPECIAL'], operator: 'EQUALS', expected: ['SPECIAL'], matches: true },
+    { actual: ['SPECIAL'], operator: 'NOT_EQUALS', expected: ['SPECIAL'], matches: false },
+    { actual: 10, operator: 'GREATER_THAN', expected: '2', matches: false },
+    { actual: 'b', operator: 'GREATER_THAN', expected: 'a', matches: true },
+    { actual: null, operator: 'EQUALS', expected: null, matches: true },
+  ] as const)('matches backend condition semantics for $actual $operator $expected', ({ actual, operator, expected, matches }) => {
+    const steps: WorkflowStep[] = [
+      { ...approvals[0], onNextStepKey: 'BRANCH' },
+      { stepKey: 'BRANCH', name: 'Branch', type: 'CONDITION', condition: { source: 'FORM_FIELD', fieldKey: 'choice', operator, value: expected }, onTrueStepKey: 'YES', onFalseStepKey: 'NO' },
+      { stepKey: 'YES', name: 'Yes branch', type: 'APPROVAL', onNextStepKey: 'END' },
+      { stepKey: 'NO', name: 'No branch', type: 'APPROVAL', onNextStepKey: 'END' },
+      approvals[3],
+    ]
+    const request = { ...record('IN_PROGRESS', 'FIRST', steps), formData: { choice: actual } }
+    const progress = buildWorkflowProgressSteps(request, [])
+    expect(progress.some((step) => step.key === (matches ? 'YES' : 'NO'))).toBe(true)
+    expect(progress.some((step) => step.key === (matches ? 'NO' : 'YES'))).toBe(false)
+  })
+
   it('keeps completed steps and marks the actual revision source amber when routing returns to an earlier step', () => {
     const progress = buildWorkflowProgressSteps(record('REVISION_REQUESTED', 'FIRST'), [firstApproval, event('ACCOUNTING', 'REVISION_REQUESTED', 2)])
     expect(progress.find((step) => step.key === 'FIRST')?.state).toBe('done')

@@ -149,7 +149,8 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       try {
         nextTask = await getApprovalTask(contextualTaskId)
       } catch (error) {
-        if (!(error instanceof ApiError && error.status === 404)) throw error
+        // Task context is optional; successful request/history reads remain authoritative.
+        if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) throw error
       }
     }
     return { nextRequest, nextHistory, nextTask }
@@ -693,6 +694,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
           <DynamicFormRenderer
             ref={rendererRef}
             formSnapshot={composeFormSnapshot}
+            hasLeadingContent
             initialValues={composeContext.formData}
             systemAutoFillValues={composeContext.systemAutoFillValues}
             mode="edit"
@@ -933,6 +935,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         <DynamicFormRenderer
           ref={rendererRef}
           formSnapshot={detailFormSnapshot}
+          hasLeadingContent={editable}
           initialValues={request.formData}
           systemAutoFillValues={request.systemAutoFillValues ?? {
             REQUEST_CODE: request.requestNo,

@@ -1,12 +1,13 @@
-import { act } from 'react'
+import { act, createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { RequestDetailPage } from '../src/components/requests/RequestDetailPage'
+import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/components/dynamic-form'
 import { NotificationCenterPage } from '../src/components/notifications/NotificationCenterPage'
 import { TopBar } from '../src/components/ui/TopBar'
 import { resolveNotificationTarget } from '../src/utils/notification-target'
 import type { AuthUser } from '../src/types/auth'
 import type { NotificationRecord, SystemNotification } from '../src/types/notifications'
-import type { ApprovalHistory, Request as RequestRecord, RequestStatus, WorkflowStep } from '../src/types/workflow'
+import type { ApprovalHistory, FormDefinitionSnapshot, Request as RequestRecord, RequestStatus, WorkflowStep } from '../src/types/workflow'
 import '../src/index.css'
 import '../src/App.css'
 
@@ -18,6 +19,7 @@ let scenario: Scenario = 'draft'
 let commentAccess = true
 let detailOverride: Partial<RequestRecord> = {}
 let historyOverride: ApprovalHistory[] | undefined
+let composeSnapshotOverride: FormDefinitionSnapshot | undefined
 const snapshot = { id: 'review-form', code: 'REVIEW', name: 'Review form', version: 1, settings: {}, fields: [{ key: 'reason', label: 'Review reason', type: 'TEXT', required: false, order: 1 }] }
 const record = () => ({
   id, requestNo: 'REVIEW-000001', title: 'Review save', status: scenario === 'revision' ? 'REVISION_REQUESTED' : 'DRAFT',
@@ -36,6 +38,7 @@ let dirty = false
 let reviewComments = false
 let sentComment: string | undefined
 let denyRequest = false
+let taskReadStatus = 403
 let raceNotificationRead = false
 let lastReadPayload: { isRead: boolean; commentCount?: number } | undefined
 let notificationRows: NotificationRecord[] = []
@@ -68,7 +71,8 @@ window.fetch = async (input, options) => {
     return response(notificationRows[0])
   }
   if (denyRequest && (path === `/requests/${id}` || path === `/requests/${id}/history`)) return response({ message: 'Bạn không còn quyền truy cập phiếu.' }, 403)
-  if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
+  if (path.startsWith('/approvals/tasks/')) return response({ message: 'Không thể truy cập tác vụ.' }, taskReadStatus)
+  if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: composeSnapshotOverride ?? snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
   if (path === `/requests/${id}/history`) return response(historyOverride ?? (reviewComments ? history : []))
   if (path === `/requests/${id}/comments` && options?.method === 'POST') {
     sentComment = JSON.parse(String(options.body)).comment
@@ -103,6 +107,40 @@ async function edit(value: string) {
 }
 async function run() {
   const results: unknown[] = []
+  const dividerSnapshot: FormDefinitionSnapshot = { ...snapshot, fields: [
+    { key: 'hidden', label: 'Hidden data', type: 'TEXT', required: false, order: 1, visibilityCondition: { fieldKey: 'control', operator: 'EQUALS', value: 'show' } },
+    { key: 'first', label: 'First section', type: 'SECTION', required: false, order: 2 },
+    { key: 'control', label: 'Visible data', type: 'TEXT', required: false, order: 3 },
+    { key: 'next', label: 'Next section', type: 'SECTION', required: false, order: 4 },
+    { key: 'empty', label: 'Empty section', type: 'SECTION', required: false, order: 5 },
+    { key: 'amount', label: 'Amount', type: 'NUMBER', required: false, order: 6 },
+  ] }
+  for (const status of ['DRAFT', 'REVISION_REQUESTED', 'IN_PROGRESS', 'APPROVED', 'REJECTED', 'CANCELLED', 'VOIDED'] as RequestStatus[]) {
+    const editable = status === 'DRAFT' || status === 'REVISION_REQUESTED'
+    scenario = status === 'REVISION_REQUESTED' ? 'revision' : 'draft'
+    detailOverride = { status, formSnapshot: dividerSnapshot, formData: { control: 'hide', amount: 10 }, availableActions: { canEdit: editable, canDelete: false, canSubmit: false, canComment: false } }
+    await act(async () => root.render(<RequestDetailPage key={`divider-${status}`} requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
+    const first = document.querySelector<HTMLElement>('[data-dynamic-field="first"]')!
+    const next = document.querySelector<HTMLElement>('[data-dynamic-field="next"]')!
+    const empty = document.querySelector<HTMLElement>('[data-dynamic-field="empty"]')!
+    check((getComputedStyle(first).borderTopWidth !== '0px') === editable, 'First divider must respect the actual Title input for ' + status)
+    check(getComputedStyle(next).borderTopWidth !== '0px' && getComputedStyle(empty).borderTopWidth === '0px', 'Only populated sections need separators for ' + status)
+    check(!document.querySelector('[data-dynamic-field="hidden"]'), 'Hidden data must not affect section separators for ' + status)
+    check(Boolean(first.parentElement?.querySelector('input')) === editable, 'Divider styling must preserve input versus read-only rendering for ' + status)
+    if (!editable) {
+      const header = document.querySelector('.request-sheet-header')!
+      check(getComputedStyle(first).paddingTop === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'No redundant section gap after the header for ' + status)
+    }
+    results.push({ scenario: 'request-section-dividers', status, editable, passed: true })
+  }
+  detailOverride = {}
+  composeSnapshotOverride = dividerSnapshot
+  await act(async () => root.render(<RequestDetailPage key="divider-compose" composeFormId="review-form" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+  await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
+  check(getComputedStyle(document.querySelector('[data-dynamic-field="first"]')!).borderTopWidth !== '0px', 'Creating a request must keep the divider after the Title input')
+  results.push({ scenario: 'compose-section-divider-after-title', passed: true })
+  composeSnapshotOverride = undefined
   for (const next of ['draft', 'revision', 'compose-save', 'compose-submit', 'failed-save'] as Scenario[]) {
     scenario = next
     finishSave = undefined
@@ -189,6 +227,73 @@ async function run() {
   scenario = 'revision'
   commentAccess = true
   results.push({ scenario: 'draft-and-observer-cannot-post-comments', passed: true })
+
+  const dateRenderer = createRef<DynamicFormRendererHandle>()
+  const dateSource = { id: 'date-validation', code: 'DATES', version: 1, name: 'Dates', settings: {}, fields: [{ key: 'date', label: 'Ngày đề xuất', type: 'DATE' as const, required: true, order: 1 }] }
+  const dateInput = () => document.querySelector<HTMLInputElement>('.date-picker-text')!
+  async function typeDate(value: string) {
+    await act(async () => {
+      const input = dateInput()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  async function commitDate() { await act(async () => { dateInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) }) }
+  async function validateDates(mode?: 'draft') {
+    let valid = false
+    await act(async () => { valid = dateRenderer.current!.validate({ mode, focus: false }).valid })
+    return valid
+  }
+  await act(async () => root.render(<DynamicFormRenderer key="date-draft-validation" ref={dateRenderer} formSnapshot={dateSource} initialValues={{ date: '2026-12-20' }} mode="edit" />))
+  await waitFor(() => Boolean(dateInput()))
+  await typeDate('31/02/2026')
+  check(!await validateDates() && !await validateDates('draft'), 'An invalid date draft blocks both submit and saving, even before blur')
+  await commitDate()
+  check(dateInput().value === '31/02/2026' && !await validateDates(), 'Keep the invalid typed text visible and blocked after Enter')
+  await typeDate('20/12/2026'); await commitDate()
+  check(await validateDates() && dateRenderer.current!.getValues().date === '2026-12-20', 'Correcting back to the same stored date clears input errors without a data change')
+  await typeDate('21/12/2026'); await commitDate()
+  check(await validateDates() && dateRenderer.current!.getValues().date === '2026-12-21', 'A valid replacement commits the date actually shown')
+  await typeDate(''); await commitDate()
+  check(!await validateDates() && await validateDates('draft'), 'Required dates remain required on submit while drafts may leave them empty')
+  const tableSource = { ...dateSource, id: 'table-date-validation', fields: [{ key: 'rows', label: 'Lịch', type: 'TABLE' as const, required: false, order: 1, tableConfig: { minRows: 0, maxRows: 5, allowAddRows: true, allowRemoveRows: true, columns: [{ key: 'date', label: 'Ngày', type: 'DATE' as const, order: 1, required: false }] } }] }
+  await act(async () => root.render(<DynamicFormRenderer key="table-date-validation" ref={dateRenderer} formSnapshot={tableSource} initialValues={{ rows: [{ date: '2026-12-20' }] }} mode="edit" />))
+  await waitFor(() => Boolean(dateInput()))
+  await typeDate('31/02/2026'); await commitDate()
+  check(!await validateDates(), 'Invalid date drafts in table cells block form validation')
+  let tableErrorPath = false
+  await act(async () => { tableErrorPath = dateRenderer.current!.validate({ focus: false }).errors.some((error) => error.fieldKey === 'rows.0.date') })
+  check(tableErrorPath, 'Table input errors retain the exact row/column path')
+  await act(async () => document.querySelector<HTMLButtonElement>('.dynamic-table-action button')!.click())
+  check(await validateDates(), 'Removing an invalid row removes its input error')
+  const optionalDate = { ...dateSource, id: 'optional-date', fields: [{ ...dateSource.fields[0], required: false }] }
+  await act(async () => root.render(<DynamicFormRenderer key="date-schema-changes" ref={dateRenderer} formSnapshot={optionalDate} initialValues={{ date: '2026-12-20' }} mode="preview" />))
+  await typeDate('31/02/2026'); await commitDate()
+  check(!await validateDates(), 'Optional dates must still reject nonempty invalid input in preview')
+  const textSource = { ...optionalDate, fields: [{ ...optionalDate.fields[0], type: 'TEXT' as const }] }
+  await act(async () => root.render(<DynamicFormRenderer key="date-schema-changes" ref={dateRenderer} formSnapshot={textSource} initialValues={{ date: '2026-12-20' }} mode="preview" />))
+  check(await validateDates(), 'Changing a preview field from date to text cannot retain a stale date-input error')
+  const conditionalDate = { ...dateSource, id: 'conditional-date', fields: [
+    { key: 'show', label: 'Hiển thị ngày', type: 'BOOLEAN' as const, required: false, order: 1 },
+    { ...dateSource.fields[0], order: 2, visibilityCondition: { fieldKey: 'show', operator: 'EQUALS' as const, value: true } },
+  ] }
+  await act(async () => root.render(<DynamicFormRenderer key="date-visibility" ref={dateRenderer} formSnapshot={conditionalDate} initialValues={{ show: true, date: '2026-12-20' }} mode="edit" />))
+  await typeDate('31/02/2026'); await commitDate()
+  check(!await validateDates(), 'Visible invalid dates block submission')
+  await act(async () => document.querySelector<HTMLInputElement>('.dynamic-boolean-control input')!.click())
+  check(!dateInput() && await validateDates(), 'Hidden date fields do not leave invisible validation blockers')
+  results.push({ scenario: 'date-draft-validation-standard-and-table-cells', passed: true })
+
+  for (const status of [403, 404]) {
+    taskReadStatus = status
+    detailOverride = { status: 'APPROVED', availableActions: { canEdit: false, canComment: true, canSubmit: false, canResubmit: false, canApprove: false, canReject: false, canRequestRevision: false, canDelete: false, canRecreate: false } }
+    await act(async () => root.render(<RequestDetailPage key={`optional-task-${status}`} requestId={id} taskId="64b64b64b64b64b64b64b643" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(document.querySelector('.request-detail-form-card')))
+    check(!document.querySelector('.permission-denied-state'), 'An inaccessible optional task cannot override valid request/history reads')
+    check(![...document.querySelectorAll('button:not(.breadcrumb-link)')].some((button) => ['Phê duyệt', 'Từ chối'].includes(button.textContent?.trim() ?? '')), 'Task fallback never enables approval decisions')
+  }
+  detailOverride = {}
+  results.push({ scenario: 'optional-task-403-404-retains-read-only-request-access', passed: true })
 
   const longReason = 'Cần kiểm tra chứng từ trước khi tiếp tục.\n' + 'Nội dung giải thích chi tiết. '.repeat(12) + 'X'.repeat(420)
   const accountingName = 'Kế toán kiểm tra chứng từ'

@@ -22,6 +22,7 @@ import {
 } from '../../services/files.service'
 import type {
   DynamicFormValidationResult,
+  DynamicFormValidationError,
   FileMetadata,
   FormDefinition,
   FormDefinitionSnapshot,
@@ -47,6 +48,7 @@ import {
 } from '../../utils/dynamic-form'
 import { autoFillFieldPlaceholder, defaultFieldPlaceholder, isSystemRequestField } from '../../utils/form-builder'
 import { evaluateFormCalculations } from '../../utils/form-calculation'
+import { formSectionDividerKeys } from '../../utils/form-section-dividers'
 import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
 import { FilePreviewDialog } from '../ui/FilePreviewDialog'
@@ -71,6 +73,8 @@ export interface DynamicFormRendererProps {
   initialValues?: Record<string, unknown>
   systemAutoFillValues?: Partial<Record<FormAutoFillSource, unknown>>
   mode: DynamicFormMode
+  /** Visible content between the surrounding sheet header and this renderer. */
+  hasLeadingContent?: boolean
   requestId?: string
   allowFileDelete?: boolean
   isLoading?: boolean
@@ -95,12 +99,20 @@ const emptyValues: Record<string, unknown> = {}
 const emptySystemAutoFillValues: Partial<Record<FormAutoFillSource, unknown>> = {}
 const emptyTouched: Record<string, boolean> = {}
 
+function mergeInputErrors(validation: DynamicFormValidationResult, inputErrors: DynamicFormValidationError[]): DynamicFormValidationResult {
+  if (!inputErrors.length) return validation
+  const paths = new Set(inputErrors.map((error) => error.fieldKey))
+  const errors = [...validation.errors.filter((error) => !paths.has(error.fieldKey)), ...inputErrors]
+  return { valid: false, errors }
+}
+
 export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, DynamicFormRendererProps>(function DynamicFormRenderer({
   formDefinition,
   formSnapshot,
   initialValues = emptyValues,
   systemAutoFillValues = emptySystemAutoFillValues,
   mode,
+  hasLeadingContent = false,
   requestId,
   allowFileDelete = false,
   isLoading = false,
@@ -134,6 +146,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   )
   const [valueState, setValueState] = useState<ValueState>(() => ({ sourceKey, values: seededValues }))
   const [touchedState, setTouchedState] = useState<TouchedState>(() => ({ sourceKey, fields: {} }))
+  const [inputErrorState, setInputErrorState] = useState<{ sourceKey: string; errors: Record<string, string> }>(() => ({ sourceKey, errors: {} }))
   const [pendingFiles, setPendingFiles] = useState<Record<string, File>>({})
   const values = valueState.sourceKey === sourceKey ? valueState.values : seededValues
   const fileOperations = useRef(new Map<symbol, { sourceKey: string; fieldKey: string }>())
@@ -172,10 +185,21 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     }
     return normalized
   }, [displayValues, fields])
-  const validation = useMemo(() => validateDynamicFormData(fields, normalizedValues), [fields, normalizedValues])
+  const inputErrors = useMemo<DynamicFormValidationError[]>(() => {
+    if (inputErrorState.sourceKey !== sourceKey || mode === 'readonly') return []
+    return Object.entries(inputErrorState.errors).flatMap(([fieldKey, message]) => {
+      const [root, rowIndex, columnKey] = fieldKey.split('.')
+      const field = fields.find((item) => item.key === root)
+      if (!field || visibility.get(root) === false) return []
+      if (field.type !== 'DATE' && field.type !== 'TABLE') return []
+      if (field.type === 'TABLE' && (!tableRows(displayValues[root])[Number(rowIndex)] || !field.tableConfig?.columns.some((column) => column.key === columnKey && column.type === 'DATE'))) return []
+      return [{ fieldKey, code: 'DATE_INPUT_INVALID', message }]
+    })
+  }, [displayValues, fields, inputErrorState, mode, sourceKey, visibility])
+  const validation = useMemo(() => mergeInputErrors(validateDynamicFormData(fields, normalizedValues), inputErrors), [fields, inputErrors, normalizedValues])
   const draftValidation = useMemo(
-    () => validateDynamicFormData(fields, normalizedValues, { mode: 'draft' }),
-    [fields, normalizedValues],
+    () => mergeInputErrors(validateDynamicFormData(fields, normalizedValues, { mode: 'draft' }), inputErrors),
+    [fields, inputErrors, normalizedValues],
   )
   const interactive = mode !== 'readonly'
 
@@ -221,6 +245,21 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
       Object.entries(touched).filter(([key]) => key !== prefix && !key.startsWith(`${prefix}.`)),
     )
     setTouchedState({ sourceKey, fields: remaining })
+    setInputErrorState((current) => ({ sourceKey, errors: current.sourceKey === sourceKey
+      ? Object.fromEntries(Object.entries(current.errors).filter(([key]) => key !== prefix && !key.startsWith(`${prefix}.`)))
+      : {} }))
+  }
+
+  function reportInputError(fieldKey: string, message?: string) {
+    if (latestValueState.current.sourceKey !== sourceKey) return
+    setInputErrorState((current) => {
+      const previous = current.sourceKey === sourceKey ? current.errors : {}
+      if (previous[fieldKey] === message) return current
+      const errors = { ...previous }
+      if (message) errors[fieldKey] = message
+      else delete errors[fieldKey]
+      return { sourceKey, errors }
+    })
   }
 
   function stagePendingFile(tempId: string, file: File) {
@@ -278,17 +317,20 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   if (loadError) return <DynamicFormError message={loadError} onRetry={onRetry} />
   if (!source || fields.length === 0) return <DynamicFormEmpty />
 
+  const hasIntroduction = Boolean(formDefinition?.description || source.settings.instructions)
+  const visibleFields = fields.filter((field) => visibility.get(field.key) !== false)
+  const sectionDividers = formSectionDividerKeys(visibleFields, hasLeadingContent || hasIntroduction)
+
   return (
     <section className={`dynamic-form-renderer dynamic-form-${mode}`} aria-label={source.name}>
-      {(formDefinition?.description || source.settings.instructions) && (
+      {hasIntroduction && (
         <header className="dynamic-form-introduction">
           {formDefinition?.description && <p>{formDefinition.description}</p>}
           {source.settings.instructions && <p>{source.settings.instructions}</p>}
         </header>
       )}
       <div className="dynamic-form-grid">
-        {fields.map((field) => {
-          if (visibility.get(field.key) === false) return null
+        {visibleFields.map((field) => {
           const error = !interactive
             ? undefined
             : field.type === 'TABLE'
@@ -306,7 +348,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
           if (field.type === 'SECTION') {
             return (
               <section
-                className="dynamic-form-section"
+                className={`dynamic-form-section${sectionDividers.has(field.key) ? '' : ' without-divider'}`}
                 data-dynamic-field={field.key}
                 key={field.key}
                 style={{ gridColumn: '1 / -1' }}
@@ -379,6 +421,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
                     errorId={error ? `${field.key}-error` : undefined}
                     onChange={(value) => updateValue(field.key, value)}
                     onBlur={() => touch(field.key)}
+                    onInputError={(suffix, message) => reportInputError(`${field.key}${suffix}`, message)}
                     onTouchCell={(rowIndex, columnKey) => touch(`${field.key}.${rowIndex}.${columnKey}`)}
                     onRemoveTableRow={() => clearTouchedPrefix(field.key)}
                     onStagePendingFile={stagePendingFile}
@@ -408,6 +451,7 @@ interface EditableFieldProps {
   errorId?: string
   onChange: (value: unknown) => void
   onBlur: () => void
+  onInputError: (suffix: string, message?: string) => void
   onTouchCell: (rowIndex: number, columnKey: string) => void
   onRemoveTableRow: () => void
   onStagePendingFile: (tempId: string, file: File) => void
@@ -429,6 +473,7 @@ function EditableField({
   errorId,
   onChange,
   onBlur,
+  onInputError,
   onTouchCell,
   onRemoveTableRow,
   onStagePendingFile,
@@ -480,7 +525,7 @@ function EditableField({
     return <LocalizedNumberInput ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} value={value} locked={locked} onChange={onChange} onBlur={onBlur} />
   }
   if (field.type === 'DATE') {
-    return <DatePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue); onBlur() }} onBlur={onBlur} />
+    return <DatePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue); onBlur() }} onBlur={onBlur} onInputError={(message) => onInputError('', message)} />
   }
   if (field.type === 'DATETIME') {
     return <DateTimePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} />
@@ -510,6 +555,7 @@ function EditableField({
         errorId={errorId}
         onChange={onChange}
         onTouchCell={onTouchCell}
+        onInputError={onInputError}
         onRemoveRow={onRemoveTableRow}
       />
     )
@@ -541,6 +587,7 @@ function EditableTableField({
   onChange,
   onTouchCell,
   onRemoveRow,
+  onInputError,
 }: {
   field: FormField
   value: unknown
@@ -550,6 +597,7 @@ function EditableTableField({
   onChange: (value: unknown) => void
   onTouchCell: (rowIndex: number, columnKey: string) => void
   onRemoveRow: () => void
+  onInputError: (suffix: string, message?: string) => void
 }) {
   const config = field.tableConfig
   if (!config) return <p className="dynamic-form-error">Cấu hình bảng không hợp lệ.</p>
@@ -583,7 +631,7 @@ function EditableTableField({
         isNumericTableColumn(column) ? 'is-numeric' : '',
         cellHasError ? 'has-cell-error' : '',
       ].filter(Boolean).join(' ') || undefined
-      return <td key={column.key} className={cellClass}><TableCell column={column} mode={mode} value={row[column.key]} invalid={cellHasError} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={() => { if (!isFormulaColumn) onTouchCell(rowIndex, column.key) }} /></td>
+      return <td key={column.key} className={cellClass}><TableCell column={column} mode={mode} value={row[column.key]} invalid={cellHasError} onChange={(cellValue) => updateCell(rowIndex, column.key, cellValue)} onBlur={() => { if (!isFormulaColumn) onTouchCell(rowIndex, column.key) }} onInputError={(message) => onInputError(`.${rowIndex}.${column.key}`, message)} /></td>
     })}{config.allowRemoveRows && <td className="dynamic-table-action"><button type="button" className="text-action-button is-danger" disabled={isRemoveLocked} title={isRemoveLocked ? `Bảng yêu cầu tối thiểu ${effectiveMinRows} dòng` : undefined} onClick={() => removeRow(rowIndex)}>Xóa</button></td>}</tr>)}</tbody></table></div>
     {rows.length === 0 && <p className="dynamic-table-empty">Chưa có dòng dữ liệu.</p>}
     {config.allowAddRows && <button type="button" className="secondary-button dynamic-table-add" disabled={rows.length >= config.maxRows} onClick={addRow}>+ Thêm dòng</button>}
@@ -598,6 +646,7 @@ function TableCell({
   invalid = false,
   onChange,
   onBlur,
+  onInputError,
 }: {
   column: NonNullable<FormField['tableConfig']>['columns'][number]
   mode: DynamicFormMode
@@ -605,13 +654,14 @@ function TableCell({
   invalid?: boolean
   onChange: (value: unknown) => void
   onBlur: () => void
+  onInputError: (message?: string) => void
 }) {
   const label = column.label
   const isFormulaColumn = Boolean(column.formula?.trim())
   const placeholder = isFormulaColumn ? (mode === 'preview' ? 'Tự động tính' : '') : defaultFieldPlaceholder(column.type)
   if (column.type === 'CURRENCY') return <CurrencyInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
   if (column.type === 'NUMBER') return <LocalizedNumberInput ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={value} locked={isFormulaColumn} onChange={onChange} onBlur={onBlur} />
-  if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} />
+  if (column.type === 'DATE') return <DatePicker ariaLabel={label} ariaInvalid={invalid} placeholder={placeholder} value={stringValue(value) || undefined} onChange={(nextValue) => { onChange(nextValue); onBlur() }} onBlur={onBlur} onInputError={onInputError} />
   if (column.type === 'SELECT') return <FilterSelect menuPortal menuPlacement="auto" ariaLabel={label} value={stringValue(value)} placeholder={placeholder || 'Chọn một giá trị'} options={(column.options ?? []).filter((option) => option.isActive !== false).toSorted((left, right) => left.order - right.order).map((option) => ({ value: option.value, label: option.label }))} invalid={invalid} onChange={(nextValue) => { onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />
   if (column.type === 'BOOLEAN') return <label className="dynamic-table-boolean"><input aria-label={label} type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} onBlur={onBlur} /><span>{value === true ? 'Có' : 'Không'}</span></label>
   return <input aria-label={label} aria-invalid={invalid} type="text" value={stringValue(value)} placeholder={placeholder} minLength={column.validation?.minLength} maxLength={column.validation?.maxLength} onChange={(event) => onChange(event.target.value)} onBlur={onBlur} />

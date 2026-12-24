@@ -29,19 +29,32 @@ function conditionResult(
       : condition.source === 'APPROVAL_OUTCOME' && condition.fieldKey === 'decision'
         ? approvalOutcome
         : undefined
-  if (actual === undefined || actual === null) return undefined
+  if (actual === undefined) return undefined
   const target = condition.value
-  if (condition.operator === 'EQUALS') return actual === target
-  if (condition.operator === 'NOT_EQUALS') return actual !== target
-  if (condition.operator === 'IN' && Array.isArray(target)) return target.includes(actual)
-  const left = typeof actual === 'number' ? actual : Number(actual)
-  const right = typeof target === 'number' ? target : Number(target)
-  if (!Number.isFinite(left) || !Number.isFinite(right)) return undefined
+  if (condition.operator === 'EQUALS') return equalConditionValues(actual, target)
+  if (condition.operator === 'NOT_EQUALS') return !equalConditionValues(actual, target)
+  if (condition.operator === 'IN') {
+    if (!Array.isArray(target)) return undefined
+    return (Array.isArray(actual) ? actual : [actual]).some((value) => target.some((candidate) => equalConditionValues(value, candidate)))
+  }
+  // Match backend comparisons: do not coerce strings, booleans or null into numbers.
+  if ((typeof actual !== 'number' && typeof actual !== 'string') || typeof target !== typeof actual) return false
+  const left = actual as number | string
+  const right = target as number | string
+  if (typeof left === 'number' && (!Number.isFinite(left) || !Number.isFinite(right))) return false
   if (condition.operator === 'GREATER_THAN') return left > right
   if (condition.operator === 'GREATER_THAN_OR_EQUALS') return left >= right
   if (condition.operator === 'LESS_THAN') return left < right
   if (condition.operator === 'LESS_THAN_OR_EQUALS') return left <= right
   return undefined
+}
+
+function equalConditionValues(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((value, index) => equalConditionValues(value, right[index]))
+  }
+  return left === right && (left === null || ['string', 'boolean'].includes(typeof left) || (typeof left === 'number' && Number.isFinite(left)))
 }
 
 /** Presentation of recorded progress; this does not execute or modify workflow routing. */

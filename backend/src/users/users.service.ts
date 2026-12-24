@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import * as bcrypt from 'bcrypt';
 import { type ClientSession, type Connection, Model, PipelineStage, Types } from 'mongoose';
-import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
+import { createWithSession, queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { requireNoPendingApprovals } from '../common/authorization/approval-work-guard.js';
 import { CreateManagedUserDto } from './dto/create-managed-user.dto.js';
 import { UpdateManagedUserDto } from './dto/update-managed-user.dto.js';
@@ -113,10 +113,10 @@ export class UsersService {
     @Optional() @InjectConnection() private readonly connection?: Connection,
   ) {}
 
-  async findByEmailForAuth(email: string): Promise<UserDocument | null> {
-    return this.userModel
+  async findByEmailForAuth(email: string, session?: ClientSession): Promise<UserDocument | null> {
+    return queryWithSession(this.userModel
       .findOne({ email: email.toLowerCase() })
-      .select('+passwordHash')
+      .select('+passwordHash'), session)
       .exec();
   }
 
@@ -395,21 +395,27 @@ export class UsersService {
 
   async createManagedAccount(request: RequestWithContext, input: CreateManagedUserDto): Promise<SafeUser> {
     assertPasswordMeetsPolicy(input.temporaryPassword, this.settingsService?.getCached().security);
-    const roleReferences = await this.resolveRoleReferences(input.roleIds);
-    const employee = input.employeeId ? await this.employeeModel.findById(input.employeeId).exec() : null;
+    const passwordHash = await bcrypt.hash(input.temporaryPassword, 12);
+    const saved = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', (session) =>
+      this.createManagedAccountInTransaction(request, input, passwordHash, session));
+    return this.buildSafeUser(saved.user, saved.roles, await this.loadProfile(saved.user));
+  }
+
+  private async createManagedAccountInTransaction(request: RequestWithContext, input: CreateManagedUserDto, passwordHash: string, session?: ClientSession) {
+    const roleReferences = await this.resolveRoleReferences(input.roleIds, session);
+    const employee = input.employeeId ? await queryWithSession(this.employeeModel.findById(input.employeeId), session).exec() : null;
     if (input.employeeId) this.assertEmployeeCanLink(employee);
-    if (employee && await this.userModel.exists({ employeeId: employee._id })) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
+    if (employee && await queryWithSession(this.userModel.exists({ employeeId: employee._id }), session)) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
     const email = input.email.toLowerCase();
-    if (await this.findByEmailForAuth(email)) {
+    if (await this.findByEmailForAuth(email, session)) {
       throw new ConflictException({
         message: 'Email đã được sử dụng.',
         code: 'EMAIL_ALREADY_EXISTS',
         field: 'email',
       });
     }
-    const passwordHash = await bcrypt.hash(input.temporaryPassword, 12);
     try {
-      const user = await this.userModel.create({
+      const user = await createWithSession(this.userModel, {
         ...(employee ? { displayName: employee.fullName, employeeId: employee._id } : {}),
         email,
         passwordHash,
@@ -417,20 +423,20 @@ export class UsersService {
         isActive: input.isActive,
         createdBy: request.user?.id,
         updatedBy: request.user?.id,
-      });
+      }, session);
       if (employee) await this.auditLogService.record(request, {
         action: 'EMPLOYEE.USER_LINKED',
         outcome: AuditOutcome.SUCCESS,
         resource: { type: 'EMPLOYEE', id: employee._id.toString(), code: employee.employeeCode },
         changes: { after: { userId: user._id.toString(), employeeId: employee._id.toString() } },
-      });
+      }, session);
       await this.auditLogService.record(request, {
         action: 'USER.CREATED',
         outcome: AuditOutcome.SUCCESS,
         resource: { type: 'USER', id: user._id.toString(), code: user.email },
         changes: { after: { email: user.email, roles: roleReferences.roles.map((role) => role.key), roleIds: user.roleIds.map((roleId) => roleId.toString()), isActive: user.isActive, ...(employee ? { employeeId: employee._id.toString() } : {}) } },
-      });
-      return this.buildSafeUser(user, roleReferences.roles, await this.loadProfile(user));
+      }, session);
+      return { user, roles: roleReferences.roles };
     } catch (error) {
       if (isMongoDuplicateKeyError(error) && typeof error.keyPattern?.email !== 'undefined') {
         throw new ConflictException({

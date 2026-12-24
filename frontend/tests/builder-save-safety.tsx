@@ -22,6 +22,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const tableFormatOnly = new URLSearchParams(location.search).get('scenario') === 'table-format'
 const inspectorScrollOnly = new URLSearchParams(location.search).get('scenario') === 'properties-scroll'
 const builderUiOnly = new URLSearchParams(location.search).get('scenario') === 'builder-ui'
+const sectionDividersOnly = new URLSearchParams(location.search).get('scenario') === 'section-dividers'
 const formId = '507f1f77bcf86cd799439011'
 const workflowId = '507f1f77bcf86cd799439012'
 const timestamp = '2026-12-20T03:00:00Z'
@@ -370,7 +371,73 @@ async function checkRequestPreview() {
   return [{ scenario: 'request-preview-no-fabricated-history-no-api-writes-comment-send-disabled' }]
 }
 
+async function checkSectionDividers() {
+  const originalFields = form.fields
+  const section = (key: string, order: number): FormField => ({ key, label: key, type: 'SECTION', required: false, order })
+  const fields: FormField[] = [section('First section', 1), { ...section('name', 2), type: 'TEXT' }, section('Next section', 3), section('Empty section', 4), { ...section('amount', 5), type: 'NUMBER' }]
+  const design = async (key: string) => {
+    await act(async () => root.render(<FormBuilderEditorPage key={key} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
+    await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
+    await settle()
+  }
+  const hasDivider = (key: string) => {
+    const element = document.querySelector<HTMLElement>(`[data-dynamic-field="${key}"]`)!
+    check(Boolean(element), 'Expected visible section: ' + key)
+    return getComputedStyle(element).borderTopWidth !== '0px'
+  }
+  try {
+    form.fields = fields
+    await design('section-first')
+    let cards = document.querySelectorAll('.form-builder-canvas-field')
+    check(!cards[0].querySelector('.form-builder-mock-section'), 'Canvas must not duplicate the sheet header divider')
+    check(cards[2].querySelector('.form-builder-mock-section') && !cards[3].querySelector('.form-builder-mock-section'), 'Canvas separates populated sections without stacking dividers on empty sections')
+    form.fields = [fields[1], fields[0], ...fields.slice(2)].map((field, index) => ({ ...field, order: index + 1 }))
+    await design('data-first')
+    cards = document.querySelectorAll('.form-builder-canvas-field')
+    check(cards[1].querySelector('.form-builder-mock-section'), 'Moving data before a section must preserve its divider')
+
+    const condition = { fieldKey: 'control', operator: 'EQUALS' as const, value: 'show' }
+    const previewForm: FormDefinition = { ...form, fields: [
+      { ...section('Hidden section', 1), visibilityCondition: condition },
+      { ...section('Hidden data', 2), type: 'TEXT', visibilityCondition: condition },
+      section('First visible', 3),
+      { ...section('control', 4), type: 'TEXT', defaultValue: 'hide' },
+      section('Next visible', 5), section('Empty visible', 6),
+      { ...section('amount', 7), type: 'NUMBER' },
+    ] }
+    await act(async () => root.render(<FormBuilderRequestPreview key="section-preview" formDefinition={previewForm} createdAt={timestamp} />))
+    await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="First visible"]')))
+    check(!hasDivider('First visible') && hasDivider('Next visible') && !hasDivider('Empty visible'), 'Preview must base dividers on actual visible content')
+    const first = document.querySelector<HTMLElement>('[data-dynamic-field="First visible"]')!
+    const header = document.querySelector('.form-preview-sheet-header')!
+    check(getComputedStyle(first).paddingTop === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'Suppressing a divider must also remove its padding without leaving a blank row')
+    const control = document.querySelector<HTMLInputElement>('[data-dynamic-field="control"] input')!
+    for (const value of ['show', 'hide']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value)
+        control.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      check(hasDivider('First visible') === (value === 'show'), 'Divider must react when preceding data becomes visible or hidden')
+      if (value === 'show') check(!hasDivider('Hidden section'), 'A newly visible first section must also reuse the header divider')
+    }
+    await act(async () => root.render(<FormBuilderRequestPreview key="section-instructions" formDefinition={{ ...form, fields, settings: { ...form.settings, instructions: 'Please complete the fields.' } }} createdAt={timestamp} />))
+    check(hasDivider('First section'), 'Visible form instructions before a section must retain its divider')
+    check(document.documentElement.scrollWidth <= innerWidth, 'Section layout must not introduce page overflow')
+    form.fields = fields
+    await design('section-divider-screenshot')
+    return [{ scenario: 'canvas-preview-visible-content-section-dividers', viewport: `${innerWidth}x${innerHeight}`, passed: true }]
+  } finally {
+    form.fields = originalFields
+  }
+}
+
 async function run() {
+  if (sectionDividersOnly) {
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify(await checkSectionDividers())
+    result.dataset.result = 'passed'
+    return
+  }
   if (builderUiOnly) {
     const result = document.getElementById('result')!
     result.textContent = JSON.stringify(await checkBuilderUi())

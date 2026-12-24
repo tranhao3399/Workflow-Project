@@ -1541,7 +1541,7 @@ td strong {
 .advanced-filter-fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(0, min(100%, var(--catalog-filter-width))));
-  align-items: end;
+  align-items: start;
   gap: 12px;
 }
 .advanced-filter-fields > label {
@@ -7548,6 +7548,11 @@ td strong,
   font-size: 16px;
   font-weight: 750;
   line-height: 1.35;
+}
+
+.dynamic-form-section.without-divider {
+  padding-top: 0;
+  border-top: 0;
 }
 .dynamic-form-section p {
   margin: 4px 0 0;
@@ -18424,10 +18429,10 @@ label.role-permission-button-item:hover {
   min-width: 0;
 }
 .definition-history-summary {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.definition-history-content > strong {
+  overflow-wrap: anywhere;
 }
 .definition-history-details {
   margin-top: 8px;
@@ -18461,7 +18466,7 @@ label.role-permission-button-item:hover {
 }
 .definition-history-detail-scroll th,
 .definition-history-detail-scroll td {
-  padding: 8px 10px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--erp-border);
   line-height: 1.5;
   text-align: left;
@@ -18475,8 +18480,11 @@ label.role-permission-button-item:hover {
   z-index: 1;
   background: var(--erp-surface-subtle);
 }
-.definition-history-detail-scroll th:first-child {
-  width: 44%;
+.definition-history-detail-scroll col {
+  width: 40%;
+}
+.definition-history-detail-scroll col:first-child {
+  width: 20%;
 }
 .definition-history-detail-scroll tbody tr:last-child td {
   border-bottom: 0;

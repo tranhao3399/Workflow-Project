@@ -309,18 +309,20 @@ export class RolesService implements OnModuleInit {
   }
 
   async remove(request: RequestWithContext, id: string): Promise<void> {
-    const current = await this.model.findById(id).exec();
-    if (!current) throw new NotFoundException('Không tìm thấy vai trò.');
-    if (await this.assignedUserCount(current as StoredRole) > 0) {
-      throw new ConflictException('Không thể xóa vai trò đang được gán cho tài khoản.');
-    }
-    if (current.isSystem) throw new ConflictException('Không thể xóa vai trò hệ thống.');
-    await this.model.deleteOne({ _id: current._id }).exec();
-    await this.record(request, 'ROLE.DELETED', current, this.snapshot(current), undefined);
+    await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', async (session) => {
+      const current = await queryWithSession(this.model.findById(id), session).exec();
+      if (!current) throw new NotFoundException('Không tìm thấy vai trò.');
+      if (await this.assignedUserCount(current as StoredRole, session) > 0) {
+        throw new ConflictException('Không thể xóa vai trò đang được gán cho tài khoản.');
+      }
+      if (current.isSystem) throw new ConflictException('Không thể xóa vai trò hệ thống.');
+      await queryWithSession(this.model.deleteOne({ _id: current._id }), session).exec();
+      await this.record(request, 'ROLE.DELETED', current, this.snapshot(current), undefined, session);
+    });
   }
 
-  private async assignedUserCount(role: StoredRole): Promise<number> {
-    return this.users.countDocuments({ roleIds: role._id }).exec();
+  private async assignedUserCount(role: StoredRole, session?: ClientSession): Promise<number> {
+    return queryWithSession(this.users.countDocuments({ roleIds: role._id }), session).exec();
   }
 
   private async ensureNotLastAdminRole(): Promise<void> {

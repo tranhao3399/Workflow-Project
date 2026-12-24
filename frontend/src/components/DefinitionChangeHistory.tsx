@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../services/api-client'
 import { getDefinitionActivity, type DefinitionActivity, type DefinitionResourceType } from '../services/definition-activity.service'
 import { formatAuditSentence } from '../utils/audit-display'
-import { definitionChangeDisplay } from '../utils/definition-change-display'
+import { definitionHistoryPresentation } from '../utils/definition-change-display'
 import { formatDateTime } from '../utils/formatters'
 import { SurfaceCard } from './ui/SurfaceCard'
 
@@ -60,34 +60,44 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
     }
   }
 
-  return <section className="employee-activity-section definition-history-section" aria-label="Lịch sử thay đổi">
-    <div className="employee-activity-heading"><div><h2>Lịch sử thay đổi</h2></div></div>
+  return <section className="employee-activity-section definition-history-section" aria-label="Lịch sử">
+    <div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div>
     <SurfaceCard className="employee-activity-card">
-      {items.length > 0 && <div className="employee-activity-list">{items.map((log) => {
-        const { rows, summary } = definitionChangeDisplay(log)
-        return <article className="activity-log-row" key={log._id}>
-          <div className="definition-history-content">
-            <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
-            {summary && <p className="definition-history-summary">Thay đổi: {summary}</p>}
-            {rows.length > 0 && <details className="definition-history-details">
-              <summary>Xem chi tiết ({rows.length} thay đổi)</summary>
-              <div className="definition-history-detail-scroll" role="region" aria-label="Chi tiết thay đổi" tabIndex={0}>
-                <table aria-label="Bảng so sánh thay đổi">
-                  <thead><tr><th scope="col">Nội dung</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
-                  <tbody>{rows.map(row => <tr key={row.id}><td>{row.label}</td><td>{row.before}</td><td>{row.after}</td></tr>)}</tbody>
-                </table>
-              </div>
-            </details>}
-          </div>
-          <time dateTime={log.occurredAt}>{formatDateTime(log.occurredAt, 'date-first')}</time>
-        </article>
-      })}</div>}
+      {items.length > 0 && <div className="employee-activity-list">{items.map((log) => (
+        <DefinitionHistoryEntry key={`${source}:${log._id}`} log={log} resourceName={resourceName} currentUserId={currentUserId} />
+      ))}</div>}
       {isLoading && items.length === 0 && <p className="employee-activity-empty" role="status">Đang tải lịch sử thay đổi...</p>}
       {!isLoading && !error && items.length === 0 && <p className="employee-activity-empty">Chưa có lịch sử thay đổi của {resourceType === 'FORM_DEFINITION' ? 'biểu mẫu' : 'quy trình'} này.</p>}
       {error && <p className="employee-activity-empty" role="alert">{error === 'forbidden' ? 'Bạn không có quyền xem lịch sử thay đổi.' : 'Không thể tải lịch sử thay đổi. Vui lòng thử lại.'}</p>}
       {error === 'load'
-        ? <div className="employee-activity-more"><button className="secondary-button compact-button" type="button" disabled={isLoading} onClick={() => page === 0 ? setRetry((value) => value + 1) : void loadMore()}>Thử lại</button></div>
-        : !error && page < totalPages && <div className="employee-activity-more"><button className="secondary-button compact-button" type="button" disabled={isLoading} onClick={() => void loadMore()}>{isLoading ? 'Đang tải...' : 'Xem thêm'}</button></div>}
+        ? <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoading} onClick={() => page === 0 ? setRetry((value) => value + 1) : void loadMore()}>Thử lại</button></div>
+        : !error && page < totalPages && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoading} onClick={() => void loadMore()}>{isLoading ? 'Đang tải...' : 'Xem thêm'}</button></div>}
     </SurfaceCard>
   </section>
+}
+
+function DefinitionHistoryEntry({ log, resourceName, currentUserId }: {
+  log: DefinitionActivity
+  resourceName: string
+  currentUserId?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const { rows, summary, inlineChange } = definitionHistoryPresentation(log)
+  return <article className="activity-log-row">
+    <div className="definition-history-content">
+      <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
+      {(inlineChange || summary) && <p className="definition-history-summary">Thay đổi: {inlineChange || summary}</p>}
+      {!inlineChange && rows.length > 0 && <details className="definition-history-details" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary>{expanded ? 'Thu gọn chi tiết' : `Xem chi tiết (${rows.length} thay đổi)`}</summary>
+        <div className="definition-history-detail-scroll" role="region" aria-label="Chi tiết thay đổi" tabIndex={0}>
+          <table aria-label="Bảng so sánh thay đổi">
+            <colgroup><col /><col /><col /></colgroup>
+            <thead><tr><th scope="col">Nội dung</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
+            <tbody>{rows.map(row => <tr key={row.id}><td>{row.label}</td><td>{row.before}</td><td>{row.after}</td></tr>)}</tbody>
+          </table>
+        </div>
+      </details>}
+    </div>
+    <time dateTime={log.occurredAt}>{formatDateTime(log.occurredAt, 'date-first')}</time>
+  </article>
 }

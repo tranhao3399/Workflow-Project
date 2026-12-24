@@ -43,6 +43,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ApiError } from '../../services/api-client';
+import { formSectionDividerKeys } from '../../utils/form-section-dividers';
 import {
   cloneFormDefinition,
   createFormDefinition,
@@ -383,6 +384,10 @@ export function FormBuilderEditorPage({
     selectedIndex === null ? null : (draft.fields[selectedIndex] ?? null);
   const fieldRows = useMemo(
     () => computeFieldRows(draft.fields),
+    [draft.fields],
+  );
+  const sectionDividers = useMemo(
+    () => formSectionDividerKeys(draft.fields),
     [draft.fields],
   );
 
@@ -2489,7 +2494,7 @@ export function FormBuilderEditorPage({
                                 </span>
                               </span>
 
-                              <CanvasFieldPreview field={field} />
+                              <CanvasFieldPreview field={field} showSectionDivider={sectionDividers.has(field.key)} />
                             </div>
 
                             {fieldHasIssue && (
@@ -2707,7 +2712,7 @@ function canvasPreviewPlaceholder(field: FormField): string {
   }
 }
 
-function CanvasFieldPreview({ field }: { field: FormField }) {
+function CanvasFieldPreview({ field, showSectionDivider }: { field: FormField; showSectionDivider: boolean }) {
   const isFormulaLocked = Boolean(field.formula?.trim());
   const isReadonlyLocked = Boolean(field.autoFill?.readOnly || isFormulaLocked);
   const placeholder = canvasPreviewPlaceholder(field);
@@ -2720,7 +2725,7 @@ function CanvasFieldPreview({ field }: { field: FormField }) {
 
   switch (field.type) {
     case 'SECTION':
-      return <span className="form-builder-mock-section" aria-hidden="true" />;
+      return showSectionDivider ? <span className="form-builder-mock-section" aria-hidden="true" /> : null;
     case 'TEXT':
       return (
         <span className={mockInputClass} aria-hidden="true">

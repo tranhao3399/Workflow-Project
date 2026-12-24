@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { definitionChangeDisplay } from '../src/utils/definition-change-display'
+import { definitionChangeDisplay, definitionHistoryPresentation } from '../src/utils/definition-change-display'
 
 const field = (key: string, label: string, order: number) => ({ key, label, order, type: 'TEXT', required: false })
 
@@ -66,5 +66,94 @@ describe('definition history comparisons', () => {
     const result = definitionChangeDisplay({ changes: { before, after } })
     expect(result.rows).toEqual([])
     expect(JSON.stringify({ before, after })).toBe(serialized)
+  })
+})
+
+describe('Form and Workflow history presentation', () => {
+  it('shows a single short name or status change inline with both values', () => {
+    const name = { changes: { before: { name: 'Đề nghị mua sắm thiết bị' }, after: { name: 'Đề nghị mua sắm' } } }
+    expect(definitionHistoryPresentation(name).inlineChange).toBe('Tên: Đề nghị mua sắm thiết bị → Đề nghị mua sắm')
+    expect(definitionHistoryPresentation(name).rows).toEqual(definitionChangeDisplay(name).rows)
+    expect(definitionHistoryPresentation({ changes: { before: { status: 'DRAFT' }, after: { status: 'PUBLISHED' } } }).inlineChange).toBe('Trạng thái: Nháp → Đã phát hành')
+  })
+
+  it('shows one added or removed field inline without losing its identifying label', () => {
+    const quantity = field('quantity', 'Số lượng', 0)
+    expect(definitionHistoryPresentation({ changes: { before: { fields: [] }, after: { fields: [quantity] } } }).inlineChange).toBe('Đã thêm trường “Số lượng”')
+    const table = { ...field('items', 'Bảng chi tiết', 0), type: 'TABLE' }
+    expect(definitionHistoryPresentation({ changes: { before: { fields: [table] }, after: { fields: [] } } }).inlineChange).toBe('Đã xóa trường “Bảng chi tiết”')
+  })
+
+  it('shows an isolated SLA update inline with its step and hours', () => {
+    const step = { stepKey: 'approval', name: 'Trưởng phòng duyệt', type: 'APPROVAL', dueInHours: 24 }
+    const result = definitionHistoryPresentation({ changes: { before: { steps: [step] }, after: { steps: [{ ...step, dueInHours: 48 }] } } })
+    expect(result.inlineChange).toBe('Bước “Trưởng phòng duyệt” / SLA: 24 giờ → 48 giờ')
+    expect(result.rows[0]).toMatchObject({ before: '24', after: '48' })
+  })
+
+  it('keeps descriptions, multiline content and long values in expandable comparisons', () => {
+    const comparisons = [
+      { before: { description: 'Mô tả cũ' }, after: { description: '' } },
+      { before: { name: 'Cũ' }, after: { name: 'Dòng thứ nhất\nDòng thứ hai' } },
+      { before: { name: 'Cũ' }, after: { name: 'Dài'.repeat(80) } },
+    ]
+    for (const changes of comparisons) {
+      const result = definitionHistoryPresentation({ changes })
+      expect(result.inlineChange).toBeUndefined()
+      expect(result.rows).toEqual(definitionChangeDisplay({ changes }).rows)
+    }
+  })
+
+  it('keeps multiple scalar edits and multiple field additions in comparisons', () => {
+    for (const changes of [
+      { before: { name: 'Cũ', status: 'DRAFT' }, after: { name: 'Mới', status: 'PUBLISHED' } },
+      { before: { fields: [] }, after: { fields: [field('a', 'A', 0), field('b', 'B', 1)] } },
+    ]) {
+      const result = definitionHistoryPresentation({ changes })
+      expect(result.rows).toHaveLength(2)
+      expect(result.inlineChange).toBeUndefined()
+    }
+  })
+
+  it('keeps even a single nested field or visibility configuration change in a comparison', () => {
+    const original = { ...field('name', 'Nội dung', 0), validation: { minLength: 1 }, visibilityCondition: { fieldKey: 'type', operator: 'EQUALS', value: 'A' } }
+    for (const updated of [
+      { ...original, validation: { minLength: 2 } },
+      { ...original, visibilityCondition: { ...original.visibilityCondition, value: 'B' } },
+    ]) {
+      const result = definitionHistoryPresentation({ changes: { before: { fields: [original] }, after: { fields: [updated] } } })
+      expect(result.rows).toHaveLength(1)
+      expect(result.inlineChange).toBeUndefined()
+    }
+  })
+
+  it('keeps workflow assignees, gateway conditions and routing in comparisons', () => {
+    const approval = { stepKey: 'approval', name: 'Duyệt', type: 'APPROVAL', assigneeRule: { type: 'ROLE', roleCode: 'MANAGER' } }
+    const gateway = { stepKey: 'gateway', name: 'Kiểm tra hạn mức', type: 'CONDITION', condition: { fieldKey: 'total', operator: 'GREATER_THAN', value: 100 }, onTrueStepKey: 'approval' }
+    for (const [before, after] of [
+      [approval, { ...approval, assigneeRule: { ...approval.assigneeRule, roleCode: 'DIRECTOR' } }],
+      [gateway, { ...gateway, condition: { ...gateway.condition, value: 200 } }],
+      [gateway, { ...gateway, onTrueStepKey: 'other' }],
+    ]) {
+      const changes = { before: { steps: [before] }, after: { steps: [after] } }
+      const result = definitionHistoryPresentation({ changes })
+      expect(result.rows.length).toBeGreaterThan(0)
+      expect(result.inlineChange).toBeUndefined()
+      expect(result.rows).toEqual(definitionChangeDisplay({ changes }).rows)
+    }
+  })
+
+  it('retains snapshots, reference names and legacy metadata without changing audit rows', () => {
+    const input = { changes: { before: { groupId: 'old' }, after: { groupId: 'new' }, references: {
+      before: { groupId: { id: 'old', type: 'FORM_GROUP', name: 'Nhóm cũ', code: 'OLD' } },
+      after: { groupId: { id: 'new', type: 'FORM_GROUP', name: 'Nhóm mới', code: 'NEW' } },
+    } } }
+    const snapshot = JSON.stringify(input)
+    expect(definitionHistoryPresentation(input).inlineChange).toBe('Nhóm biểu mẫu: Nhóm cũ (OLD) → Nhóm mới (NEW)')
+    expect(JSON.stringify(input)).toBe(snapshot)
+    const legacy = { changes: { before: { name: 'Cũ' }, after: { name: 'Mới' } }, metadata: { changedGraph: true } }
+    expect(definitionHistoryPresentation(legacy).inlineChange).toBeUndefined()
+    expect(definitionHistoryPresentation(legacy).rows).toEqual(definitionChangeDisplay(legacy).rows)
+    expect(definitionHistoryPresentation({}).rows).toEqual([])
   })
 })

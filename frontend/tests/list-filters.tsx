@@ -88,6 +88,50 @@ async function enter(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+async function assertDateFilterValidation(dates: HTMLInputElement[]) {
+  const from = dates[0]
+  const to = dates[1]
+  check(from && to, 'Keep both date filters available')
+  await settle()
+  check(!document.querySelector('.loading-state'), 'Finish loading before editing the date filters')
+  const previousRequests = queries.length
+  // Focusing another field commits the previous date on blur, even without edits.
+  await act(async () => { from.focus(); to.focus(); to.blur() })
+  await settle()
+  check(!document.querySelector('.loading-state'), 'Unchanged date blur must not leave an empty list loading')
+  check(queries.length === previousRequests, 'Do not refetch for an unchanged date')
+
+  const labels = [...document.querySelectorAll<HTMLElement>('.advanced-filter-panel.open .advanced-filter-fields > label')]
+  const before = labels.map((label) => label.getBoundingClientRect().top)
+  for (const [invalid, message] of [
+    ['31/02/2026', 'định dạng'],
+    ['31/12/2025', 'ngày bắt đầu'],
+  ]) {
+    await enter(to, invalid)
+    await act(async () => to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await settle()
+    const error = to.closest('.date-picker-field')!.querySelector<HTMLElement>('[role="alert"]')!
+    check(error?.textContent?.includes(message), 'Keep the expected date validation message')
+    const after = labels.map((label) => label.getBoundingClientRect().top)
+    for (let i = 0; i < labels.length; i += 1) {
+      for (let j = i + 1; j < labels.length; j += 1) {
+        if (Math.abs(before[i] - before[j]) <= 1) {
+          check(Math.abs(after[i] - after[j]) <= 1, 'Validation errors must not misalign fields on the same row')
+        }
+      }
+    }
+    check(error.getBoundingClientRect().top >= to.getBoundingClientRect().bottom, 'Show date errors beneath their input')
+    check(!document.querySelector('.loading-state'), 'An invalid draft must not leave the list loading')
+    check(queries.length === previousRequests, 'Do not apply invalid draft dates to the request filters')
+  }
+  await enter(to, '31/12/2026')
+  await act(async () => to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  await settle()
+  check(!to.closest('.date-picker-field')!.querySelector('[role="alert"]'), 'Clear the date error when restoring the applied value')
+  check(!document.querySelector('.loading-state') && queries.length === previousRequests, 'Restoring the applied date must not start a redundant load')
+  await act(async () => to.blur())
+}
+
 function assertToolbar() {
   const clear = clearButton()!
   check(clear && clear.previousElementSibling?.classList.contains('catalog-refresh-button'), 'Place clear directly after refresh')
@@ -139,6 +183,9 @@ async function run() {
       await settle()
       applied += 1
       check(badgeCount() === applied, `Count ${applied} dropdown/date conditions accurately, got ${badgeCount()}`)
+    }
+    if (['approvals', 'requests', 'monitoring'].includes(scenario.name)) {
+      await assertDateFilterValidation(dates)
     }
     assertToolbar()
     const panel = document.querySelector<HTMLElement>('.advanced-filter-panel')!

@@ -142,3 +142,30 @@ export function definitionChangeDisplay(input: { changes?: AuditChangesDisplay; 
   }
   return { rows, summary: summary.join(' · ') }
 }
+
+/** Presentation for the Form/Workflow history only; audit comparison rows stay intact. */
+export function definitionHistoryPresentation(input: { changes?: AuditChangesDisplay; metadata?: Record<string, unknown> }): {
+  rows: DefinitionChangeRow[]
+  summary: string
+  inlineChange?: string
+} {
+  const display = definitionChangeDisplay(input)
+  if (display.rows.length !== 1) return display
+  const [row] = display.rows
+  if ([row.label, row.before, row.after].some(value => value.length > 120 || /[\r\n]/.test(value))) return display
+
+  const path = row.id.slice(0, row.id.lastIndexOf(':'))
+  let inlineChange: string | undefined
+  if (row.entity === 'Trường' && (row.kind === 'added' || row.kind === 'removed') && path.startsWith('fields.')) {
+    inlineChange = `Đã ${row.kind === 'added' ? 'thêm' : 'xóa'} ${row.label.replace(/^Trường /, 'trường ')}`
+  } else if (/^steps\.\d+\.(dueInHours|dueHours)$/.test(path) && [row.before, row.after].every(value => value === '—' || /^\d+(?:[.,]\d+)?$/.test(value))) {
+    const hours = (value: string) => value === '—' ? value : `${value} giờ`
+    inlineChange = `${row.label.slice(0, row.label.lastIndexOf(' / ') + 3)}SLA: ${hours(row.before)} → ${hours(row.after)}`
+  } else if (['name', 'code', 'status', 'isActive', 'version', 'groupId', 'formDefinitionId'].includes(path)) {
+    const isScalar = (value: unknown) => value == null || ['string', 'number', 'boolean'].includes(typeof value)
+    if (isScalar(input.changes?.before?.[path]) && isScalar(input.changes?.after?.[path])) {
+      inlineChange = `${row.label}: ${row.before} → ${row.after}`
+    }
+  }
+  return inlineChange && inlineChange.length <= 280 ? { ...display, inlineChange } : display
+}

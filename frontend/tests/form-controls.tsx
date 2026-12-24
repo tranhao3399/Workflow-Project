@@ -111,7 +111,7 @@ async function formulas() {
 }
 
 let longHistory = false
-window.fetch = async () => new Response(JSON.stringify({ data: [{ _id: 'history-row', occurredAt: '2026-12-22T08:00:00Z', action: 'FORM.UPDATED', actor: {}, resource: { type: 'FORM_DEFINITION', name: 'Mua sắm' }, outcome: 'SUCCESS', changes: { before: { name: 'Tên cũ' }, after: { name: 'Tên mới', ...(longHistory ? { description: longName.repeat(30) } : {}) } } }], pagination: { page: 1, totalPages: 1, total: 1, limit: 5 } }), { headers: { 'Content-Type': 'application/json' } })
+window.fetch = async () => new Response(JSON.stringify({ data: [{ _id: 'history-row', occurredAt: '2026-12-22T08:00:00Z', action: 'FORM.UPDATED', actor: {}, resource: { type: 'FORM_DEFINITION', name: 'Mua sắm' }, outcome: 'SUCCESS', changes: { before: { description: 'Mô tả cũ' }, after: { description: longHistory ? longName.repeat(30) : 'Mô tả mới' } } }], pagination: { page: 1, totalPages: 1, total: 1, limit: 5 } }), { headers: { 'Content-Type': 'application/json' } })
 async function historyTable() {
   for (const long of [false, true]) {
     longHistory = long
