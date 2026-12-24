@@ -23,6 +23,7 @@ import httpRequest from 'supertest';
 import { WorkspaceModulesService } from '../src/workspace-modules/workspace-modules.service.js';
 import { AssigneeResolverService } from '../src/workflow-runtime/assignee-resolver.service.js';
 import { AppModule } from '../src/app.module.js';
+import { MailService } from '../src/mail/mail.service.js';
 import { ApprovalHistory } from '../src/approvals/schemas/approval-history.schema.js';
 import { ApprovalTask } from '../src/approvals/schemas/approval-task.schema.js';
 import { ApprovalsService } from '../src/approvals/approvals.service.js';
@@ -198,6 +199,81 @@ describe('Workflow business integration', () => {
     await requestsService.addComment(requestContext(fixture.requester, [], 'POST', '/comments'), fixture.requesterUserId, submitted.requestId, 'Đã gửi bổ sung.', []);
     expect((await model<Notification>(Notification.name).findOne({ recipientUserId: fixture.approverUserId, type: 'COMMENT' }))?.data?.commentCount).toBe(2);
     expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ requestId: submitted.requestId, status: 'PENDING', revisionRound: 1 })).toBe(1);
+  });
+
+  it('combines resubmission and assignment once per recipient and round without modifying older approval or comment notifications', async () => {
+    const fixture = await seedPublishedFixture();
+    const mail = moduleRef.get(MailService, { strict: false });
+    const enabled = vi.spyOn(mail, 'isRequestNotificationEmailEnabled').mockReturnValue(true);
+    const send = vi.spyOn(mail, 'sendRequestNotification').mockResolvedValue(true);
+    try {
+      const submitted = await createSubmittedRequest(fixture);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await model<Notification>(Notification.name).updateOne({ recipientUserId: fixture.approverUserId, type: 'APPROVAL' }, { $set: { isRead: true } });
+      const original = await model<Notification>(Notification.name).findOne({ recipientUserId: fixture.approverUserId, type: 'APPROVAL' }).lean();
+      let currentTaskId = submitted.taskId;
+      for (let round = 1; round <= 2; round++) {
+        const emailsBeforeRevision = send.mock.calls.length;
+        await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'), fixture.approverUserId, currentTaskId, 'Bổ sung chứng từ', APPROVAL_PERMISSIONS);
+        await vi.waitFor(() => expect(send.mock.calls.length).toBe(emailsBeforeRevision + 1));
+        await requestsService.addComment(requestContext(fixture.requester, [], 'POST', '/comments'), fixture.requesterUserId, submitted.requestId, `Bình luận thực sự ${round}`, []);
+        const commentsBefore = await model<Notification>(Notification.name).find({ recipientUserId: fixture.approverUserId, type: 'COMMENT' }).lean();
+        const emailsBefore = send.mock.calls.length;
+        await requestsService.resubmit(requestContext(fixture.requester, [], 'POST', '/resubmit'), fixture.requesterUserId, submitted.requestId, []);
+        await vi.waitFor(() => expect(send.mock.calls.length).toBe(emailsBefore + 1));
+        const task = await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: submitted.requestId, status: 'PENDING' }).lean();
+        currentTaskId = task!._id.toString();
+        const notifications = await model<Notification>(Notification.name).find({ recipientUserId: fixture.approverUserId, 'data.revisionRound': round }).lean();
+        expect(notifications).toHaveLength(1);
+        expect(notifications[0]).toMatchObject({ type: 'APPROVAL', title: 'Phiếu đã được bổ sung và gửi lại', resource: { type: 'APPROVAL_TASK', id: task!._id }, data: { action: 'RESUBMITTED_FOR_APPROVAL', revisionRound: round } });
+        expect(notifications[0].message).toContain((await model<Request>(Request.name).findById(submitted.requestId).lean())!.requesterSnapshot.fullName);
+        expect(notifications[0].message).toContain(task!.stepNameSnapshot);
+        expect(notifications[0].link).toContain(`taskId=${currentTaskId}`);
+        expect(send.mock.calls.at(-1)![0]).toMatchObject({ notificationAction: 'RESUBMITTED_FOR_APPROVAL', actionUrl: expect.stringContaining(`taskId=${currentTaskId}`) });
+        expect(await model<Notification>(Notification.name).find({ recipientUserId: fixture.approverUserId, type: 'COMMENT' }).lean()).toEqual(commentsBefore);
+        expect(await model<Notification>(Notification.name).findById(original!._id).lean()).toEqual(original);
+      }
+      expect(await model<Notification>(Notification.name).countDocuments({ recipientUserId: fixture.approverUserId, 'data.action': 'RESUBMITTED_FOR_APPROVAL' })).toBe(2);
+    } finally { enabled.mockRestore(); send.mockRestore(); }
+  });
+
+  it.each(['restart', 'new-assignee'])('keeps resubmission-only recipients informational when routing uses %s', async mode => {
+    const fixture = await seedPublishedFixture();
+    const originalApprover = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    if (mode === 'restart') {
+      await model<User>(User.name).updateOne({ _id: fixture.outsiderUserId }, { $set: { roleIds: originalApprover!.roleIds } });
+      await model<WorkflowDefinition>(WorkflowDefinition.name).updateOne({ _id: fixture.workflowId }, { $set: { steps: [
+        { stepKey: 'MANAGER_APPROVAL', name: 'Cấp một', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [fixture.approverUserId], includeInactive: false }, onNextStepKey: 'SECOND' },
+        { stepKey: 'SECOND', name: 'Cấp hai', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [fixture.outsiderUserId], includeInactive: false }, onNextStepKey: 'END', onRevisionStepKey: 'MANAGER_APPROVAL' },
+        { stepKey: 'END', name: 'Kết thúc', type: 'END', endResult: 'APPROVED' },
+      ] } });
+    } else {
+      await model<WorkflowDefinition>(WorkflowDefinition.name).updateOne({ _id: fixture.workflowId, 'steps.type': 'APPROVAL' }, { $set: { 'steps.$.assigneeRule': { type: 'ROLE', roleIds: originalApprover!.roleIds, includeInactive: false } } });
+    }
+    const submitted = await createSubmittedRequest(fixture);
+    let revisionActor = fixture.approver;
+    let taskId = submitted.taskId;
+    if (mode === 'restart') {
+      await approvalsService.approve(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.approverUserId, taskId, undefined, APPROVAL_PERMISSIONS);
+      taskId = (await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: submitted.requestId, status: 'PENDING' }))!._id.toString();
+      revisionActor = fixture.outsider;
+    }
+    await approvalsService.requestRevision(requestContext(revisionActor, APPROVAL_PERMISSIONS, 'POST', '/revision'), revisionActor.id, taskId, 'Bổ sung chứng từ', APPROVAL_PERMISSIONS);
+    if (mode === 'new-assignee') {
+      await model<User>(User.name).updateOne({ _id: fixture.approverUserId }, { $set: { roleIds: [] } });
+      await model<User>(User.name).updateOne({ _id: fixture.outsiderUserId }, { $set: { roleIds: originalApprover!.roleIds } });
+    }
+    await requestsService.resubmit(requestContext(fixture.requester, [], 'POST', '/resubmit'), fixture.requesterUserId, submitted.requestId, []);
+    const fresh = await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: submitted.requestId, status: 'PENDING' }).lean();
+    expect(fresh!.assigneeUserId.toString()).not.toBe(revisionActor.id);
+    const info = await model<Notification>(Notification.name).find({ recipientUserId: revisionActor.id, 'data.action': 'RESUBMITTED', 'data.revisionRound': 1 }).lean();
+    expect(info).toHaveLength(1);
+    expect(info[0]).toMatchObject({ type: 'REVISION', resource: { type: 'REQUEST' } });
+    expect(info[0].message).not.toContain('Cần phê duyệt');
+    expect(info[0].link).not.toContain('taskId');
+    const assigned = await model<Notification>(Notification.name).find({ recipientUserId: fresh!.assigneeUserId, 'data.revisionRound': 1 }).lean();
+    expect(assigned).toHaveLength(1);
+    expect(assigned[0]).toMatchObject({ type: 'APPROVAL', title: 'Bạn có phiếu cần phê duyệt', resource: { id: fresh!._id } });
   });
 
   it.each(['code', 'name', 'description', 'fields', 'settings'])('given form PATCH %s null, when calling the protected endpoint, then return 400 without changing the form', async (field) => {
@@ -1171,6 +1247,11 @@ describe('Workflow business integration', () => {
 
   it('given pending approval work, when disabling the assignee, then require reassignment before deactivation and keep the workflow actionable', async () => {
     const fixture = await seedPublishedFixture();
+    // The backup needs real authority for this direct-manager step, not only APPROVALS.HANDLE.
+    const backup = await model<User>(User.name).findById(fixture.outsiderUserId).lean();
+    const owner = await model<User>(User.name).findById(fixture.requesterUserId).lean();
+    const ownerEmployee = await model<Employee>(Employee.name).findById(owner!.employeeId).lean();
+    await model<Department>(Department.name).updateOne({ _id: ownerEmployee!.departmentId }, { $set: { managerEmployeeId: backup!.employeeId } });
     const submitted = await createSubmittedRequest(fixture);
     const users = moduleRef.get(UsersService, { strict: false });
     const context = requestContext(fixture.requester, ['USER.UPDATE'], 'PATCH', '/users');

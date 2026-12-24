@@ -1,3 +1,5 @@
+import { ApprovalReassignmentPolicy } from '../src/approvals/approval-reassignment.policy.js';
+import { OrganizationScopeService } from '../src/common/organization/organization-scope.service.js';
 import { createConnection, type ClientSession, type Connection, type SaveOptions, Types } from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApprovalsService } from '../src/approvals/approvals.service.js';
@@ -67,7 +69,7 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
     const notifier = new NotificationsService(notifications, reads, audit, undefined, mail as never, users, employees, requests, departments, undefined, connection, tasks);
     history = new WorkflowHistoryService(requests, histories);
     runtime = new WorkflowRuntimeService(tasks, employees, new AssigneeResolverService(users, employees, roles, departments, positions), new ConditionEvaluatorService(), history, notifier, requests);
-    approvals = new ApprovalsService(connection, tasks, histories, requests, users, roles, employees, departments, positions, runtime, history, audit, notifier);
+    approvals = new ApprovalsService(connection, tasks, histories, requests, users, roles, employees, departments, positions, runtime, history, audit, notifier, new ApprovalReassignmentPolicy(new AssigneeResolverService(users, employees, roles, departments, positions), runtime, new OrganizationScopeService(users, roles, employees, departments), tasks, users, employees, departments));
     const validator = new WorkflowGraphValidatorService();
     publishing = new DefinitionPublishingService(connection, forms, workflows, new DynamicFormValidatorService(), new BpmnWorkflowCompilerService(validator), validator, audit);
     const role = await roles.create({ key: 'QA_APPROVER', name: 'QA approver', nameNormalized: 'qa approver', isActive: true, permissionKeys: ['APPROVALS.HANDLE'] });

@@ -61,7 +61,7 @@ export function resolveNotificationTarget(notification: SystemNotification): Not
     const requestId = dataString(notification.data, 'requestId')
     if (requestId) {
       return {
-        path: `/requests/${requestId}?from=approval-inbox&taskId=${encodeURIComponent(resource.id)}`,
+        path: commentTarget(`/requests/${requestId}?from=approval-inbox&taskId=${encodeURIComponent(resource.id)}`),
         requestId,
         taskId: resource.id,
       }
@@ -71,8 +71,8 @@ export function resolveNotificationTarget(notification: SystemNotification): Not
   const path = safeInternalPath(notification.link)
   if (path) {
     const url = new URL(path, window.location.origin)
-    const requestMatch = /^\/requests\/([^/]+)$/.exec(url.pathname)
-    if (requestMatch) {
+    const requestMatch = /^\/(?:requests|my-requests)\/([^/]+)\/?$/.exec(url.pathname)
+    if (requestMatch && requestMatch[1] !== 'new') {
       return {
         path: commentTarget(path),
         requestId: requestMatch[1],

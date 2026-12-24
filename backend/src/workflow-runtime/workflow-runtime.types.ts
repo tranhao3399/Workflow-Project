@@ -81,6 +81,13 @@ export interface ApprovalDecisionContext {
   decisionStepKey?: string;
 }
 
+/** Notification copy only; never used to choose workflow transitions or assignees. */
+export interface ResubmissionNotificationContext {
+  revisionActorUserIds: ReadonlySet<string>;
+  resubmittedAt: Date;
+  revisionRound: number;
+}
+
 export interface WorkflowRuntimeResult {
   state: WorkflowRuntimeState;
   requestStatus: RequestStatus;

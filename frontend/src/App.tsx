@@ -8,6 +8,7 @@ import { broadcastAuthEvent, clearAuthSession, getSessionExpiresAt, notifyAuthEv
 import { applyGeneralBrandSettings } from './config/brand-config'
 import { getPublicSettings } from './services/settings.service'
 import type { AuthUser } from './types/auth'
+import { clearRequestReturnPath, consumeRequestReturnPath, rememberRequestReturnPath } from './utils/login-return-path'
 import './App.css'
 
 type SessionState = 'checking' | 'anonymous' | 'authenticated' | 'error'
@@ -71,6 +72,8 @@ function App() {
   useEffect(() => {
     function onAuthEvent(event: Event) {
       const detail = (event as CustomEvent<{ type?: string }>).detail
+      if (detail?.type === 'expired') rememberRequestReturnPath()
+      else clearRequestReturnPath()
       clearAuthSession()
       window.history.replaceState(null, '', '/login')
       setUser(null)
@@ -84,6 +87,7 @@ function App() {
   useEffect(() => {
     if (sessionState !== 'anonymous') return
     const syncLoginUrl = () => {
+      rememberRequestReturnPath()
       if (window.location.pathname !== '/login' || window.location.search || window.location.hash) {
         window.history.replaceState(null, '', '/login')
       }
@@ -104,6 +108,7 @@ function App() {
       } catch (error) {
         if (!isCurrent) return
         if (error instanceof ApiError && error.status === 401) {
+          rememberRequestReturnPath()
           clearSession()
           window.history.replaceState(null, '', '/login')
           setSessionState('anonymous')
@@ -144,7 +149,7 @@ function App() {
   }, [sessionNotice])
 
   function handleAuthenticated(authenticatedUser: AuthUser) {
-    window.history.replaceState(null, '', '/overview')
+    window.history.replaceState(null, '', consumeRequestReturnPath() ?? '/overview')
     setUser(authenticatedUser)
     setSessionNotice('')
     setSessionState('authenticated')
@@ -154,6 +159,7 @@ function App() {
     if (isLoggingOut) return
     setIsLoggingOut(true)
     try { await logout() } finally {
+      clearRequestReturnPath()
       window.history.replaceState(null, '', '/login')
       setUser(null)
       setSessionState('anonymous')
@@ -162,6 +168,7 @@ function App() {
   }
 
   function handlePasswordChanged(message: string) {
+    clearRequestReturnPath()
     clearSession()
     window.history.replaceState(null, '', '/login')
     setUser(null)

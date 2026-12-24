@@ -169,7 +169,7 @@ export function DepartmentDetailPage({
   const [positions, setPositions] = useState<JobTitlePreview[]>([]);
   const [draftPositions, setDraftPositions] = useState<JobTitlePreview[]>([]);
   const [catalog, setCatalog] = useState<JobTitlePreview[]>([]);
-  const { logs, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(canViewAuditLogs ? departmentId : undefined, getDepartmentAuditLogs);
+  const { logs, isLoading: auditLoading, error: auditError, forbidden: auditForbidden, reload: reloadAudit } = useAuditHistory(canViewAuditLogs ? departmentId : undefined, getDepartmentAuditLogs);
   const [visibleLogs, setVisibleLogs] = useState(5);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
@@ -1405,16 +1405,16 @@ export function DepartmentDetailPage({
         </div>
       )}
 
-      <section className="employee-activity-section department-audit-section">
+      {canViewAuditLogs && !auditForbidden && <section className="employee-activity-section department-audit-section">
         <div className="employee-activity-heading">
           <div>
             <h2>Lịch sử</h2>
           </div>
         </div>
         <SurfaceCard className="employee-activity-card">
-          {auditLoading || auditError || !canViewAuditLogs ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError || 'Bạn không có quyền xem lịch sử này.'} onRetry={() => void reloadAudit()} /> : logs.length === 0 ? (
+          {auditLoading || auditError ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => void reloadAudit()} /> : logs.length === 0 ? (
             <p className="employee-activity-empty">
-              Chưa có lịch sử liên quan đến phòng ban này.
+              Chưa có lịch sử thay đổi
             </p>
           ) : (
             <>
@@ -1466,7 +1466,7 @@ export function DepartmentDetailPage({
             </>
           )}
         </SurfaceCard>
-      </section>
+      </section>}
 
       {notice && (
         <div

@@ -96,7 +96,8 @@ export function UserDetailPage({
   const [user, setUser] = useState<User | null>(null)
   const [employees, setEmployees] = useState<UserEmployeeOption[]>([])
   const [roles, setRoles] = useState<UserRoleOption[]>([])
-  const { logs: activity, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(canViewAuditLogs ? userId : undefined, getUserActivity)
+  const canRequestHistory = currentUserId === userId || canViewAuditLogs
+  const { logs: activity, isLoading: auditLoading, error: auditError, forbidden: auditForbidden, reload: reloadAudit } = useAuditHistory(canRequestHistory ? userId : undefined, getUserActivity)
   const [visibleLogs, setVisibleLogs] = useState(5)
   const [form, setForm] = useState<UserFormValues | null>(null)
   const [avatarFailed, setAvatarFailed] = useState(false)
@@ -453,9 +454,9 @@ export function UserDetailPage({
       )}
     </SurfaceCard>
 
-    <SurfaceCard className="user-detail-section user-audit-card employee-activity-card">
+    {canRequestHistory && !auditForbidden && <SurfaceCard className="user-detail-section user-audit-card employee-activity-card">
       <div className="user-section-heading user-audit-heading"><h2>Lịch sử thay đổi</h2></div>
-      {auditLoading || auditError || !canViewAuditLogs ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError || 'Bạn không có quyền xem lịch sử này.'} onRetry={() => void reloadAudit()} /> : activity.length ? (
+      {auditLoading || auditError ? <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => void reloadAudit()} /> : activity.length ? (
         <>
           <div className="employee-activity-list">
             {activity.slice(0, visibleLogs).map((log) => {
@@ -463,7 +464,7 @@ export function UserDetailPage({
               return (
                 <article className="activity-log-row" key={log.id}>
                   <div>
-                    <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: { userId: log.actorId, fullName: log.actorName, employeeCode: log.actorEmployeeCode }, currentUserId, resourceType: log.resourceType, resourceName: log.resourceCode ?? user.email })}</strong>
+                    <strong>{log.summary ?? formatAuditSentence({ action: log.action, metadata: log.metadata, actor: { userId: log.actorId, fullName: log.actorName, employeeCode: log.actorEmployeeCode }, currentUserId, resourceType: log.resourceType, resourceName: log.resourceCode ?? user.email })}</strong>
                     {changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}
                   </div>
                   <time>{formatDateTime(log.occurredAt, 'date-first')}</time>
@@ -474,9 +475,9 @@ export function UserDetailPage({
           {visibleLogs < activity.length && <div className="employee-activity-more"><button className="secondary-button compact-button" type="button" onClick={() => setVisibleLogs((count) => count + 5)}>Xem thêm</button></div>}
         </>
       ) : (
-        <p className="employee-activity-empty">Chưa có lịch sử thay đổi tài khoản.</p>
+        <p className="employee-activity-empty">Chưa có lịch sử thay đổi</p>
       )}
-    </SurfaceCard>
+    </SurfaceCard>}
 
     {isRoleDialogOpen && <div className="modal-backdrop department-job-title-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !isSaving) setIsRoleDialogOpen(false) }}><section className="modal-panel department-job-title-modal" role="dialog" aria-modal="true" aria-labelledby="user-role-dialog-title"><header className="modal-header"><div><h2 id="user-role-dialog-title">Thêm vai trò</h2></div><button className="icon-button" type="button" aria-label="Đóng hộp thoại" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>×</button></header><div className="department-job-title-modal-content">{availableRoles.length === 0 ? <p className="department-job-title-modal-empty">Tất cả vai trò hoạt động đã được gán cho tài khoản này.</p> : <DataTable className="department-job-title-selection-table user-role-selection-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả vai trò" checked={availableRoles.length > 0 && availableRoles.every((role) => selectedRoleIds.includes(role.id))} onChange={() => setSelectedRoleIds(availableRoles.every((role) => selectedRoleIds.includes(role.id)) ? [] : availableRoles.map((role) => role.id))} disabled={isSaving} /></th><th>Mã vai trò</th><th>Tên vai trò</th></tr></thead><tbody>{availableRoles.map((role) => <tr className={selectedRoleIds.includes(role.id) ? 'is-selected' : ''} key={role.id}><td><input type="checkbox" checked={selectedRoleIds.includes(role.id)} aria-label={`Chọn ${role.name}`} onChange={() => setSelectedRoleIds((current) => current.includes(role.id) ? current.filter((id) => id !== role.id) : [...current, role.id])} disabled={isSaving} /></td><td className="user-role-code"><span>{role.key}</span></td><td className="user-role-name"><strong>{role.name}</strong></td></tr>)}</tbody></DataTable>}</div><footer className="modal-actions"><button className="secondary-button" type="button" onClick={() => setIsRoleDialogOpen(false)} disabled={isSaving}>Hủy</button><button className="primary-button" type="button" onClick={applyRoles} disabled={selectedRoleIds.length === 0 || isSaving}>Áp dụng{selectedRoleIds.length ? ` (${selectedRoleIds.length})` : ''}</button></footer></section></div>}
 

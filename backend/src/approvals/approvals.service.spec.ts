@@ -205,7 +205,7 @@ describe('ApprovalsService conflict context', () => {
 });
 
 describe('ApprovalsService reassign candidate security and self-approval', () => {
-  it('given eligible active approvers with active employee records, when listing reassign candidates, then excludes acting user, requester, current step assignees, and prior step approvers for Segregation of Duties', async () => {
+  it('given scoped reassignment policy results, when listing candidates, then returns only those candidates with business labels', async () => {
     const taskId = new Types.ObjectId();
     const requestId = new Types.ObjectId();
     const requesterUserId = new Types.ObjectId();
@@ -283,6 +283,7 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       find: vi.fn().mockReturnValue(createChainQuery([{ _id: positionId, name: 'Trưởng nhóm' }])),
     };
 
+    const policy = { findCandidates: vi.fn().mockResolvedValue([{ userId: candidateUserId, employeeId: candidateEmployeeId, snapshot: {} }]) };
     const service = new ApprovalsService(
       {} as never,
       tasks as never,
@@ -297,6 +298,7 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       {} as never,
       {} as never,
       {} as never,
+      policy as never,
     );
 
     const result = await service.listReassignCandidates(
@@ -305,22 +307,8 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       ['APPROVALS.HANDLE'],
     );
 
-    expect(roles.find).toHaveBeenCalledWith({
-      isActive: true,
-      permissionKeys: 'APPROVALS.HANDLE',
-    });
-
-    expect(users.find).toHaveBeenCalledWith(expect.objectContaining({
-      isActive: true,
-      employeeId: { $exists: true, $ne: null },
-      _id: {
-        $nin: expect.arrayContaining([
-          assigneeUserId,
-          requesterUserId,
-          priorApproverUserId,
-        ]),
-      },
-    }));
+    expect(policy.findCandidates).toHaveBeenCalledWith(request, task, assigneeUserId.toString());
+    expect(users.find).not.toHaveBeenCalled();
     expect(employees.find).toHaveBeenCalledWith(expect.objectContaining({ isActive: true }));
     expect(result).toEqual([
       {

@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { NotificationType } from '../notifications/schemas/notification.schema.js';
+import { isResubmittedApprovalAction } from '../notifications/notification-request-format.helper.js';
 import { SettingsService } from '../settings/settings.service.js';
 
 export interface RequestNotificationEmailPayload {
@@ -213,7 +214,7 @@ export class MailService {
     const subject = this.buildRequestEmailSubject(payload, accent.subjectTag);
     const intro = this.buildRequestEmailIntro(payload);
     const actionLabel =
-      payload.type === 'APPROVAL' || payload.type === 'SLA'
+      payload.type === 'APPROVAL' || payload.type === 'SLA' || isResubmittedApprovalAction(payload.notificationAction)
         ? 'Xem và phê duyệt'
         : 'Xem chi tiết phiếu';
     const safeUrl = sanitizeActionUrl(payload.actionUrl);
@@ -221,7 +222,7 @@ export class MailService {
       ? `Xin chào ${payload.recipientName},`
       : 'Xin chào,';
 
-    const isApproverEmail = payload.type === 'APPROVAL' || payload.type === 'SLA';
+    const isApproverEmail = payload.type === 'APPROVAL' || payload.type === 'SLA' || isResubmittedApprovalAction(payload.notificationAction);
     const isResubmitted = this.isResubmittedEmail(payload);
     const stepReceivedSource = isResubmitted
       ? (payload.resubmittedAt ?? payload.assignedAt ?? payload.submittedAt)
@@ -285,6 +286,8 @@ export class MailService {
     );
 
     const noteBlock = this.resolveDecisionNoteBlock(payload);
+    const actorName = payload.actorName?.trim();
+    const actorLabel = this.requestActorLabel(payload);
     const textLines = [
       greeting,
       '',
@@ -294,9 +297,10 @@ export class MailService {
       ...(noteBlock
         ? [
             '',
-            `${noteBlock.label}: ${noteBlock.text}${noteBlock.actorName ? ` (Người xử lý: ${noteBlock.actorName})` : ''}`,
+            `${noteBlock.label}: ${noteBlock.text}`,
           ]
         : []),
+      ...(actorName ? ['', `${actorLabel}: ${actorName}`] : []),
       ...(safeUrl ? ['', `${actionLabel}: ${safeUrl}`] : []),
       '',
       `Email được gửi tự động từ hệ thống ${brand}.${supportEmail ? ` Hỗ trợ kỹ thuật: ${supportEmail}.` : ''}`,
@@ -319,9 +323,12 @@ export class MailService {
       })
       .join('');
 
-    const noteBlockHtml = noteBlock
-      ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #e2e8f0;border-left:4px solid ${noteBlock.borderColor};border-radius:6px;background-color:${noteBlock.bgColor};margin-bottom:20px;"><tr><td style="padding:12px 14px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${noteBlock.labelColor};margin-bottom:6px;">${escapeHtml(noteBlock.label)}</div><div style="font-size:13.5px;line-height:1.55;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">${formatMultilineHtml(noteBlock.text)}</div>${noteBlock.actorName ? `<div style="margin-top:6px;font-size:12px;color:#64748b;">Người xử lý: ${escapeHtml(noteBlock.actorName)}</div>` : ''}</td></tr></table>`
+    const actorHtml = actorName
+      ? `<div style="margin-top:6px;font-size:11.5px;line-height:1.5;font-weight:400;color:#64748b;word-break:break-word;overflow-wrap:anywhere;">${escapeHtml(actorLabel)}: ${escapeHtml(actorName)}</div>`
       : '';
+    const noteBlockHtml = noteBlock
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;border:1px solid #e2e8f0;border-left:4px solid ${noteBlock.borderColor};border-radius:6px;background-color:${noteBlock.bgColor};margin-bottom:20px;"><tr><td style="padding:12px 14px;"><div style="font-size:12px;font-weight:600;color:${noteBlock.labelColor};margin-bottom:6px;">${escapeHtml(noteBlock.label)}</div><div style="font-size:13.5px;line-height:1.55;color:#0f172a;word-break:break-word;overflow-wrap:anywhere;">${formatMultilineHtml(noteBlock.text)}</div>${actorHtml}</td></tr></table>`
+      : actorHtml ? `<div style="margin-bottom:20px;">${actorHtml}</div>` : '';
 
     const html = `
 <div style="margin:0;padding:24px 16px;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
@@ -361,6 +368,7 @@ export class MailService {
   }
 
   private isResubmittedEmail(payload: RequestNotificationEmailPayload): boolean {
+    if (isResubmittedApprovalAction(payload.notificationAction)) return true;
     if (payload.type !== 'REVISION') return false;
     return (
       payload.notificationAction?.toUpperCase() === 'RESUBMITTED'
@@ -378,6 +386,9 @@ export class MailService {
   }
 
   private resolveAccentStyle(payload: RequestNotificationEmailPayload): { subjectTag: string; color: string } {
+    if (isResubmittedApprovalAction(payload.notificationAction)) {
+      return { subjectTag: 'Phiếu đã được bổ sung và gửi lại', color: '#1d4ed8' };
+    }
     if (this.isReassignedApprovalEmail(payload)) {
       return { subjectTag: 'Chuyển giao phê duyệt', color: '#1d4ed8' };
     }
@@ -399,13 +410,22 @@ export class MailService {
     return payload.type === 'COMMENT' ? notificationAccentStyles.SYSTEM : notificationAccentStyles[payload.type];
   }
 
+  private requestActorLabel(payload: RequestNotificationEmailPayload): string {
+    if (this.isReassignedApprovalEmail(payload)) return 'Người chuyển giao';
+    if (payload.type === 'REVISION') return this.isResubmittedEmail(payload) ? 'Người gửi lại' : 'Người yêu cầu bổ sung';
+    if (payload.type === 'DECISION') {
+      if (payload.decisionResult === 'REJECTED' || payload.statusLabel === 'Đã từ chối') return 'Người từ chối';
+      if (payload.decisionResult === 'APPROVED' || payload.statusLabel === 'Đã phê duyệt') return 'Người phê duyệt';
+    }
+    return 'Người thực hiện';
+  }
+
   private resolveDecisionNoteBlock(
     payload: RequestNotificationEmailPayload,
   ):
     | {
         label: string;
         text: string;
-        actorName?: string;
         borderColor: string;
         bgColor: string;
         labelColor: string;
@@ -413,12 +433,13 @@ export class MailService {
     | undefined {
     const text = payload.decisionComment?.trim();
     if (!text) return undefined;
-    const actorName = payload.actorName?.trim() || undefined;
+    if (this.isReassignedApprovalEmail(payload)) {
+      return { label: 'Lý do chuyển giao', text, borderColor: '#1d4ed8', bgColor: '#eff6ff', labelColor: '#1e40af' };
+    }
     if (payload.type === 'REVISION') {
       return {
-        label: 'Nội dung cần bổ sung',
+        label: this.isResubmittedEmail(payload) ? 'Nội dung bổ sung' : 'Nội dung cần bổ sung',
         text,
-        actorName,
         borderColor: '#b45309',
         bgColor: '#fffbeb',
         labelColor: '#92400e',
@@ -431,7 +452,6 @@ export class MailService {
       return {
         label: 'Lý do từ chối',
         text,
-        actorName,
         borderColor: '#b91c1c',
         bgColor: '#fef2f2',
         labelColor: '#991b1b',
@@ -444,7 +464,6 @@ export class MailService {
       return {
         label: 'Ghi chú',
         text,
-        actorName,
         borderColor: '#15803d',
         bgColor: '#f0fdf4',
         labelColor: '#166534',
@@ -453,7 +472,6 @@ export class MailService {
     return {
       label: 'Ghi chú',
       text,
-      actorName,
       borderColor: '#334155',
       bgColor: '#f8fafc',
       labelColor: '#334155',
@@ -485,6 +503,13 @@ export class MailService {
     const requester = payload.requesterName?.trim();
     const step = payload.stepName?.trim();
     const boldText = (value: string) => `<strong>${escapeHtml(value)}</strong>`;
+    if (isResubmittedApprovalAction(payload.notificationAction)) {
+      const sender = requester || 'Người tạo phiếu';
+      return {
+        text: `${sender} đã bổ sung và gửi lại phiếu yêu cầu, đang chờ bạn phê duyệt${step ? ` tại bước ${step}` : ''}.`,
+        html: `${boldText(sender)} đã bổ sung và gửi lại phiếu yêu cầu, đang chờ bạn phê duyệt${step ? ` tại bước ${boldText(step)}` : ''}.`,
+      };
+    }
     if (payload.type === 'APPROVAL') {
       if (this.isReassignedApprovalEmail(payload)) {
         return {
@@ -507,8 +532,8 @@ export class MailService {
       if (this.isResubmittedEmail(payload)) {
         const sender = requester || 'Người tạo phiếu';
         return {
-          text: `${sender} đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý${step ? ` tại bước ${step}` : ''}.`,
-          html: `${boldText(sender)} đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý${step ? ` tại bước ${boldText(step)}` : ''}.`,
+          text: `${sender} đã bổ sung thông tin và gửi lại phiếu yêu cầu${step ? `. Phiếu đang ở bước ${step}` : ''}.`,
+          html: `${boldText(sender)} đã bổ sung thông tin và gửi lại phiếu yêu cầu${step ? `. Phiếu đang ở bước ${boldText(step)}` : ''}.`,
         };
       }
       return {

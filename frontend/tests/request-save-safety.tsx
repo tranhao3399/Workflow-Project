@@ -39,6 +39,10 @@ let reviewComments = false
 let sentComment: string | undefined
 let denyRequest = false
 let taskReadStatus = 403
+let decisionTaskEnabled = false
+let decisionPayload: Record<string, unknown> | undefined
+let finishDecision: (() => void) | undefined
+const decisionTask = { id: 'decision-task', requestId: id, stepKey: 'CURRENT', stepName: 'Current', assigneeUserId: actor, status: 'PENDING', assignedAt: '2026-12-21T03:00:00Z', approvalMode: 'ANY', requiredApprovals: 1, stepRunNo: 1, availableActions: { canApprove: true, canReject: true, canRequestRevision: true, canReassign: false } }
 let raceNotificationRead = false
 let lastReadPayload: { isRead: boolean; commentCount?: number } | undefined
 let notificationRows: NotificationRecord[] = []
@@ -71,6 +75,13 @@ window.fetch = async (input, options) => {
     return response(notificationRows[0])
   }
   if (denyRequest && (path === `/requests/${id}` || path === `/requests/${id}/history`)) return response({ message: 'Bạn không còn quyền truy cập phiếu.' }, 403)
+  if (decisionTaskEnabled && path.startsWith('/approvals/tasks/decision-task')) {
+    if (options?.method === 'POST') {
+      decisionPayload = JSON.parse(String(options.body))
+      return new Promise<Response>(resolve => { finishDecision = () => resolve(response(decisionTask)) })
+    }
+    return response(decisionTask)
+  }
   if (path.startsWith('/approvals/tasks/')) return response({ message: 'Không thể truy cập tác vụ.' }, taskReadStatus)
   if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: composeSnapshotOverride ?? snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
   if (path === `/requests/${id}/history`) return response(historyOverride ?? (reviewComments ? history : []))
@@ -107,7 +118,7 @@ async function edit(value: string) {
 }
 async function run() {
   const results: unknown[] = []
-  const dividerSnapshot: FormDefinitionSnapshot = { ...snapshot, fields: [
+  const dividerSnapshot: FormDefinitionSnapshot = { ...snapshot, description: 'Stored business form description', fields: [
     { key: 'hidden', label: 'Hidden data', type: 'TEXT', required: false, order: 1, visibilityCondition: { fieldKey: 'control', operator: 'EQUALS', value: 'show' } },
     { key: 'first', label: 'First section', type: 'SECTION', required: false, order: 2 },
     { key: 'control', label: 'Visible data', type: 'TEXT', required: false, order: 3 },
@@ -129,6 +140,10 @@ async function run() {
     check(!document.querySelector('[data-dynamic-field="hidden"]'), 'Hidden data must not affect section separators for ' + status)
     check(Boolean(first.parentElement?.querySelector('input')) === editable, 'Divider styling must preserve input versus read-only rendering for ' + status)
     const header = document.querySelector('.request-sheet-header')!
+    const contentTitle = header.querySelector('h2')!
+    check(contentTitle.textContent === 'Nội dung phiếu' && !header.querySelector('p'), 'Content header must keep only its title for ' + status)
+    check(!document.querySelector('.request-detail-form-card')!.textContent?.includes(dividerSnapshot.description!), 'Form description must not be shown inside request content for ' + status)
+    check(getComputedStyle(contentTitle).fontSize === '22px' && getComputedStyle(contentTitle).fontWeight === '750' && getComputedStyle(contentTitle).margin === '0px', 'Content header typography must be shared without description spacing for ' + status)
     check(getComputedStyle(header).borderBottomWidth === '0px' && getComputedStyle(header).paddingBottom === '0px', 'Request header must not have a fixed divider for ' + status)
     check(getComputedStyle(first).paddingTop === '12px' && first.style.gridColumn === '1 / -1', 'Keep consistent section padding and full width for ' + status)
     if (!editable) check(first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'No redundant section gap after the header for ' + status)
@@ -149,9 +164,61 @@ async function run() {
   composeSnapshotOverride = dividerSnapshot
   await act(async () => root.render(<RequestDetailPage key="divider-compose" composeFormId="review-form" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
+  check(document.querySelector('.request-sheet-header h2')?.textContent === 'Nội dung phiếu' && !document.querySelector('.request-sheet-header p'), 'Create request must share the title-only content header')
+  const composeMeta = document.querySelector('.request-summary-meta')!.textContent!
+  check(!composeMeta.includes(record().requesterSnapshot.departmentName) && composeMeta.includes(record().requesterSnapshot.fullName) && composeMeta.includes(dividerSnapshot.name), 'Compose header must keep form/requester and omit department')
+  check(dividerSnapshot.description === 'Stored business form description', 'Hiding description must not mutate the form snapshot')
   check(getComputedStyle(document.querySelector('[data-dynamic-field="first"]')!).borderTopWidth !== '0px', 'Creating a request must keep the divider after the Title input')
   results.push({ scenario: 'compose-section-divider-after-title', passed: true })
   composeSnapshotOverride = undefined
+  decisionTaskEnabled = true
+  detailOverride = { status: 'IN_PROGRESS', currentApprovalTaskId: 'decision-task', availableActions: { canEdit: false, canSubmit: false, canDelete: false, canComment: false, canApprove: true, canReject: true, canRequestRevision: true } }
+  await act(async () => root.render(<RequestDetailPage key="decision-dialogs" requestId={id} currentUserId={actor} viewContext="approver" onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+  await waitFor(() => Boolean(document.querySelector('.request-header-actions .primary-button')))
+  for (const action of ['approve', 'reject', 'revision'] as const) {
+    const open = async () => {
+      const label = action === 'approve' ? 'Phê duyệt' : action === 'reject' ? 'Từ chối' : 'Yêu cầu bổ sung'
+      const button = [...document.querySelectorAll<HTMLButtonElement>('.request-header-actions button')].find(button => button.textContent?.trim() === label)!
+      await act(async () => button.click())
+      await settle()
+    }
+    decisionPayload = undefined
+    finishDecision = undefined
+    await open()
+    let dialog = document.querySelector<HTMLElement>('.request-decision-dialog')!
+    let textarea = dialog.querySelector('textarea')!
+    check(!dialog.querySelector('.state-kicker') && !dialog.querySelector('[role="alert"]'), 'Decision dialog must open without redundant kicker or validation errors')
+    check(document.activeElement === textarea, 'Textarea gets initial focus without triggering blur validation')
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('.modal-actions button')]
+    check(buttons[1].classList.contains(action === 'reject' ? 'danger-button' : 'primary-button'), 'Decision confirm button uses its semantic action color')
+    check(getComputedStyle(buttons[0]).height === getComputedStyle(buttons[1]).height && getComputedStyle(buttons[0]).fontSize === getComputedStyle(buttons[1]).fontSize, 'Cancel and confirm buttons use consistent dimensions and typography')
+    if (action !== 'approve') {
+      await act(async () => buttons[1].click())
+      check(Boolean(dialog.querySelector('[role="alert"]')) && !decisionPayload, 'Required empty reason shows validation without calling the API')
+      await act(async () => buttons[0].click())
+      await open()
+      dialog = document.querySelector<HTMLElement>('.request-decision-dialog')!
+      textarea = dialog.querySelector('textarea')!
+      check(textarea.value === '' && !dialog.querySelector('[role="alert"]'), 'Reopening clears the value and validation state')
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '  Business reason  ')
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    const confirm = dialog.querySelector<HTMLButtonElement>('.modal-actions button:last-child')!
+    await act(async () => confirm.click())
+    await waitFor(() => Boolean(finishDecision))
+    check(textarea.disabled && [...dialog.querySelectorAll<HTMLButtonElement>('.modal-actions button')].every(button => button.disabled), 'Textarea and both actions are disabled while saving')
+    check(action === 'approve' ? Object.keys(decisionPayload!).length === 0 : decisionPayload?.comment === 'Business reason', 'Optional approval note and trimmed required reasons preserve API payload rules')
+    await act(async () => finishDecision!())
+    await waitFor(() => !document.querySelector('.request-decision-dialog'))
+    await open()
+    check(document.querySelector<HTMLTextAreaElement>('.request-decision-dialog textarea')!.value === '' && !document.querySelector('.request-decision-dialog [role="alert"]'), 'Successful submission also resets dialog state')
+    await act(async () => document.querySelector<HTMLButtonElement>('.request-decision-dialog .modal-actions button')!.click())
+  }
+  results.push({ scenario: 'decision-dialogs-semantic-buttons-no-initial-error-required-validation-reset-and-pending-state', passed: true })
+  decisionTaskEnabled = false
+  detailOverride = {}
   for (const next of ['draft', 'revision', 'compose-save', 'compose-submit', 'failed-save'] as Scenario[]) {
     scenario = next
     finishSave = undefined
@@ -438,7 +505,7 @@ async function run() {
   check(commentsTop >= -1 && commentsTop < innerHeight, 'Scroll to comments only after request data has loaded')
   denyRequest = true
   await act(async () => root.render(<RequestDetailPage key="denied-comment-notification" requestId={id} initialChatterTab="COMMENT" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
-  await waitFor(() => Boolean(document.querySelector('.permission-denied-state')))
+  await waitFor(() => Boolean(document.querySelector('.access-denied-state')))
   check(!document.querySelector('.request-comment-list'), 'A notification never bypasses request permission errors')
   denyRequest = false
   results.push({ scenario: 'comment-notification-bell-center-versioned-read-deep-link-and-permission-denial', passed: true })

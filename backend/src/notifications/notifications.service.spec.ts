@@ -397,6 +397,37 @@ describe('NotificationsService request email dispatch', () => {
     }));
   });
 
+  it.each(Array.from({ length: 16 }, (_, bits) => ({
+    approvalSystem: Boolean(bits & 1), revisionSystem: Boolean(bits & 2), approvalPersonal: Boolean(bits & 4), revisionPersonal: Boolean(bits & 8),
+  })))('sends at most one combined email for system/personal approval $approvalSystem/$approvalPersonal and revision $revisionSystem/$revisionPersonal', async flags => {
+    const recipientUserId = new Types.ObjectId();
+    const requestId = new Types.ObjectId();
+    const taskId = new Types.ObjectId();
+    const notifications = {
+      findOne: vi.fn().mockReturnValue(findOneChain(null)),
+      create: vi.fn().mockResolvedValue([{ _id: new Types.ObjectId(), toObject: () => ({}) }]),
+    };
+    const users = { findOne: vi.fn().mockReturnValue(chainSelectLean({ email: 'reviewer@example.test', preferences: { emailNotifications: { approvalAssigned: flags.approvalPersonal, revisionRequested: flags.revisionPersonal } } })) };
+    const requests = { findById: vi.fn().mockReturnValue(chainSelectLean({ requestNo: 'REQ-1', title: 'Request', requesterSnapshot: { fullName: 'Sender' }, workflowSnapshot: { steps: [{ stepKey: 'REVIEW', name: 'Review' }] } })) };
+    const mail = {
+      isRequestNotificationEmailEnabled: vi.fn((type: string) => type === 'APPROVAL' ? flags.approvalSystem : flags.revisionSystem),
+      sendRequestNotification: vi.fn().mockResolvedValue(true),
+    };
+    const service = new NotificationsService(notifications as never, {} as never, {} as never, undefined, mail as never, users as never, undefined, requests as never);
+    await service.createPersonal({ recipientUserId, type: 'APPROVAL', title: 'Phiếu đã được bổ sung và gửi lại', message: 'Sender resubmitted, waiting at Review', resource: { type: 'APPROVAL_TASK', id: taskId }, data: { action: 'RESUBMITTED_FOR_APPROVAL', requestId: requestId.toString(), stepKey: 'REVIEW', stepRunNo: 2, revisionRound: 1 }, dedupeKey: 'combined-request-round-1' });
+    await new Promise(resolve => setImmediate(resolve));
+    const approvalAllowed = flags.approvalSystem && flags.approvalPersonal;
+    const revisionAllowed = flags.revisionSystem && flags.revisionPersonal;
+    expect(notifications.create).toHaveBeenCalledTimes(1);
+    expect(mail.sendRequestNotification).toHaveBeenCalledTimes(approvalAllowed || revisionAllowed ? 1 : 0);
+    if (approvalAllowed || revisionAllowed) {
+      expect(mail.sendRequestNotification).toHaveBeenCalledWith(expect.objectContaining({
+        type: approvalAllowed ? 'APPROVAL' : 'REVISION', notificationAction: 'RESUBMITTED_FOR_APPROVAL',
+        actionUrl: expect.stringContaining(`taskId=${taskId.toString()}`), stepName: 'Review',
+      }));
+    }
+  });
+
   it('skips creating notifications and emails when recipientUserId matches actorUserId or createdByUserId', async () => {
     const actorUserId = new Types.ObjectId('64b64b64b64b64b64b64b654');
     const requestId = new Types.ObjectId('64b64b64b64b64b64b64b655');

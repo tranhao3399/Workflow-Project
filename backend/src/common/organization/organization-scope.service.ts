@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { Model, QueryFilter, Types } from 'mongoose';
+import { queryWithSession } from '../database/serialized-transaction.js';
+import type { ClientSession, Model, QueryFilter, Types } from 'mongoose';
 import { Department } from '../../departments/schemas/department.schema.js';
 import { Employee } from '../../employees/schemas/employee.schema.js';
 import { Role } from '../../roles/schemas/role.schema.js';
@@ -35,9 +36,8 @@ export class OrganizationScopeService {
     private readonly departments: Model<Department>,
   ) {}
 
-  async resolve(userId: string, domain: ScopeDomain = 'department'): Promise<OrganizationDataScope> {
-    const user = await this.users
-      .findById(userId)
+  async resolve(userId: string, domain: ScopeDomain = 'department', session?: ClientSession): Promise<OrganizationDataScope> {
+    const user = await queryWithSession(this.users.findById(userId), session)
       .select({ employeeId: 1, roleIds: 1 })
       .lean()
       .exec();
@@ -45,8 +45,7 @@ export class OrganizationScopeService {
       throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
 
     const roles = user.roleIds?.length
-      ? await this.roles
-          .find({ _id: { $in: user.roleIds }, isActive: true })
+      ? await queryWithSession(this.roles.find({ _id: { $in: user.roleIds }, isActive: true }), session)
           .select({ key: 1, permissionKeys: 1 })
           .lean()
           .exec()
@@ -55,16 +54,14 @@ export class OrganizationScopeService {
       role.permissionKeys?.includes(FULL_SCOPE_PERMISSION[domain]),
     );
     const employee = user.employeeId
-      ? await this.employees
-          .findById(user.employeeId)
+      ? await queryWithSession(this.employees.findById(user.employeeId), session)
           .select({ departmentId: 1, workUnitId: 1 })
           .lean()
           .exec()
       : null;
 
     if (fullAccess) {
-      const departments = await this.departments
-        .find()
+      const departments = await queryWithSession(this.departments.find(), session)
         .select({ _id: 1 })
         .lean()
         .exec();
@@ -92,8 +89,7 @@ export class OrganizationScopeService {
       };
     }
 
-    const managedRoots = await this.departments
-      .find({ managerEmployeeId: user.employeeId })
+    const managedRoots = await queryWithSession(this.departments.find({ managerEmployeeId: user.employeeId }), session)
       .select({ _id: 1, unitType: 1 })
       .lean()
       .exec();
@@ -106,11 +102,12 @@ export class OrganizationScopeService {
     const workUnitRootIds = managedRoots
       .filter((department) => (department as { unitType?: string }).unitType !== 'DEPARTMENT')
       .map((department) => department._id.toString());
-    const [workUnitIds, functionalDepartmentIds, directReportEmployeeIds] = await Promise.all([
-      workUnitRootIds.length ? this.descendantIds(workUnitRootIds) : Promise.resolve([]),
-      functionalRootIds.length ? this.descendantIds(functionalRootIds) : Promise.resolve([]),
-      this.recursiveDirectReportIds(user.employeeId),
-    ]);
+    const loadWorkUnits = () => workUnitRootIds.length ? this.descendantIds(workUnitRootIds, session) : Promise.resolve([]);
+    const loadDepartments = () => functionalRootIds.length ? this.descendantIds(functionalRootIds, session) : Promise.resolve([]);
+    // MongoDB sessions do not support parallel operations inside a transaction.
+    const [workUnitIds, functionalDepartmentIds, directReportEmployeeIds] = session
+      ? [await loadWorkUnits(), await loadDepartments(), await this.recursiveDirectReportIds(user.employeeId, session)]
+      : await Promise.all([loadWorkUnits(), loadDepartments(), this.recursiveDirectReportIds(user.employeeId)]);
     const departmentIds = [...new Set([...workUnitIds, ...functionalDepartmentIds])];
     return {
       fullAccess: false,
@@ -252,8 +249,9 @@ export class OrganizationScopeService {
         workUnitId?: string | Types.ObjectId;
       };
     },
+    session?: ClientSession,
   ): Promise<boolean> {
-    const scope = await this.resolve(userId, 'request');
+    const scope = await this.resolve(userId, 'request', session);
     if (scope.fullAccess) return true;
     const functionalDepartmentIds = scope.functionalDepartmentIds ?? [];
     const workUnitIds =
@@ -288,14 +286,14 @@ export class OrganizationScopeService {
 
   private async recursiveDirectReportIds(
     rootEmployeeId: string | Types.ObjectId,
+    session?: ClientSession,
   ): Promise<string[]> {
     if (typeof this.employees.find !== 'function') return [];
     const seen = new Set<string>([rootEmployeeId.toString()]);
     const result: string[] = [];
     let frontier = [rootEmployeeId.toString()];
     while (frontier.length) {
-      const children = await this.employees
-        .find({ managerId: { $in: frontier }, isActive: true })
+      const children = await queryWithSession(this.employees.find({ managerId: { $in: frontier }, isActive: true }), session)
         .select({ _id: 1 })
         .lean()
         .exec();
@@ -313,12 +311,11 @@ export class OrganizationScopeService {
     return result;
   }
 
-  private async descendantIds(rootIds: readonly string[]): Promise<string[]> {
+  private async descendantIds(rootIds: readonly string[], session?: ClientSession): Promise<string[]> {
     const result = new Set(rootIds);
     let frontier = [...rootIds];
     while (frontier.length) {
-      const children = await this.departments
-        .find({ parentId: { $in: frontier } })
+      const children = await queryWithSession(this.departments.find({ parentId: { $in: frontier } }), session)
         .select({ _id: 1 })
         .lean()
         .exec();

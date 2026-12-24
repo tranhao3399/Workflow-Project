@@ -933,6 +933,8 @@ export function FormBuilderEditorPage({
 
   function beginDrag(event: DragEvent<HTMLElement>, source: DragSource) {
     if (!isEditable || isSaving) return;
+    // Hide selection before the browser captures its native drag preview.
+    canvasContentRef.current?.setAttribute('data-dragging', 'true');
     dragSourceRef.current = source;
     if (dragFrameRef.current !== null) {
       window.cancelAnimationFrame(dragFrameRef.current);
@@ -952,6 +954,7 @@ export function FormBuilderEditorPage({
   }
 
   function clearDragState() {
+    canvasContentRef.current?.removeAttribute('data-dragging');
     dragSourceRef.current = null;
     if (dragFrameRef.current !== null) {
       window.cancelAnimationFrame(dragFrameRef.current);
@@ -2173,16 +2176,6 @@ export function FormBuilderEditorPage({
                           index !== cardRow.endIndex
                             ? 'is-row-bridge-right'
                             : '';
-                        const dropPillPlacement =
-                          isRowLevelDrop && cardRow?.startIndex === index
-                            ? dropIndicator.placement === 'ROW_BEFORE'
-                              ? 'is-row-before'
-                              : 'is-row-after'
-                            : isSideLevelDrop
-                              ? dropIndicator.placement === 'COL_LEFT'
-                                ? 'is-col-left'
-                                : 'is-col-right'
-                              : null;
                         const style = {
                           gridColumn: startsNewRow
                             ? `1 / span ${span}`
@@ -2285,15 +2278,6 @@ export function FormBuilderEditorPage({
                             onDragEnd={clearDragState}
                             onClick={() => setSelectedIndex(index)}
                           >
-                            {dropPillPlacement &&
-                              dropIndicator?.kind === 'FIELD' && (
-                                <span
-                                  className={`form-builder-drop-pill ${dropPillPlacement}`}
-                                  aria-hidden="true"
-                                >
-                                  {dropIndicator.label}
-                                </span>
-                              )}
                             <div className="form-builder-field-floating-actions">
                               {isEditable && (
                                 <span

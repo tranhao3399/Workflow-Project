@@ -9,6 +9,7 @@ import { ErrorState, LoadingState } from './DataStates'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { FilterSelect } from './ui/FilterSelect'
 import { ActiveStatusBadge } from './ui/MasterDataStatusBadge'
+import { AuditHistoryFeedback } from './ui/AuditHistoryFeedback'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { UppercaseCodeInput } from './ui/UppercaseCodeInput'
 
@@ -152,6 +153,9 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
   const [successMessage, setSuccessMessage] = useState('')
   const [toastIsError, setToastIsError] = useState(false)
   const [activity, setActivity] = useState<RoleAuditLog[]>([])
+  const [activityError, setActivityError] = useState('')
+  const [activityForbidden, setActivityForbidden] = useState(false)
+  const activityVersion = useRef(0)
   const [activityPage, setActivityPage] = useState(1)
   const [hasMoreActivity, setHasMoreActivity] = useState(false)
   const [isLoadingActivity, setIsLoadingActivity] = useState(false)
@@ -190,17 +194,23 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
       setHasMoreActivity(false)
       return
     }
+    const version = ++activityVersion.current
     setIsLoadingActivity(true)
+    setActivityError('')
+    setActivityForbidden(false)
     try {
       const result = await getRoleAuditLogs(roleId, page)
+      if (version !== activityVersion.current) return
       setActivity((current) => replace ? result.items : [...current, ...result.items])
       setActivityPage(page)
       setHasMoreActivity(result.hasMore)
-    } catch {
+    } catch (cause) {
+      if (version !== activityVersion.current) return
+      setActivityForbidden(cause instanceof ApiError && cause.status === 403)
+      setActivityError('Không thể tải lịch sử. Vui lòng thử lại.')
       if (replace) setActivity([])
-      setHasMoreActivity(false)
     } finally {
-      setIsLoadingActivity(false)
+      if (version === activityVersion.current) setIsLoadingActivity(false)
     }
   }
 
@@ -528,7 +538,7 @@ export function RoleDetailPage({ roleId, currentUserId, onBack, onSaved, canUpda
         </section>
       </SurfaceCard>
     </form>
-    {!isCreating && <section className="employee-activity-section role-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{activity.length ? <div className="employee-activity-list">{activity.map((log) => { const changes = roleChangeDetails(log); return <article className="activity-log-row" key={log.id}><div><strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: 'ROLE', resourceName: roleName })}</strong>{changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}</div><time>{formatDateTime(log.occurredAt)}</time></article> })}</div> : <p className="employee-activity-empty">Chưa có lịch sử liên quan đến vai trò này.</p>}{hasMoreActivity && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoadingActivity} onClick={() => void loadActivity(activityPage + 1)}>{isLoadingActivity ? 'Đang tải...' : 'Xem thêm'}</button></div>}</SurfaceCard></section>}
+    {!isCreating && canViewAuditLogs && !activityForbidden && <section className="employee-activity-section role-audit-section"><div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div><SurfaceCard className="employee-activity-card">{(isLoadingActivity || activityError) && <AuditHistoryFeedback isLoading={isLoadingActivity} error={activityError} onRetry={() => void loadActivity(activity.length ? activityPage + 1 : 1, !activity.length)} />}{activity.length ? <div className="employee-activity-list">{activity.map((log) => { const changes = roleChangeDetails(log); return <article className="activity-log-row" key={log.id}><div><strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: 'ROLE', resourceName: roleName })}</strong>{changes.length > 0 && <p>Thay đổi: {changes.join(' · ')}</p>}</div><time>{formatDateTime(log.occurredAt)}</time></article> })}</div> : !isLoadingActivity && !activityError && <p className="employee-activity-empty">Chưa có lịch sử thay đổi</p>}{hasMoreActivity && !activityError && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoadingActivity} onClick={() => void loadActivity(activityPage + 1)}>{isLoadingActivity ? 'Đang tải...' : 'Xem thêm'}</button></div>}</SurfaceCard></section>}
     {successMessage && <div className={`toast-message${toastIsError ? ' toast-error' : ''}`} role={toastIsError ? 'alert' : 'status'}>{successMessage}</div>}
       {showLeaveConfirm && <ConfirmDialog title="Chưa lưu thay đổi" description="Thông tin vai trò đang chỉnh sửa chưa được lưu. Bạn có chắc chắn muốn rời khỏi trang?" confirmLabel="Rời khỏi trang" variant="discard-changes" onCancel={() => setShowLeaveConfirm(false)} onConfirm={onBack} />}
     {showDeleteConfirm && <ConfirmDialog title="Xóa vai trò" description="Bạn có chắc chắn muốn xóa vai trò này?" confirmLabel="Xóa" confirmingLabel="Đang xóa..." tone="danger" isConfirming={isSaving} onCancel={() => setShowDeleteConfirm(false)} onConfirm={() => void deleteRole()} compact />}

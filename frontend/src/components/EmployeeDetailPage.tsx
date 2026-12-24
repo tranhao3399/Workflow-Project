@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { UserRoundPlus } from "lucide-react";
 import { getUserById } from "../services/administration.service";
-import {
-  getEmployeeAuditLogs,
-  getLinkedUserAuditLogs,
-  mergeEmployeeAuditLogs,
-  type EmployeeAuditLog,
-} from "../services/employee-audit.service";
-import { useAuditHistory } from "../hooks/useAuditHistory";
-import { AuditHistoryFeedback } from "./ui/AuditHistoryFeedback";
+import type { EmployeeAuditLog } from "../services/employee-audit.service";
+import { ProfileChangeHistory } from "./ProfileChangeHistory";
 import {
   getActiveEmployeeOptions,
   getEmployeeById,
@@ -39,11 +33,9 @@ import {
 import {
   auditChangeDetails,
   auditValue,
-  formatAuditSentence,
 } from "../utils/audit-display";
 import {
   formatDate,
-  formatDateTime as dateTime,
   formatRole,
 } from "../utils/formatters";
 import { ActivityStatusBadge } from "./StatusBadge";
@@ -290,24 +282,13 @@ export function EmployeeDetailPage({
   const [references, setReferences] = useState<ReferenceData | null>(null);
   const [account, setAccount] =
     useState<Awaited<ReturnType<typeof getUserById>>>(null);
-  const employeeAudit = useAuditHistory(employee?.id, getEmployeeAuditLogs);
-  const accountAudit = useAuditHistory(employee?.userId, getLinkedUserAuditLogs);
-  const logs = useMemo(() => mergeEmployeeAuditLogs(
-    employeeAudit.logs.filter((log) => log.resource.id === employee?.id),
-    accountAudit.logs.filter((log) => log.resource.id === employee?.userId),
-  ), [employeeAudit.logs, accountAudit.logs, employee?.id, employee?.userId]);
-  const auditLoading = employeeAudit.isLoading || Boolean(employee?.userId && accountAudit.isLoading);
-  const auditError = [
-    employeeAudit.error && `Lịch sử nhân viên: ${employeeAudit.error}`,
-    employee?.userId && accountAudit.error && `Lịch sử tài khoản liên kết: ${accountAudit.error}`,
-  ].filter(Boolean).join(" ");
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState(false);
-  const [visibleLogs, setVisibleLogs] = useState(5);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
@@ -617,8 +598,7 @@ export function EmployeeDetailPage({
         message: "Đã lưu cập nhật hồ sơ nhân viên.",
         tone: "success",
       });
-      void employeeAudit.reload();
-      void accountAudit.reload();
+      setHistoryVersion((version) => version + 1);
     } catch (error) {
       if (updatedEmployee !== employee) {
         setEmployee(updatedEmployee);
@@ -1279,64 +1259,7 @@ export function EmployeeDetailPage({
           </div>
         )}
       </SurfaceCard>
-      <section className="employee-activity-section">
-        <div className="employee-activity-heading">
-          <div>
-            <h2>Lịch sử</h2>
-          </div>
-        </div>
-        <SurfaceCard className="employee-activity-card">
-          <div className="employee-activity-list">
-            {(auditLoading || auditError) && (
-              <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => {
-                if (employeeAudit.error) void employeeAudit.reload();
-                if (accountAudit.error) void accountAudit.reload();
-              }} />
-            )}
-            {logs.slice(0, visibleLogs).map((log) => {
-              const changes = employeeChangeDetails(log, references, people);
-              return (
-                <article className="activity-log-row" key={log._id ?? log.id}>
-                  <div>
-                    <strong>
-                      {formatAuditSentence({
-                        action: log.action,
-                        metadata: log.metadata,
-                        actor: log.actor,
-                        currentUserId,
-                        resourceType: log.resource.type,
-                        resourceName: log.resource.type === 'USER'
-                          ? log.resource.code || employee.workEmail || employee.fullName
-                          : employee.fullName,
-                      })}
-                    </strong>
-                    {changes.length > 0 && (
-                      <p>Thay đổi: {changes.join(" · ")}</p>
-                    )}
-                  </div>
-                  <time>{dateTime(log.occurredAt)}</time>
-                </article>
-              );
-            })}
-            {!auditLoading && !auditError && !logs.length && (
-              <p className="employee-activity-empty">
-                Chưa có lịch sử liên quan đến nhân viên hoặc tài khoản liên kết.
-              </p>
-            )}
-          </div>
-          {visibleLogs < logs.length && (
-            <div className="employee-activity-more">
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => setVisibleLogs((count) => count + 5)}
-              >
-                Xem thêm
-              </button>
-            </div>
-          )}
-        </SurfaceCard>
-      </section>
+      <ProfileChangeHistory employeeId={employee.id} userId={employee.userId} currentUserId={currentUserId} refreshKey={historyVersion} formatChanges={(log) => employeeChangeDetails(log, references, people)} />
       {toast && (
         <div
           className={`toast-message${toast.tone === "error" ? " toast-error" : ""}`}

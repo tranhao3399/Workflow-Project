@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMotionTokens, useShouldReduceMotion } from '@animate-ui/react/utils/motion'
 import { AnimatePresence, motion } from 'motion/react'
 import { OverviewDashboard } from './Dashboard'
@@ -43,6 +43,7 @@ import { normalizeSearchText } from '../utils/formatters'
 import { hasAllPermissions, hasPermission } from '../utils/permissions'
 import { resolveNotificationTarget } from '../utils/notification-target'
 import { vietnameseToastMessage } from '../utils/api-errors'
+import type { RequestDetailContext, RequestNavigationAccess } from '../utils/request-navigation'
 
 interface WorkspaceProps {
   user: AuthUser
@@ -148,7 +149,7 @@ function getWorkflowDefinitionId(pathname: string): string | null {
 }
 
 function getRequestId(pathname: string): string | null {
-  const match = /^\/(?:requests|my-requests)\/([^/]+)$/.exec(pathname)
+  const match = /^\/(?:requests|my-requests)\/([^/]+)$/.exec(normalizePathname(pathname))
   return match && match[1] !== 'new' ? match[1] : null
 }
 
@@ -424,12 +425,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => window.localStorage.getItem('workflow:sidebar-collapsed') === 'true')
   const [approvalInboxReturnSearch, setApprovalInboxReturnSearch] = useState('')
   const [requestMonitoringReturnSearch, setRequestMonitoringReturnSearch] = useState('')
-  const [requestOrigin, setRequestOrigin] = useState<'inbox' | 'monitoring' | 'own'>(() => {
-    const from = new URLSearchParams(window.location.search).get('from')
-    if (from === 'approval-inbox') return 'inbox'
-    if (from === 'request-monitoring') return 'monitoring'
-    return 'own'
-  })
+  const [requestNavigation, setRequestNavigation] = useState<{ source: string; context: RequestDetailContext } | null>(null)
+  const requestNavigationSource = useRef('')
 
   const refreshCurrentUser = useCallback(() => {
     void getCurrentUser().then(onCurrentUserUpdated).catch(() => undefined)
@@ -437,7 +434,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
   const permissionKeys = useMemo(() => user.permissionKeys ?? [], [user.permissionKeys])
   const navigationItems = useMemo(
-    () => toNavigationItems(menuModules).filter((item) => canAccessPage(item.key, permissionKeys, user)),
+    () => toNavigationItems(menuModules.filter(module => module.isEnabled)).filter((item) => canAccessPage(item.key, permissionKeys, user)),
     [menuModules, permissionKeys, user],
   )
   const globalSearchMatches = useMemo(() => {
@@ -451,13 +448,23 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const designNavigation = navigationItems.filter((item) => item.section === 'design')
   const administrationNavigation = navigationItems.filter((item) => item.section === 'administration')
   const meta = pageMeta[activePage]
-  const requestOpenedFromInbox = activePage === 'request-detail'
-    && (requestOrigin === 'inbox' || new URLSearchParams(window.location.search).get('from') === 'approval-inbox')
-  const requestOpenedFromMonitoring = activePage === 'request-detail'
-    && (requestOrigin === 'monitoring' || new URLSearchParams(window.location.search).get('from') === 'request-monitoring')
   const selectedApprovalTaskId = activePage === 'request-detail'
     ? new URLSearchParams(window.location.search).get('taskId') ?? undefined
     : undefined
+  const requestNavigationAccess = useMemo<RequestNavigationAccess>(() => ({
+    own: navigationItems.some(item => item.key === 'my-requests'),
+    approval: hasPermission(permissionKeys, 'APPROVALS.HANDLE') && navigationItems.some(item => item.key === 'approval-inbox'),
+    monitoring: navigationItems.some(item => item.key === 'request-monitoring'),
+    monitorAll: hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL'),
+  }), [navigationItems, permissionKeys])
+  const requestNavigationKey = JSON.stringify([user.id, selectedRequestId, selectedApprovalTaskId, requestNotificationNavigation, requestNavigationAccess])
+  requestNavigationSource.current = requestNavigationKey
+  const detailContext: RequestDetailContext = requestNavigation?.source === requestNavigationKey ? requestNavigation.context : 'standalone'
+  const requestOpenedFromInbox = activePage === 'request-detail' && detailContext === 'approver'
+  const requestOpenedFromMonitoring = activePage === 'request-detail' && detailContext === 'monitoring'
+  const handleRequestNavigation = useCallback((context: RequestDetailContext) => {
+    if (requestNavigationSource.current === requestNavigationKey) setRequestNavigation({ source: requestNavigationKey, context })
+  }, [requestNavigationKey])
   const newUserEmployeeId = activePage === 'new-user'
     ? new URLSearchParams(window.location.search).get('employeeId') ?? accountEmployeeId ?? undefined
     : undefined
@@ -492,6 +499,8 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     ? 'approval-inbox'
     : requestOpenedFromMonitoring
       ? 'request-monitoring'
+      : activePage === 'request-detail'
+        ? detailContext === 'requester' ? 'my-requests' : 'overview'
       : employeeReturnTo === 'user-detail'
       ? 'users'
       : employeeReturnTo === 'department-detail'
@@ -510,7 +519,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     }
     const requestPath = canonicalRequestPath(window.location.pathname)
     if (requestPath) {
-      window.history.replaceState(null, '', requestPath)
+      window.history.replaceState(null, '', `${requestPath}${window.location.search}`)
       return
     }
     if (activePage === 'overview' && window.location.pathname !== '/overview') {
@@ -545,7 +554,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     }
     void loadMenu()
     return () => { isCurrent = false }
-  }, [user.hasManagedScope, user.id, user.role])
+  }, [permissionKeys, user.hasManagedScope, user.id, user.role])
 
   useEffect(() => {
     let isCurrent = true
@@ -584,14 +593,6 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
       setSelectedRequestId(getRequestId(window.location.pathname))
       const nextRouteKey = getRouteKey(window.location.pathname)
       const nextParams = new URLSearchParams(window.location.search)
-      const fromParam = nextParams.get('from')
-      setRequestOrigin(
-        fromParam === 'approval-inbox'
-          ? 'inbox'
-          : fromParam === 'request-monitoring'
-            ? 'monitoring'
-            : 'own',
-      )
       setSelectedComposeFormId(
         nextRouteKey === 'new-request'
           ? nextParams.get('composeFormId')
@@ -713,7 +714,6 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setPendingNavigationAction(null)
     if (item.key !== 'approval-inbox') setApprovalInboxReturnSearch('')
     if (item.key !== 'request-monitoring') setRequestMonitoringReturnSearch('')
-    setRequestOrigin('own')
     updatePath(item.key, query)
     setActivePage(item.key)
     setSelectedUserId(null)
@@ -1006,11 +1006,14 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     returnToRequests()
   }
 
+  function returnToOverview() {
+    navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })
+  }
+
   function openRequest(requestId: string, replace = false) {
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     const preservedOrigin = requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own'
-    setRequestOrigin(preservedOrigin)
     const query = preservedOrigin === 'inbox'
       ? '?from=approval-inbox'
       : preservedOrigin === 'monitoring'
@@ -1031,7 +1034,6 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
       ? `?from=approval-inbox&taskId=${encodeURIComponent(taskId)}`
       : '?from=approval-inbox'
     window.history.pushState(null, '', `/requests/${requestId}${query}`)
-    setRequestOrigin('inbox')
     setSelectedRequestId(requestId)
     setActivePage('request-detail')
   }
@@ -1041,26 +1043,25 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setSelectedComposeFormId(null)
     setRequestMonitoringReturnSearch(window.location.pathname === '/request-monitoring' ? window.location.search : '')
     window.history.pushState(null, '', `/requests/${requestId}?from=request-monitoring`)
-    setRequestOrigin('monitoring')
     setSelectedRequestId(requestId)
     setActivePage('request-detail')
   }
 
   function returnToRequests() {
+    if (!requestNavigationAccess.own) return returnToOverview()
     setHasUnsavedChanges(false)
     setCreateModalState({ open: false })
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
-    setRequestOrigin('own')
     setActivePage('my-requests')
     updatePath('my-requests')
   }
 
   function returnToApprovalInbox() {
+    if (!requestNavigationAccess.approval) return returnToOverview()
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
-    setRequestOrigin('own')
     const nextPath = approvalInboxReturnSearch ? `/approval-inbox${approvalInboxReturnSearch}` : '/approval-inbox'
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.pushState(null, '', nextPath)
@@ -1069,10 +1070,10 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   }
 
   function returnToRequestMonitoring() {
+    if (!requestNavigationAccess.monitoring) return returnToOverview()
     setHasUnsavedChanges(false)
     setSelectedComposeFormId(null)
     setSelectedRequestId(null)
-    setRequestOrigin('own')
     const nextPath = requestMonitoringReturnSearch ? `/request-monitoring${requestMonitoringReturnSearch}` : '/request-monitoring'
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.pushState(null, '', nextPath)
@@ -1104,8 +1105,6 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
       setHasUnsavedChanges(false)
       if (target.requestId) {
         setRequestNotificationNavigation((version) => version + 1)
-        const fromParam = new URL(target.path, window.location.origin).searchParams.get('from')
-        setRequestOrigin(fromParam === 'approval-inbox' ? 'inbox' : fromParam === 'request-monitoring' ? 'monitoring' : 'own')
         window.history.pushState(null, '', target.path)
         setSelectedRequestId(target.requestId)
         setActivePage('request-detail')
@@ -1156,7 +1155,10 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   }
 
   function renderContent() {
-    if (!canAccessPage(activePage, permissionKeys, user)) return <PermissionDeniedState />
+    const listKey = activePage === 'new-request' ? 'my-requests' : activePage
+    const isRequestList = ['my-requests', 'approval-inbox', 'request-monitoring'].includes(listKey)
+    if ((isRequestList || activePage === 'request-detail') && isMenuLoading) return <LoadingState />
+    if (!canAccessPage(activePage, permissionKeys, user) || (isRequestList && !navigationItems.some(item => item.key === listKey))) return <PermissionDeniedState onBack={returnToOverview} />
     if (activePage === 'my-account') return <MyAccountPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onPasswordChanged={onPasswordChanged} onCurrentUserUpdated={onCurrentUserUpdated} />
     if (activePage === 'settings') return <SettingsPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onOpenMyAccount={openMyAccount} onNotify={notify} />
     if (activePage === 'my-requests') {
@@ -1202,20 +1204,18 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         ? returnToApprovalInbox
         : requestOpenedFromMonitoring
           ? returnToRequestMonitoring
-          : returnToRequests
-      const detailContext = requestOpenedFromMonitoring
-        ? 'monitoring'
-        : requestOpenedFromInbox || Boolean(selectedApprovalTaskId)
-          ? 'approver'
-          : 'requester'
+          : detailContext === 'requester' ? returnToRequests : returnToOverview
       return (
         <RequestDetailPage
-          key={`${selectedRequestId}:${selectedApprovalTaskId ?? (requestOpenedFromInbox ? 'inbox' : requestOpenedFromMonitoring ? 'monitoring' : 'own')}:${requestNotificationNavigation}`}
+          key={`${selectedRequestId}:${selectedApprovalTaskId ?? ''}:${requestNotificationNavigation}`}
           requestId={selectedRequestId}
           initialChatterTab={new URLSearchParams(window.location.search).get('tab') === 'comments' ? 'COMMENT' : 'HISTORY'}
           currentUserId={user.id}
           taskId={selectedApprovalTaskId}
           viewContext={detailContext}
+          navigationAccess={requestNavigationAccess}
+          onNavigationResolved={handleRequestNavigation}
+          onReturnToOverview={returnToOverview}
           onBack={requestReturnAction}
           onDeleted={requestReturnAction}
           onOpenRequest={openRequest}

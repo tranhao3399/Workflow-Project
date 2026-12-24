@@ -4,7 +4,7 @@ import { ClientSession, Model, Types } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
-import { formatRequestNotificationSummary } from '../notifications/notification-request-format.helper.js';
+import { formatRequestNotificationSummary, RESUBMITTED_APPROVAL_ACTION } from '../notifications/notification-request-format.helper.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   extractLeaveDaysFromFormData,
@@ -36,6 +36,7 @@ import type {
   RuntimeCondition,
   RuntimeWorkflowSnapshot,
   RuntimeWorkflowStep,
+  ResubmissionNotificationContext,
   WorkflowRuntimeResult,
 } from './workflow-runtime.types.js';
 
@@ -66,11 +67,12 @@ export class WorkflowRuntimeService {
     request: RequestDocument,
     stepKey: string,
     session: ClientSession,
+    resubmission?: ResubmissionNotificationContext,
   ): Promise<WorkflowRuntimeResult> {
     if (request.status !== 'IN_PROGRESS') {
       throw this.runtimeConflict('WORKFLOW_NOT_IN_PROGRESS', 'Phiếu không ở trạng thái cho phép tiếp tục Workflow.');
     }
-    return this.advanceWithSnapshot(request, this.snapshot(request), stepKey, session);
+    return this.advanceWithSnapshot(request, this.snapshot(request), stepKey, session, undefined, undefined, resubmission);
   }
 
   async enterApprovalStep(
@@ -78,6 +80,7 @@ export class WorkflowRuntimeService {
     step: RuntimeWorkflowStep,
     session: ClientSession,
     actorUserId?: string,
+    resubmission?: ResubmissionNotificationContext,
   ): Promise<WorkflowRuntimeResult> {
     if (step.type !== 'APPROVAL' || !step.assigneeRule || !step.approvalMode) {
       throw this.invalidSnapshot(`Bước ${step.stepKey} không có cấu hình phê duyệt hợp lệ.`);
@@ -139,15 +142,22 @@ export class WorkflowRuntimeService {
         metadata: { approvalMode: step.approvalMode, requiredApprovals },
       }, session);
       const createdByUserId = actorUserId ?? request.requesterUserId;
+      const combined = Boolean(resubmission?.revisionActorUserIds.has(task.assigneeUserId.toString()));
       await this.notifications.createPersonal({
         recipientUserId: task.assigneeUserId,
         type: 'APPROVAL',
-        title: 'Bạn có phiếu cần phê duyệt',
-        message: `${requesterName} vừa gửi ${requestSummary} — Bước: ${step.name}.`,
-        link: `/requests/${request._id.toString()}?from=approval-inbox`,
+        title: combined ? 'Phiếu đã được bổ sung và gửi lại' : 'Bạn có phiếu cần phê duyệt',
+        message: combined
+          ? `${requesterName} đã bổ sung và gửi lại ${requestSummary} — Cần phê duyệt tại bước ${step.name}.`
+          : `${requesterName} vừa gửi ${requestSummary} — Bước: ${step.name}.`,
+        link: combined
+          ? `/requests/${request._id.toString()}?from=approval-inbox&taskId=${task._id.toString()}`
+          : `/requests/${request._id.toString()}?from=approval-inbox`,
         resource: { type: 'APPROVAL_TASK', id: task._id },
         ...(createdByUserId ? { createdByUserId } : {}),
         data: {
+          ...(resubmission ? { revisionRound: resubmission.revisionRound } : {}),
+          ...(combined && resubmission ? { action: RESUBMITTED_APPROVAL_ACTION, resubmittedAt: resubmission.resubmittedAt.toISOString(), taskId: task._id.toString() } : {}),
           requestId: request._id.toString(),
           requestNo: request.requestNo,
           stepKey: step.stepKey,
@@ -159,7 +169,7 @@ export class WorkflowRuntimeService {
           request._id,
           step.stepKey,
           stepRunNo,
-          'ASSIGNED',
+          resubmission ? `${combined ? RESUBMITTED_APPROVAL_ACTION : 'ASSIGNED'}:RESUBMISSION:${resubmission.revisionRound}` : 'ASSIGNED',
         ),
       }, session);
     }
@@ -415,6 +425,7 @@ export class WorkflowRuntimeService {
     session: ClientSession,
     lastApprovalOutcome?: ApprovalTransitionOutcome,
     decisionContext?: ApprovalDecisionContext,
+    resubmission?: ResubmissionNotificationContext,
   ): Promise<WorkflowRuntimeResult> {
     const steps = new Map(snapshot.steps.map((step) => [step.stepKey, step]));
     let stepKey = initialStepKey;
@@ -422,7 +433,7 @@ export class WorkflowRuntimeService {
       const step = steps.get(stepKey);
       if (!step) throw this.invalidSnapshot(`Không tìm thấy Workflow step: ${stepKey}`);
       if (step.type === 'APPROVAL') {
-        return this.enterApprovalStep(request, step, session, decisionContext?.actorUserId);
+        return this.enterApprovalStep(request, step, session, decisionContext?.actorUserId, resubmission);
       }
       if (step.type === 'END') {
         const effectiveEndResult = step.endResult === 'REJECTED' || lastApprovalOutcome === 'REJECTED'
@@ -466,7 +477,12 @@ export class WorkflowRuntimeService {
     });
   }
 
-  private snapshot(request: RequestDocument): RuntimeWorkflowSnapshot {
+  /** Parse only the request's frozen version; this performs no runtime actions. */
+  readSnapshot(request: Pick<Request, 'workflowSnapshot'>): RuntimeWorkflowSnapshot {
+    return this.snapshot(request);
+  }
+
+  private snapshot(request: Pick<Request, 'workflowSnapshot'>): RuntimeWorkflowSnapshot {
     const value = request.workflowSnapshot;
     if (!this.isRecord(value)) throw this.invalidSnapshot('Phiếu chưa có workflowSnapshot hợp lệ.');
     const startStepKey = this.requiredString(value.startStepKey, 'startStepKey');

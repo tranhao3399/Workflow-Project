@@ -12,7 +12,7 @@ import {
   type EmployeeDocument,
 } from '../employees/schemas/employee.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
-import type { RequestDocument } from '../requests/schemas/request.schema.js';
+import type { Request } from '../requests/schemas/request.schema.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import { User, type UserDocument } from '../users/schemas/user.schema.js';
@@ -35,68 +35,12 @@ export class AssigneeResolverService {
   ) {}
 
   async resolve(
-    request: RequestDocument,
+    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
     rule: RuntimeAssigneeRule,
     session: ClientSession,
     options?: { allowSelfApproval?: boolean },
   ): Promise<ResolvedAssignee[]> {
-    const initialUsers = await this.resolveRuleUsers(request, rule, session);
-    const uniqueUsers = new Map(
-      initialUsers.map((user) => [user._id.toString(), user]),
-    );
-
-    const candidates = [...uniqueUsers.values()];
-    const employeeIds = candidates.flatMap((user) =>
-      user.employeeId ? [user.employeeId] : [],
-    );
-    const employeeDocuments = employeeIds.length
-      ? await this.employees
-          .find({ _id: { $in: employeeIds }, isActive: true })
-          .session(session)
-          .exec()
-      : [];
-    const employeesById = new Map(
-      employeeDocuments.map((employee) => [employee._id.toString(), employee]),
-    );
-
-    const roleIds = [
-      ...new Set(
-        candidates.flatMap((user) =>
-          (user.roleIds ?? []).map((roleId) => roleId.toString()),
-        ),
-      ),
-    ];
-    const approverRoles = roleIds.length
-      ? await this.roles
-          .find({
-            _id: { $in: roleIds },
-            isActive: true,
-            permissionKeys: APPROVAL_HANDLE_PERMISSION,
-          })
-          .select({ _id: 1 })
-          .session(session)
-          .exec()
-      : [];
-    const approverRoleIds = new Set(
-      approverRoles.map((role) => role._id.toString()),
-    );
-
-    const excludeSelf = options?.allowSelfApproval !== true;
-    const eligible = candidates.filter((user) => {
-      if (excludeSelf && request.requesterUserId && user._id.equals(request.requesterUserId)) {
-        return false;
-      }
-      if (!user.employeeId || !employeesById.has(user.employeeId.toString()))
-        return false;
-      return (user.roleIds ?? []).some((roleId) =>
-        approverRoleIds.has(roleId.toString()),
-      );
-    });
-    const snapshots = await this.snapshotAssignees(
-      eligible,
-      employeesById,
-      session,
-    );
+    const { snapshots, approverRoles } = await this.eligibleAssignees(request, rule, session, options);
     if (!snapshots.length) {
       throw new ConflictException({
         code: 'NO_APPROVER_FOUND',
@@ -126,6 +70,85 @@ export class AssigneeResolverService {
     );
   }
 
+  /** Resolve eligibility without assignment locks, tasks, history or notifications. */
+  async resolveCandidates(
+    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    rule: RuntimeAssigneeRule,
+    session?: ClientSession,
+  ): Promise<ResolvedAssignee[]> {
+    if (rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT') {
+      this.requireRequesterDepartment(request.requesterSnapshot.departmentId);
+    }
+    const { snapshots } = await this.eligibleAssignees(request, rule, session);
+    return snapshots;
+  }
+
+  private async eligibleAssignees(
+    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    rule: RuntimeAssigneeRule,
+    session?: ClientSession,
+    options?: { allowSelfApproval?: boolean },
+  ) {
+    const initialUsers = await this.resolveRuleUsers(request, rule, session);
+    const uniqueUsers = new Map(
+      initialUsers.map((user) => [user._id.toString(), user]),
+    );
+
+    const candidates = [...uniqueUsers.values()];
+    const employeeIds = candidates.flatMap((user) =>
+      user.employeeId ? [user.employeeId] : [],
+    );
+    const employeeDocuments = employeeIds.length
+      ? await this.employees
+          .find({ _id: { $in: employeeIds }, isActive: true })
+          .session(session ?? null)
+          .exec()
+      : [];
+    const employeesById = new Map(
+      employeeDocuments.map((employee) => [employee._id.toString(), employee]),
+    );
+
+    const roleIds = [
+      ...new Set(
+        candidates.flatMap((user) =>
+          (user.roleIds ?? []).map((roleId) => roleId.toString()),
+        ),
+      ),
+    ];
+    const approverRoles = roleIds.length
+      ? await this.roles
+          .find({
+            _id: { $in: roleIds },
+            isActive: true,
+            permissionKeys: APPROVAL_HANDLE_PERMISSION,
+          })
+          .select({ _id: 1 })
+          .session(session ?? null)
+          .exec()
+      : [];
+    const approverRoleIds = new Set(
+      approverRoles.map((role) => role._id.toString()),
+    );
+
+    const excludeSelf = options?.allowSelfApproval !== true;
+    const eligible = candidates.filter((user) => {
+      if (excludeSelf && request.requesterUserId && user._id.equals(request.requesterUserId)) {
+        return false;
+      }
+      if (!user.employeeId || !employeesById.has(user.employeeId.toString()))
+        return false;
+      return (user.roleIds ?? []).some((roleId) =>
+        approverRoleIds.has(roleId.toString()),
+      );
+    });
+    const snapshots = await this.snapshotAssignees(
+      eligible,
+      employeesById,
+      session,
+    );
+    return { snapshots, approverRoles };
+  }
+
   private noApproverMessage(ruleType: RuntimeAssigneeRule['type']): string {
     if (ruleType === 'ROLE_IN_REQUESTER_DEPARTMENT') {
       return 'Không tìm thấy người phê duyệt phù hợp trong phòng ban của người gửi cho vai trò đã chọn (đã loại trừ người tạo phiếu).';
@@ -137,9 +160,9 @@ export class AssigneeResolverService {
   }
 
   async resolveNotificationRecipients(
-    request: RequestDocument,
+    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
     rule: RuntimeAssigneeRule,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<ResolvedAssignee[]> {
     const initialUsers = await this.resolveRuleUsers(request, rule, session);
     const uniqueUsers = new Map(
@@ -154,7 +177,7 @@ export class AssigneeResolverService {
     const employeeDocuments = employeeIds.length
       ? await this.employees
           .find({ _id: { $in: employeeIds }, isActive: true })
-          .session(session)
+          .session(session ?? null)
           .exec()
       : [];
     const employeesById = new Map(
@@ -175,9 +198,9 @@ export class AssigneeResolverService {
   }
 
   private async resolveRuleUsers(
-    request: RequestDocument,
+    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
     rule: RuntimeAssigneeRule,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<UserDocument[]> {
     const requesterDepartmentId = request.requesterSnapshot.departmentId;
     const requesterOrganizationUnitId =
@@ -204,7 +227,7 @@ export class AssigneeResolverService {
             isActive: true,
           })
           .select({ managerEmployeeId: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec();
         return this.usersForEmployeeIds(
           department?.managerEmployeeId ? [department.managerEmployeeId] : [],
@@ -218,7 +241,7 @@ export class AssigneeResolverService {
         const department = await this.departments
           .findOne({ _id: departmentId, isActive: true })
           .select({ managerEmployeeId: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec();
         return this.usersForEmployeeIds(
           department?.managerEmployeeId ? [department.managerEmployeeId] : [],
@@ -234,13 +257,13 @@ export class AssigneeResolverService {
         const department = await this.departments
           .findOne({ _id: organizationUnitId, isActive: true })
           .select({ parentId: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec();
         if (!department?.parentId) return [];
         const parent = await this.departments
           .findOne({ _id: department.parentId, isActive: true })
           .select({ managerEmployeeId: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec();
         return this.usersForEmployeeIds(
           parent?.managerEmployeeId ? [parent.managerEmployeeId] : [],
@@ -267,7 +290,7 @@ export class AssigneeResolverService {
           const department = await this.departments
             .findOne({ _id: departmentId, isActive: true })
             .select({ parentId: 1, managerEmployeeId: 1, unitType: 1 })
-            .session(session)
+            .session(session ?? null)
             .exec();
           if (!department) return [];
           if (department.unitType === OrganizationUnitType.COMPANY) {
@@ -287,7 +310,7 @@ export class AssigneeResolverService {
         if (!roleIds.length) return [];
         return this.users
           .find({ isActive: true, roleIds: { $in: roleIds } })
-          .session(session)
+          .session(session ?? null)
           .exec();
       }
       case 'ROLE_IN_REQUESTER_DEPARTMENT': {
@@ -304,7 +327,7 @@ export class AssigneeResolverService {
             employeeId: { $in: employeeIds },
             roleIds: { $in: roleIds },
           })
-          .session(session)
+          .session(session ?? null)
           .exec();
       }
       case 'POSITION_IN_REQUESTER_DEPARTMENT': {
@@ -326,7 +349,7 @@ export class AssigneeResolverService {
         if (!rule.userIds?.length) return [];
         return this.users
           .find({ _id: { $in: rule.userIds }, isActive: true })
-          .session(session)
+          .session(session ?? null)
           .exec();
       default:
         throw new BadRequestException({
@@ -360,51 +383,51 @@ export class AssigneeResolverService {
 
   private async activeRuleRoleIds(
     roleIds: Types.ObjectId[] | undefined,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<Types.ObjectId[]> {
     if (!roleIds?.length) return [];
     const roles = await this.roles
       .find({ _id: { $in: roleIds }, isActive: true })
       .select({ _id: 1 })
-      .session(session)
+      .session(session ?? null)
       .exec();
     return roles.map((role) => role._id);
   }
 
   private async activeRulePositionIds(
     positionIds: Types.ObjectId[] | undefined,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<Types.ObjectId[]> {
     if (!positionIds?.length) return [];
     const positions = await this.positions
       .find({ _id: { $in: positionIds }, isActive: true })
       .select({ _id: 1 })
-      .session(session)
+      .session(session ?? null)
       .exec();
     return positions.map((position) => position._id);
   }
 
   private async activeEmployeeIds(
     filter: Record<string, unknown>,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<Types.ObjectId[]> {
     const employees = await this.employees
       .find({ ...filter, isActive: true })
       .select({ _id: 1 })
-      .session(session)
+      .session(session ?? null)
       .exec();
     return employees.map((employee) => employee._id);
   }
 
   private async usersForEmployeeIds(
     employeeIds: Types.ObjectId[],
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<UserDocument[]> {
     if (!employeeIds.length) return [];
     const activeEmployees = await this.employees
       .find({ _id: { $in: employeeIds }, isActive: true })
       .select({ _id: 1 })
-      .session(session)
+      .session(session ?? null)
       .exec();
     if (!activeEmployees.length) return [];
     return this.users
@@ -412,14 +435,14 @@ export class AssigneeResolverService {
         employeeId: { $in: activeEmployees.map((employee) => employee._id) },
         isActive: true,
       })
-      .session(session)
+      .session(session ?? null)
       .exec();
   }
 
   private async snapshotAssignees(
     users: UserDocument[],
     employeesById: Map<string, EmployeeDocument>,
-    session: ClientSession,
+    session?: ClientSession,
   ): Promise<ResolvedAssignee[]> {
     const employees = [...employeesById.values()];
     const departmentIds = [
@@ -432,14 +455,14 @@ export class AssigneeResolverService {
       ? await this.departments
           .find({ _id: { $in: departmentIds } })
           .select({ name: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec()
       : [];
     const positions = positionIds.length
       ? await this.positions
           .find({ _id: { $in: positionIds } })
           .select({ name: 1 })
-          .session(session)
+          .session(session ?? null)
           .exec()
       : [];
     const departmentNames = new Map(

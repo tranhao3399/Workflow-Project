@@ -179,7 +179,7 @@ async function run() {
   mode = 'forbidden'
   await act(async () => root.render(history('forbidden')))
   await settle()
-  assert(document.querySelector('[role="alert"]')?.textContent?.includes('không có quyền'), 'Show permission errors explicitly')
+  assert(!document.querySelector('.definition-history-section'), 'Hide forbidden history without retry')
   mode = 'deferred'
   await act(async () => root.render(history('slow')))
   await act(async () => root.render(history('switched', 'WORKFLOW_DEFINITION')))

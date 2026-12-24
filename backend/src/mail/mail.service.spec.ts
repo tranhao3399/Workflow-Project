@@ -195,7 +195,9 @@ describe('MailService', () => {
     expect(rejectedMail.subject).toContain('[Đã từ chối]');
     expect(rejectedMail.html).toContain('Lý do từ chối');
     expect(rejectedMail.html).toContain('Kho không còn laptop dự phòng.<br />Vui lòng đổi sang tuần sau.');
-    expect(rejectedMail.html).toContain('Người xử lý: Dương Khánh Huy');
+    expect(rejectedMail.html).toContain('Người từ chối: Dương Khánh Huy');
+    expect(rejectedMail.text).toContain('Người từ chối: Dương Khánh Huy');
+    expect(rejectedMail.html.match(/Người từ chối:/g)).toHaveLength(1);
     expect(rejectedMail.text).toContain('Lý do từ chối: Kho không còn laptop dự phòng.\nVui lòng đổi sang tuần sau.');
 
     await expect(service.sendRequestNotification({
@@ -213,6 +215,9 @@ describe('MailService', () => {
     const revisionMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string; text: string };
     expect(revisionMail.subject).toBe('[Yêu cầu bổ sung] MUONTHIETBI-000003 - Phiếu cần bổ sung thông tin');
     expect(revisionMail.html).toContain('Nội dung cần bổ sung');
+    expect(revisionMail.html).toContain('Người yêu cầu bổ sung: Dương Khánh Huy');
+    expect(revisionMail.text).toContain('Người yêu cầu bổ sung: Dương Khánh Huy');
+    expect(revisionMail.html).not.toContain('text-transform:uppercase;letter-spacing:0.04em');
     expect(revisionMail.html).toContain('Bổ sung mã tài sản thiết bị cần mượn.');
     expect(revisionMail.text).toContain('Nội dung cần bổ sung: Bổ sung mã tài sản thiết bị cần mượn.');
   });
@@ -242,7 +247,8 @@ describe('MailService', () => {
 
     const approvedWithoutComment = sendMail.mock.calls[0]?.[0] as { html: string; text: string };
     expect(approvedWithoutComment.html).not.toContain('Ghi chú');
-    expect(approvedWithoutComment.html).not.toContain('Người xử lý:');
+    expect(approvedWithoutComment.html).toContain('Người phê duyệt: Dương Khánh Huy');
+    expect(approvedWithoutComment.text).toContain('Người phê duyệt: Dương Khánh Huy');
     expect(approvedWithoutComment.text).not.toContain('Ghi chú:');
 
     await expect(service.sendRequestNotification({
@@ -417,7 +423,7 @@ describe('MailService', () => {
     expect(result.message).toContain('Unauthorized');
   });
 
-  it('given a resubmitted revision email, when sending to approver, then uses approver-facing intro, resubmittedAt timestamp, and hides duplicate requestTitle', async () => {
+  it('given a resubmission-only email without an assigned task, when sending, then uses informational copy and preserves the resubmission timestamp', async () => {
     const sendMail = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
     const service = new MailService(createConfig({
@@ -450,9 +456,11 @@ describe('MailService', () => {
     const sent = sendMail.mock.calls[0]?.[0] as { subject: string; html: string; text: string };
     expect(sent.subject).toBe('[Đã gửi lại] DE_XUAT_THANH_TOAN-000003 - Đề xuất thanh toán chi phí');
     expect(sent.html).toContain(
-      '<strong>Trần Minh Hào</strong> đã bổ sung thông tin và gửi lại phiếu yêu cầu. Vui lòng kiểm tra và tiếp tục xử lý tại bước <strong>Kế toán kiểm tra chứng từ</strong>.',
+      '<strong>Trần Minh Hào</strong> đã bổ sung thông tin và gửi lại phiếu yêu cầu. Phiếu đang ở bước <strong>Kế toán kiểm tra chứng từ</strong>.',
     );
     expect(sent.html).not.toContain('Phiếu yêu cầu của bạn cần bổ sung thông tin');
+    expect(sent.html).not.toContain('Vui lòng kiểm tra và tiếp tục xử lý');
+    expect(sent.html).not.toContain('Xem và phê duyệt');
     expect(sent.html).toContain('Thời gian gửi lại');
     expect(sent.html).toContain('08/12/2026 15:12');
     expect(sent.html).not.toContain('08/12/2026 14:07');
@@ -460,6 +468,23 @@ describe('MailService', () => {
     expect(sent.html).not.toContain('>Tiêu đề phiếu<');
     expect(sent.text).toContain('Thời gian gửi lại: 08/12/2026 15:12');
     expect(sent.text).not.toContain('Tiêu đề phiếu:');
+  });
+
+  it.each(['APPROVAL', 'REVISION'] as const)('renders a combined resubmission/assignment email through the allowed %s email channel', async type => {
+    const sendMail = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as unknown as Transporter);
+    const service = new MailService(createConfig({ MAIL_HOST: 'smtp.example.test', MAIL_PORT: '587', MAIL_USER: 'sender@example.test', MAIL_PASSWORD: 'test', MAIL_FROM: 'sender@example.test' }));
+    await service.sendRequestNotification({ toEmail: 'reviewer@example.test', type, notificationAction: 'RESUBMITTED_FOR_APPROVAL', title: 'Phiếu đã được bổ sung và gửi lại', message: 'Sender resubmitted', requesterName: 'Người gửi <An>', requestNo: 'REQ-123', requestTitle: 'Mua sắm', stepName: 'Kế toán kiểm tra', assignedAt: new Date('2026-12-24T01:00:00Z'), resubmittedAt: new Date('2026-12-24T01:00:00Z'), actionUrl: 'https://workflow.example.test/requests/request?from=approval-inbox&taskId=task-2' });
+    const sent = sendMail.mock.calls[0][0] as { html: string; text: string; subject: string };
+    expect(sent.html).toContain('Phiếu đã được bổ sung và gửi lại');
+    expect(sent.html).toContain('Người gửi &lt;An&gt;');
+    expect(sent.html).toContain('đang chờ bạn phê duyệt tại bước');
+    expect(sent.html).toContain('Xem và phê duyệt');
+    expect(sent.html).toContain('taskId=task-2');
+    expect(sent.text).toContain('Người gửi <An> đã bổ sung và gửi lại');
+    expect(sent.text).toContain('Kế toán kiểm tra');
+    expect(sent.subject).toContain('REQ-123');
+    expect(sent.subject).toContain('Phiếu đã được bổ sung và gửi lại');
   });
 
   it('given workflow service task and reassigned approval emails, when sending, then formats [Thông báo] and [Chuyển giao phê duyệt] subjects cleanly', async () => {
@@ -491,6 +516,8 @@ describe('MailService', () => {
       recipientName: 'Lê Quản Lý',
       type: 'APPROVAL',
       notificationAction: 'REASSIGNED',
+      actorName: 'Người giao <An>',
+      decisionComment: 'Đi công tác',
       title: 'Bạn được chuyển giao một task phê duyệt',
       message: 'Trần Minh Hào — DE_XUAT_THANH_TOAN-000004 được chuyển cho bạn.',
       requestNo: 'DE_XUAT_THANH_TOAN-000004',
@@ -500,7 +527,7 @@ describe('MailService', () => {
     })).resolves.toBe(true);
 
     const workflowMail = sendMail.mock.calls[0]?.[0] as { subject: string };
-    const reassignedMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string };
+    const reassignedMail = sendMail.mock.calls[1]?.[0] as { subject: string; html: string; text: string };
     expect(workflowMail.subject).toBe(
       '[Thông báo] DE_XUAT_THANH_TOAN-000004 - Phiếu thanh toán chi phí đã được duyệt',
     );
@@ -508,5 +535,10 @@ describe('MailService', () => {
       '[Chuyển giao phê duyệt] DE_XUAT_THANH_TOAN-000004 - Đề xuất thanh toán chi phí',
     );
     expect(reassignedMail.html).toContain('vừa được chuyển giao cho bạn xử lý');
+    expect(reassignedMail.html).toContain('Lý do chuyển giao');
+    expect(reassignedMail.html).toContain('Người chuyển giao: Người giao &lt;An&gt;');
+    expect(reassignedMail.text).toContain('Người chuyển giao: Người giao <An>');
+    expect(reassignedMail.html).toContain('font-size:11.5px');
+    expect(reassignedMail.html).not.toContain('Người xử lý:');
   });
 });

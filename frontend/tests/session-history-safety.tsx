@@ -112,8 +112,8 @@ setAuthSession('valid-access', new Date(Date.now() + 3600000).toISOString())
     let accountLogs: typeof userLogs = userLogs
     window.fetch = async (input, options) => {
       const url = new URL(String(input), location.origin)
-      if (url.pathname.endsWith('/audit-logs')) {
-        const isEmployee = url.searchParams.get('resourceType') === 'EMPLOYEE'
+      if (/\/(employees|users)\/[^/]+\/activity$/.test(url.pathname)) {
+        const isEmployee = url.pathname.includes('/employees/')
         if (isEmployee) employeeCalls += 1
         else userCalls += 1
         const status = isEmployee ? employeeStatus : userStatus
@@ -159,11 +159,16 @@ setAuthSession('valid-access', new Date(Date.now() + 3600000).toISOString())
     userStatus = 200
     accountLogs = []
     await render('denied')
-    await waitFor(() => history().includes('Bạn không có quyền xem lịch sử'))
-    check(!history().includes('Chưa có lịch sử'), '403 must show permission denial rather than an empty history')
+    await waitFor(() => history().includes('Chưa có lịch sử'))
+    check(!document.querySelector('.employee-activity-section button'), '403 must not offer retry')
+    employeeStatus = 403
+    userStatus = 403
+    await render('both-denied')
+    await waitFor(() => !document.querySelector('.employee-activity-section'))
     employeeStatus = 200
+    userStatus = 200
     employeeLogs = []
-    await clickText('Thử lại')
+    await render('empty')
     await waitFor(() => history().includes('Chưa có lịch sử'))
     check(!document.querySelector('.employee-activity-section .history-feedback'), 'Successful empty history must clear previous errors')
     evidence.push('PASS: employee history supports partial results, independent retry, 403, successful empty state, and successful saves despite audit reload errors.')

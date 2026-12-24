@@ -11,13 +11,14 @@ if (!browser) throw new Error('Set BROWSER_PATH to a Chrome/Chromium/Edge execut
 const inspectorScrollOnly = process.argv.includes('--properties-scroll')
 const builderUiOnly = process.argv.includes('--builder-ui')
 const sectionDividersOnly = process.argv.includes('--section-dividers')
+const dragVisualsOnly = process.argv.includes('--drag-visuals')
 const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
 const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
 if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
 const viewport = viewportMatch
   ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) }
-  : inspectorScrollOnly || builderUiOnly || sectionDividersOnly ? { width: 1440, height: 900 } : undefined
-const outputName = sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
+  : inspectorScrollOnly || builderUiOnly || sectionDividersOnly || dragVisualsOnly ? { width: 1440, height: 900 } : undefined
+const outputName = dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
 const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
@@ -70,7 +71,7 @@ try {
   await command('Page.enable')
   await command('Emulation.setFocusEmulationEnabled', { enabled: true })
   if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
-  const scenarioQuery = sectionDividersOnly ? '?scenario=section-dividers' : builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
+  const scenarioQuery = dragVisualsOnly ? '?scenario=drag-visuals' : sectionDividersOnly ? '?scenario=section-dividers' : builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
   await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${scenarioQuery}` })
   let result
   const handledHoverPhases = new Set()

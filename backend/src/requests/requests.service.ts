@@ -664,9 +664,6 @@ export class RequestsService {
         toStatus: 'IN_PROGRESS',
         metadata: { revisionRound: request.revisionRound, routingRestarted: routingChanged },
       }, session);
-      const runtimeResult = await this.runtime.advance(request, resumeStepKey, session);
-      const notificationStepKey = runtimeResult.currentStepKey ?? resumeStepKey;
-      const notificationStepRunNo = runtimeResult.stepRunNo ?? nextStepRunNo;
       const revisionActors = await this.revisionActorUserIds(
         request._id,
         request.revisionRound - 1,
@@ -674,6 +671,19 @@ export class RequestsService {
       );
       revisionActors.delete(userId);
       revisionActors.delete(request.requesterUserId.toString());
+      const runtimeResult = await this.runtime.advance(request, resumeStepKey, session, {
+        revisionActorUserIds: new Set(revisionActors),
+        resubmittedAt,
+        revisionRound: request.revisionRound,
+      });
+      const notificationStepKey = runtimeResult.currentStepKey ?? resumeStepKey;
+      const notificationStepRunNo = runtimeResult.stepRunNo ?? nextStepRunNo;
+      // The runtime already emitted a combined or assignment notification for these recipients.
+      const assignedTasks = runtimeResult.taskIds?.length
+        ? await this.tasks.find({ _id: { $in: runtimeResult.taskIds }, requestId: request._id, status: 'PENDING' })
+            .select({ assigneeUserId: 1 }).session(session).lean().exec()
+        : [];
+      for (const task of assignedTasks) revisionActors.delete(task.assigneeUserId.toString());
       const requesterName = request.requesterSnapshot?.fullName?.trim();
       const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
       for (const recipientUserId of revisionActors) {
@@ -692,12 +702,13 @@ export class RequestsService {
             stepKey: notificationStepKey,
             stepRunNo: notificationStepRunNo,
             resubmittedAt: resubmittedAt.toISOString(),
+            revisionRound: request.revisionRound,
           },
           dedupeKey: this.notificationDedupeKey(
             request._id,
             notificationStepKey,
             notificationStepRunNo,
-            'RESUBMITTED',
+            `RESUBMITTED:${request.revisionRound}`,
           ),
         }, session);
       }

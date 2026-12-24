@@ -1,4 +1,5 @@
 import { apiClient } from './api-client'
+import type { AuditChangesDisplay } from '../utils/audit-display'
 
 export interface EmployeeAuditLog {
   metadata?: Record<string, unknown>
@@ -7,16 +8,12 @@ export interface EmployeeAuditLog {
   occurredAt: string
   actor: { userId?: string; fullName?: string; employeeCode?: string; rolesAtTime?: string[] }
   action: string
+  summary?: string
   resource: { type: string; id: string; code?: string }
-  changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> }
+  changes?: AuditChangesDisplay
 }
 
-const relevantActions = new Set([
-  'EMPLOYEE.CREATED', 'EMPLOYEE.UPDATED', 'EMPLOYEE.ACTIVATED', 'EMPLOYEE.DEACTIVATED', 'EMPLOYEE.AVATAR_UPDATED', 'EMPLOYEE.AVATAR_REMOVED',
-  'USER.EMPLOYEE_LINKED', 'USER.EMPLOYEE_UNLINKED', 'USER.CREATED', 'USER.UPDATED', 'USER.DEACTIVATED',
-])
-
-interface AuditResponse { data: EmployeeAuditLog[] }
+interface AuditResponse { data: EmployeeAuditLog[]; pagination?: { totalPages: number } }
 
 export function getEmployeeAuditLogs(employeeId: string): Promise<EmployeeAuditLog[]> {
   return getResourceAuditLogs('EMPLOYEE', employeeId)
@@ -27,8 +24,14 @@ export function getLinkedUserAuditLogs(userId: string): Promise<EmployeeAuditLog
 }
 
 async function getResourceAuditLogs(type: 'EMPLOYEE' | 'USER', id: string): Promise<EmployeeAuditLog[]> {
-  const response = await apiClient<AuditResponse>(`/audit-logs?resourceType=${type}&resourceId=${encodeURIComponent(id)}&page=1&limit=100`)
-  return response.data.filter((event) => relevantActions.has(event.action))
+  const logs: EmployeeAuditLog[] = []
+  let page = 1
+  while (true) {
+    const response = await apiClient<AuditResponse>(`/${type === 'EMPLOYEE' ? 'employees' : 'users'}/${encodeURIComponent(id)}/activity?page=${page}&limit=50`)
+    logs.push(...response.data.map(event => ({ ...event, actor: event.actor ?? {} })))
+    if (page >= (response.pagination?.totalPages ?? 1)) return logs
+    page++
+  }
 }
 
 export function mergeEmployeeAuditLogs(...sources: EmployeeAuditLog[][]): EmployeeAuditLog[] {

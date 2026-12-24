@@ -35,7 +35,7 @@ window.fetch = async (input, options) => {
   if (url.pathname.endsWith('/departments/review-dept')) return json({ data: {
     _id: 'review-dept', name: 'Phòng ban kiểm thử', code: 'REVIEW_DEPT', isActive: true, unitType: 'UNCLASSIFIED', sortOrder: 0,
   } })
-  if (url.pathname.endsWith('/audit-logs')) {
+  if (url.pathname.endsWith('/audit-logs') || /\/users\/[^/]+\/activity$/.test(url.pathname)) {
     auditCalls += 1
     const respond = () => auditStatus === 200 ? json({ data: [] }) : json({ message: auditStatus === 403 ? 'Bạn không có quyền xem lịch sử.' : 'Lỗi máy chủ.' }, auditStatus)
     if (deferAudit) return new Promise<Response>((resolve) => { pendingAudit = () => resolve(respond()) })
@@ -84,11 +84,11 @@ async function verifyHistory(kind: 'user' | 'department') {
   check(!document.querySelector('.employee-activity-card')?.textContent?.includes('Chưa có lịch sử'), 'Pending history must not look empty')
   deferAudit = false
   await act(async () => pendingAudit!())
-  await waitFor(() => Boolean(document.querySelector('.history-feedback')))
-  check(document.querySelector('.history-feedback')?.textContent?.includes('Bạn không có quyền'), `${kind}: missing 403 message`)
+  await waitFor(() => !document.querySelector('.employee-activity-card'))
+  check(!document.querySelector('.history-feedback button'), `${kind}: 403 must not offer retry`)
   auditStatus = 500
-  await act(async () => document.querySelector<HTMLButtonElement>('.history-feedback button')!.click())
-  await settle()
+  await act(async () => root.render(<React.Fragment key={`${kind}-retry`}>{page}</React.Fragment>))
+  await waitFor(() => Boolean(document.querySelector('.history-feedback')))
   check(document.querySelector('.history-feedback')?.textContent?.includes('Không thể tải lịch sử'), `${kind}: missing load failure message`)
   auditStatus = 200
   await act(async () => document.querySelector<HTMLButtonElement>('.history-feedback button')!.click())
@@ -102,7 +102,7 @@ async function verifyHistory(kind: 'user' | 'department') {
     canViewEmployees={false} canUpdateDepartment={false} canDeleteDepartment={false} canViewJobTitles={false} canViewAuditLogs={false} />))
   await settle()
   check(auditCalls === calls, `${kind}: history should not fetch without permission`)
-  check(document.querySelector('.history-feedback')?.textContent?.includes('Bạn không có quyền'), `${kind}: missing no-permission state`)
+  check(!document.querySelector('.employee-activity-card'), `${kind}: hide history without permission`)
 }
 const unloadPrevented = () => {
   const event = new Event('beforeunload', { cancelable: true })

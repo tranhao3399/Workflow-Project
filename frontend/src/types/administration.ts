@@ -28,6 +28,7 @@ export interface UserFormValues {
 export type UserActivityAction = string
 
 export interface UserActivityLog {
+  summary?: string
   metadata?: Record<string, unknown>
   id: string
   actorId: string

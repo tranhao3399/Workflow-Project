@@ -12,7 +12,10 @@ const viewportArgument = process.argv.find((argument) => argument.startsWith('--
 const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
 if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
 const viewport = viewportMatch ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) } : undefined
-const outputName = viewport ? `request-save-safety-${viewport.width}x${viewport.height}.png` : 'request-save-safety.png'
+const navigationOnly = process.argv.includes('--navigation')
+const reassignDialogOnly = process.argv.includes('--reassign-dialog')
+const testName = reassignDialogOnly ? 'reassign-dialog' : process.argv.includes('--profile-history') ? 'profile-history' : navigationOnly ? 'request-navigation' : 'request-save-safety'
+const outputName = viewport ? `${testName}-${viewport.width}x${viewport.height}.png` : `${testName}.png`
 const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
@@ -64,7 +67,8 @@ try {
   await command('Runtime.enable')
   await command('Page.enable')
   if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
-  await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/request-save-safety.html` })
+  if (navigationOnly || reassignDialogOnly) await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/${testName}.html` })
   let result
   for (let attempt = 0; attempt < 300; attempt += 1) {
     const evaluation = await command('Runtime.evaluate', { expression: '({phase: document.getElementById("result")?.dataset.phase, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })

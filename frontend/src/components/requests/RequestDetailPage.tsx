@@ -1,3 +1,4 @@
+import { RequestContentHeader } from './RequestContentHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, CircleAlert, CircleX, Flag, MessageSquareText, RotateCcw, X } from 'lucide-react'
 import {
@@ -7,6 +8,7 @@ import {
   getRequest,
   getRequestComposeContext,
   getRequestHistory,
+  isRequestInManagedList,
   recreateRequestFromDraft,
   resubmitRequest,
   submitRequest,
@@ -16,7 +18,6 @@ import { uploadRequestFile } from '../../services/files.service'
 import { approveTask, getApprovalTask, reassignApprovalTask, rejectTask, requestTaskRevision } from '../../services/approvals.service'
 import { ApiError } from '../../services/api-client'
 import {
-  approvalTaskStatus,
   requestStatus,
   type ApprovalHistory,
   type ApprovalTask,
@@ -30,10 +31,11 @@ import { buildWorkflowProgressSteps, orderedRequestHistory } from '../../utils/r
 import { normalizeWorkflowText } from '../../utils/workflow-display'
 import { emitNotificationUnreadDelta } from '../../utils/notification-events'
 import { notifyRequestMutation } from '../../utils/request-events'
+import { isCurrentAssignedTask, resolveRequestNavigation, type RequestDetailContext, type RequestNavigationAccess } from '../../utils/request-navigation'
 import { formatDateTime } from '../../utils/formatters'
 import { workflowStatusLabel } from '../../utils/workflow-status'
 import { DynamicFormRenderer, PENDING_FILE_PREFIX, type DynamicFormRendererHandle } from '../dynamic-form'
-import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
+import { AccessDeniedState, ErrorState, LoadingState } from '../DataStates'
 import { RequestStatusBadge } from '../StatusBadge'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -44,7 +46,10 @@ interface RequestDetailPageProps {
   composeFormId?: string
   currentUserId: string
   taskId?: string
-  viewContext?: 'requester' | 'approver' | 'monitoring'
+  viewContext?: RequestDetailContext
+  navigationAccess?: RequestNavigationAccess
+  onNavigationResolved?: (context: RequestDetailContext) => void
+  onReturnToOverview?: () => void
   initialChatterTab?: 'COMMENT' | 'HISTORY'
   onBack: () => void
   onDeleted: () => void
@@ -58,13 +63,14 @@ type AccessError = 'forbidden' | 'not-found' | 'general' | null
 
 const REQUEST_TITLE_MAX_LENGTH = 150
 
-export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', initialChatterTab = 'HISTORY', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
+export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', navigationAccess, onNavigationResolved, onReturnToOverview, initialChatterTab = 'HISTORY', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
   const rendererRef = useRef<DynamicFormRendererHandle>(null)
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [request, setRequest] = useState<RequestRecord | null>(null)
   const [composeContext, setComposeContext] = useState<RequestComposeContext | null>(null)
   const [history, setHistory] = useState<ApprovalHistory[]>([])
   const [approvalTask, setApprovalTask] = useState<ApprovalTask | null>(null)
+  const [resolvedViewContext, setResolvedViewContext] = useState<RequestDetailContext>('standalone')
   const [title, setTitle] = useState('')
   const [titleTouched, setTitleTouched] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
@@ -77,6 +83,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const [decisionAction, setDecisionAction] = useState<DecisionAction | null>(null)
   const [decisionComment, setDecisionComment] = useState('')
   const [decisionCommentTouched, setDecisionCommentTouched] = useState(false)
+  const decisionCommentRef = useRef<HTMLTextAreaElement>(null)
   const [isReassignOpen, setIsReassignOpen] = useState(false)
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false)
   const [chatterTab, setChatterTab] = useState<'COMMENT' | 'HISTORY'>(initialChatterTab)
@@ -88,8 +95,10 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const [migrationReview] = useState<DraftMigrationReviewItem[]>(() => (requestId ? readMigrationReview(requestId) : []))
 
   const isComposeMode = Boolean(!requestId && composeFormId)
-  const isMonitoringView = !isComposeMode && viewContext === 'monitoring'
-  const isApproverView = !isComposeMode && (viewContext === 'approver' || isMonitoringView || Boolean(taskId))
+  const effectiveContext = navigationAccess && !onNavigationResolved ? resolvedViewContext : viewContext
+  const isMonitoringView = !isComposeMode && effectiveContext === 'monitoring'
+  const isStandaloneView = !isComposeMode && effectiveContext === 'standalone'
+  const isApproverView = !isComposeMode && (effectiveContext === 'approver' || isMonitoringView || isStandaloneView)
   const fingerprint = useMemo(() => canonicalRequestFingerprint(title, formData), [formData, title])
   const canEditActive = isComposeMode || Boolean(!isApproverView && request?.availableActions.canEdit)
   const isDirty = Boolean(canEditActive && savedFingerprint && fingerprint !== savedFingerprint)
@@ -144,23 +153,42 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       getRequestHistory(requestId),
     ])
     let nextTask: ApprovalTask | null = null
-    const contextualTaskId = taskId ?? nextRequest.currentApprovalTaskId
-    if (contextualTaskId) {
+    const taskIds = [...new Set([nextRequest.currentApprovalTaskId, taskId].filter((id): id is string => Boolean(id)))]
+    for (const contextualTaskId of taskIds) {
       try {
-        nextTask = await getApprovalTask(contextualTaskId)
+        const candidate = await getApprovalTask(contextualTaskId)
+        if (candidate.requestId === nextRequest.id) {
+          nextTask = candidate
+          break
+        }
       } catch (error) {
         // Task context is optional; successful request/history reads remain authoritative.
         if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) throw error
       }
     }
-    return { nextRequest, nextHistory, nextTask }
-  }, [requestId, taskId])
+    let context: RequestDetailContext | undefined
+    if (navigationAccess) {
+      context = resolveRequestNavigation(nextRequest, nextTask, currentUserId, navigationAccess)
+      if (context === 'standalone' && navigationAccess.monitoring && nextRequest.status !== 'DRAFT') {
+        let inScope = navigationAccess.monitorAll
+        if (!inScope) {
+          try { inScope = await isRequestInManagedList(nextRequest) } catch { /* Optional list access must not block an authorized detail read. */ }
+        }
+        context = resolveRequestNavigation(nextRequest, nextTask, currentUserId, navigationAccess, inScope)
+      }
+    }
+    return { nextRequest, nextHistory, nextTask, context }
+  }, [currentUserId, navigationAccess, requestId, taskId])
 
-  const applyBundle = useCallback((bundle: { nextRequest: RequestRecord; nextHistory: ApprovalHistory[]; nextTask: ApprovalTask | null }) => {
+  const applyBundle = useCallback((bundle: { nextRequest: RequestRecord; nextHistory: ApprovalHistory[]; nextTask: ApprovalTask | null; context?: RequestDetailContext }) => {
     applyRequest(bundle.nextRequest)
     setHistory(bundle.nextHistory)
     setApprovalTask(bundle.nextTask)
-  }, [applyRequest])
+    if (bundle.context) {
+      setResolvedViewContext(bundle.context)
+      onNavigationResolved?.(bundle.context)
+    }
+  }, [applyRequest, onNavigationResolved])
 
   const load = useCallback(async () => {
     setIsLoading(true)
@@ -178,13 +206,15 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       }
       setAccessError(null)
     } catch (error) {
+      setResolvedViewContext('standalone')
+      onNavigationResolved?.('standalone')
       if (error instanceof ApiError && error.status === 403) setAccessError('forbidden')
       else if (error instanceof ApiError && error.status === 404) setAccessError('not-found')
       else setAccessError('general')
     } finally {
       setIsLoading(false)
     }
-  }, [applyBundle, applyComposeContext, composeFormId, fetchBundle, requestId])
+  }, [applyBundle, applyComposeContext, composeFormId, fetchBundle, onNavigationResolved, requestId])
 
   // Route changes intentionally synchronize the detail state with the API.
   // oxlint-disable-next-line react/set-state-in-effect
@@ -530,7 +560,11 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
 
   async function confirmDecision() {
     if (!request || !approvalTask || !decisionAction || mutation) return
-    if (decisionAction !== 'approve' && !decisionComment.trim()) return
+    if (decisionAction !== 'approve' && !decisionComment.trim()) {
+      setDecisionCommentTouched(true)
+      decisionCommentRef.current?.focus()
+      return
+    }
     const action = decisionAction
     setMutation(`decision-${action}`)
     try {
@@ -539,6 +573,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       else await requestTaskRevision(approvalTask.id, decisionComment.trim())
       setDecisionAction(null)
       setDecisionComment('')
+      setDecisionCommentTouched(false)
       const message = action === 'approve'
         ? 'Phê duyệt phiếu thành công.'
         : action === 'reject'
@@ -608,8 +643,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   }
 
   if (isLoading) return <LoadingState />
-  if (accessError === 'forbidden') return <PermissionDeniedState />
-  if (accessError === 'not-found') return <RequestNotFound onBack={onBack} />
+  if (accessError === 'forbidden' || accessError === 'not-found') return <AccessDeniedState resource="request" onBack={onReturnToOverview ?? onBack} backLabel={onReturnToOverview ? 'Về tổng quan' : 'Quay lại'} />
   if (accessError || (!request && !composeContext)) return <ErrorState onRetry={() => void load()} />
 
   const trimmedTitleLength = title.trim().length
@@ -638,12 +672,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
             <span>{composeContext.formSnapshot.name}</span>
             <span>·</span>
             <span>{composeContext.requesterSnapshot.fullName}</span>
-            {composeContext.requesterSnapshot.departmentName && (
-              <>
-                <span>·</span>
-                <span>{composeContext.requesterSnapshot.departmentName}</span>
-              </>
-            )}
           </p>
         </div>
         <div className="department-detail-actions request-header-actions" aria-label="Thao tác phiếu">
@@ -662,12 +690,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       </section>
 
       <SurfaceCard className="request-detail-form-card request-preview-matched-sheet" inert={Boolean(mutation)} aria-busy={Boolean(mutation)}>
-        <header className="request-sheet-header">
-          <div className="request-sheet-heading-copy">
-            <h2>Nội dung phiếu</h2>
-            {composeContext.formSnapshot.description && <p>{composeContext.formSnapshot.description}</p>}
-          </div>
-        </header>
+        <RequestContentHeader />
         <div className="request-sheet-dynamic-fields">
           <label className={`request-title-field${titleError ? ' has-error' : ''}`}>
             <span className="request-title-label-row">
@@ -725,12 +748,8 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     headerTitle.trim().toLocaleLowerCase('vi') !== formName.trim().toLocaleLowerCase('vi')
   const isInitialDraft = request.status === requestStatus.draft && !isApproverView
   const showChatter = !isInitialDraft || commentEntries.length > 0 || timelineEntries.length > 1
-  const ownsPendingTask = Boolean(
-    request.status === requestStatus.inProgress
-      && approvalTask?.status === approvalTaskStatus.pending
-      && approvalTask.assigneeUserId === currentUserId
-      && (!request.currentApprovalTaskId || approvalTask.id === request.currentApprovalTaskId),
-  )
+  const ownsPendingTask = isCurrentAssignedTask(request, approvalTask, currentUserId)
+    && (!navigationAccess || (navigationAccess.approval && effectiveContext === 'approver'))
   const canApprove = Boolean(ownsPendingTask && request.availableActions.canApprove && approvalTask?.availableActions?.canApprove)
   const canReject = Boolean(ownsPendingTask && request.availableActions.canReject && approvalTask?.availableActions?.canReject)
   const canRequestRevision = Boolean(ownsPendingTask && request.availableActions.canRequestRevision && approvalTask?.availableActions?.canRequestRevision)
@@ -746,7 +765,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng phiếu">
       <button className="breadcrumb-link" type="button" onClick={navigateBack}>
-        {isMonitoringView ? 'Theo dõi phiếu' : isApproverView ? 'Phê duyệt' : 'Phiếu của tôi'}
+        {isStandaloneView ? 'Tổng quan' : isMonitoringView ? 'Theo dõi phiếu' : isApproverView ? 'Phê duyệt' : 'Phiếu của tôi'}
       </button>
       <span aria-hidden="true">/</span>
       <strong>{request.requestNo}</strong>
@@ -806,7 +825,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
                       setIsReassignOpen(true)
                     }}
                   >
-                    Chuyển người duyệt
+                    Chuyển giao phê duyệt
                   </button>
                 )}
               </div>
@@ -900,12 +919,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     )}
 
     <SurfaceCard className="request-detail-form-card request-preview-matched-sheet" inert={Boolean(mutation)} aria-busy={Boolean(mutation)}>
-      <header className="request-sheet-header">
-        <div className="request-sheet-heading-copy">
-          <h2>Nội dung phiếu</h2>
-          {editable && request.formSnapshot?.description && <p>{request.formSnapshot.description}</p>}
-        </div>
-      </header>
+      <RequestContentHeader />
       <div className="request-sheet-dynamic-fields">
         {editable && (
           <label className={`request-title-field${titleError ? ' has-error' : ''}`}>
@@ -1081,14 +1095,18 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       title={decisionTitle(decisionAction)}
       description={decisionDescription(decisionAction)}
       confirmLabel={decisionLabel(decisionAction)}
-      tone={decisionAction === 'reject' ? 'danger' : decisionAction === 'revision' ? 'warning' : 'primary'}
+      tone={decisionAction === 'reject' ? 'danger' : 'primary'}
+      showKicker={false}
+      className="request-decision-dialog"
+      initialFocusRef={decisionCommentRef}
       isConfirming={mutation === `decision-${decisionAction}`}
-      confirmDisabled={decisionAction !== 'approve' && decisionComment.trim().length === 0}
       onCancel={() => { if (!mutation) { setDecisionAction(null); setDecisionComment(''); setDecisionCommentTouched(false) } }}
       onConfirm={() => void confirmDecision()}
     ><label className="request-reason-field">
       <span>{decisionAction === 'approve' ? 'Ghi chú (không bắt buộc)' : decisionAction === 'reject' ? 'Lý do từ chối' : 'Nội dung cần bổ sung'} {decisionAction !== 'approve' && <b aria-hidden="true">*</b>}</span>
       <textarea
+        ref={decisionCommentRef}
+        disabled={Boolean(mutation)}
         rows={4}
         maxLength={2000}
         value={decisionComment}
@@ -1096,7 +1114,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         placeholder={decisionAction === 'approve' ? 'Nhập ghi chú phê duyệt (nếu có)...' : decisionAction === 'reject' ? 'Nhập lý do từ chối...' : 'Nêu rõ thông tin hoặc tài liệu người gửi cần bổ sung...'}
         onChange={(event) => setDecisionComment(event.target.value)}
         onBlur={() => { if (decisionAction !== 'approve') setDecisionCommentTouched(true) }}
-        autoFocus
       />
       {decisionAction !== 'approve' && decisionCommentTouched && decisionComment.trim().length === 0 && (
         <small className="field-error" role="alert">
@@ -1108,7 +1125,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     {isReassignOpen && approvalTask && (
       <ReassignTaskDialog
         taskId={approvalTask.id}
-        requestNo={request.requestNo}
         stepName={normalizeWorkflowText(approvalTask.stepName)}
         isSubmitting={mutation === 'reassign'}
         onCancel={() => { if (!mutation) setIsReassignOpen(false) }}
@@ -1116,10 +1132,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       />
     )}
   </>
-}
-
-function RequestNotFound({ onBack }: { onBack: () => void }) {
-  return <section className="data-state error-state" role="alert"><p className="state-kicker">KHÔNG TÌM THẤY PHIẾU</p><h2>Phiếu không tồn tại hoặc bạn không có quyền xem.</h2><p>Kiểm tra lại đường dẫn hoặc quay về danh sách phiếu của bạn.</p><button className="secondary-button" type="button" onClick={onBack}>Quay lại danh sách</button></section>
 }
 
 function stripHeaderFieldsFromSnapshot(snapshot?: RequestRecord['formSnapshot']): RequestRecord['formSnapshot'] {

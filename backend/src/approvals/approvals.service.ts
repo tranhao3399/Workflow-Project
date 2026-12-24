@@ -1,3 +1,4 @@
+import { ApprovalReassignmentPolicy } from './approval-reassignment.policy.js';
 import {
   BadRequestException,
   ConflictException,
@@ -69,6 +70,7 @@ export class ApprovalsService {
     private readonly workflowHistory: WorkflowHistoryService,
     private readonly auditLogs: AuditLogService,
     private readonly notifications: NotificationsService,
+    private readonly reassignment: ApprovalReassignmentPolicy,
   ) {}
 
   async inbox(userId: string, query: ListApprovalInboxDto) {
@@ -282,43 +284,10 @@ export class ApprovalsService {
     const request = await this.requests.findById(storedTask.requestId).lean().exec();
     if (!request) throw this.notFound();
 
-    const [eligibleRoles, excludedTaskDocs, callerUser] = await Promise.all([
-      this.roles.find({
-        isActive: true,
-        permissionKeys: 'APPROVALS.HANDLE',
-      }).select({ _id: 1 }).lean().exec(),
-      this.tasks.find({
-        requestId: storedTask.requestId,
-        $or: [
-          { stepKey: storedTask.stepKey, stepRunNo: storedTask.stepRunNo },
-          { status: 'APPROVED' },
-        ],
-      }).select({ assigneeUserId: 1 }).lean().exec(),
-      this.users.findById(userId).select({ employeeId: 1 }).lean().exec(),
-    ]);
-    if (!eligibleRoles.length) return [];
-
-    const excludedUserIds = new Set<string>([
-      userId,
-      storedTask.assigneeUserId.toString(),
-      ...(request.requesterUserId ? [request.requesterUserId.toString()] : []),
-      ...excludedTaskDocs.map((item) => item.assigneeUserId.toString()),
-    ]);
-
-    const candidateUsers = await this.users.find({
-      isActive: true,
-      employeeId: { $exists: true, $ne: null },
-      roleIds: { $in: eligibleRoles.map((role) => role._id) },
-      _id: {
-        $nin: [...excludedUserIds]
-          .filter((candidateId) => Types.ObjectId.isValid(candidateId))
-          .map((candidateId) => new Types.ObjectId(candidateId)),
-      },
-    })
-      .select({ _id: 1, employeeId: 1 })
-      .lean()
-      .exec();
-    if (!candidateUsers.length) return [];
+    const eligible = await this.reassignment.findCandidates(request, storedTask, userId);
+    if (!eligible.length) return [];
+    const candidateUsers = eligible.map(candidate => ({ _id: candidate.userId, employeeId: candidate.employeeId }));
+    const callerUser = await this.users.findById(userId).select({ employeeId: 1 }).lean().exec();
 
     const employeeIds = [
       ...(callerUser?.employeeId ? [callerUser.employeeId] : []),
@@ -448,6 +417,10 @@ export class ApprovalsService {
           message: 'Không thể chuyển giao phê duyệt cho chính người tạo phiếu.',
         });
       }
+      const candidates = await this.reassignment.findCandidates(request, task, userId, session);
+      if (!candidates.some(candidate => candidate.userId.toString() === newAssigneeUserId)) {
+        throw new BadRequestException({ code: 'ASSIGNEE_OUTSIDE_REASSIGNMENT_AUTHORITY', message: 'Người nhận không thuộc phạm vi được phép nhận chuyển giao của bước này hoặc đã được xác định phê duyệt ở bước khác.' });
+      }
       const assignee = await this.resolveEligibleAssignee(newAssigneeUserId, session);
       const [existing, approvedPriorStep] = await Promise.all([
         this.tasks.exists({
@@ -549,6 +522,8 @@ export class ApprovalsService {
         createdByUserId: userId,
         data: {
           action: 'REASSIGNED',
+          actorName: task.assigneeSnapshot.fullName,
+          comment: reason,
           requestId: request._id.toString(),
           requestNo: request.requestNo,
           stepKey: task.stepKey,

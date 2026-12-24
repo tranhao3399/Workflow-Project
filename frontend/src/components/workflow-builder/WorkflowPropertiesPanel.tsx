@@ -262,7 +262,7 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
     <section className="workflow-property-section">
       <h3>Tùy chọn xử lý</h3>
       <div className="workflow-toggle-group">
-        <SwitchRow checked={selection.allowReassign} disabled={disabled} label="Cho phép chuyển người duyệt" onChange={(allowReassign) => update({ allowReassign })} />
+          <SwitchRow checked={selection.allowReassign} disabled={disabled} label="Cho phép chuyển giao phê duyệt" onChange={(allowReassign) => update({ allowReassign })} />
         <SwitchRow checked={selection.allowRevision} disabled={disabled} label="Cho phép yêu cầu bổ sung" onChange={(allowRevision) => update({ allowRevision, ...(allowRevision ? {} : { revisionFlow: '' }) })} />
       </div>
     </section>

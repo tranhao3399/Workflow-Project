@@ -1,3 +1,5 @@
+import { ShieldAlert } from 'lucide-react'
+
 interface ErrorStateProps {
   onRetry: () => void
 }
@@ -13,10 +15,10 @@ export function LoadingState() {
   )
 }
 
-export function EmptyState({ title, description }: { title: string; description: string }) {
+export function EmptyState({ title, description, showKicker = true }: { title: string; description: string; showKicker?: boolean }) {
   return (
     <section className="data-state">
-      <p className="state-kicker">CHƯA CÓ DỮ LIỆU</p>
+      {showKicker && <p className="state-kicker">CHƯA CÓ DỮ LIỆU</p>}
       <h2>{title}</h2>
       <p>{description}</p>
     </section>
@@ -34,12 +36,21 @@ export function ErrorState({ onRetry }: ErrorStateProps) {
   )
 }
 
-export function PermissionDeniedState() {
+export function AccessDeniedState({ resource = 'module', onBack, backLabel = 'Về tổng quan' }: {
+  resource?: 'request' | 'module'
+  onBack?: () => void
+  backLabel?: string
+}) {
   return (
-    <section className="data-state permission-denied-state" role="alert">
-      <p className="state-kicker">KHÔNG CÓ QUYỀN TRUY CẬP</p>
-      <h2>Bạn không có quyền thực hiện chức năng này.</h2>
-      <p>Vai trò hiện tại chưa được cấp quyền phù hợp. Liên hệ quản trị viên nếu bạn cần được hỗ trợ.</p>
+    <section className="data-state access-denied-state" role="alert">
+      <ShieldAlert size={28} strokeWidth={1.7} aria-hidden="true" />
+      <h2>{resource === 'request' ? 'Không thể truy cập phiếu' : 'Không có quyền truy cập'}</h2>
+      <p>{resource === 'request' ? 'Phiếu không tồn tại hoặc tài khoản hiện tại không có quyền xem.' : 'Tài khoản hiện tại không có quyền sử dụng chức năng này.'}</p>
+      <button className="secondary-button" type="button" onClick={onBack ?? (() => window.location.assign('/overview'))}>{backLabel}</button>
     </section>
   )
+}
+
+export function PermissionDeniedState({ onBack }: { onBack?: () => void } = {}) {
+  return <AccessDeniedState onBack={onBack} />
 }

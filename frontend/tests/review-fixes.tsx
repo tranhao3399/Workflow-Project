@@ -111,13 +111,18 @@ async function verifyHistoryRecovery() {
     await mount(type === 'group'
       ? <FormGroupForm key="group-history" formGroupId="group-0" onBack={noop} onSaved={noop} />
       : <JobTitleForm key="job-history" jobTitleId="group-0" onBack={noop} onSaved={noop} />)
+    if (type === 'job') {
+      await waitFor(() => !document.querySelector('.job-title-audit-section'), 'Forbidden history is hidden')
+      assert(!document.querySelector('.history-feedback button'), '403 must not offer retry')
+      continue
+    }
     await waitFor(() => Boolean(document.querySelector('.history-feedback[role="alert"]')), 'History load failure is visible')
     assert(!document.querySelector('.employee-activity-empty'), 'History errors must not look like an empty history')
-    if (type === 'job') assert(document.querySelector('.history-feedback')?.textContent?.includes('không có quyền'), 'Explain a denied history request')
     auditMode = 'ok'
     await click(document.querySelector('.history-feedback button'))
     await waitFor(() => document.querySelectorAll('.activity-log-row').length === 1, 'Retry loads scoped history')
   }
+  auditMode = 'ok'
   assert(!queries.some((url) => url.pathname.endsWith('/audit-logs')), 'Resource histories do not require the global audit API')
 }
 

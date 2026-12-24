@@ -13,6 +13,12 @@ export function formatRequestNotificationSummary(
   return fullCode ? `Phiếu ${fullCode}` : 'Phiếu yêu cầu';
 }
 
+export const RESUBMITTED_APPROVAL_ACTION = 'RESUBMITTED_FOR_APPROVAL';
+
+export function isResubmittedApprovalAction(action: unknown): boolean {
+  return typeof action === 'string' && action.toUpperCase() === RESUBMITTED_APPROVAL_ACTION;
+}
+
 /** Automatic in-app copy must never prevent a valid workflow transition. */
 export function boundAutomaticNotificationText(value: string, limit: number): string {
   const text = value.trim();

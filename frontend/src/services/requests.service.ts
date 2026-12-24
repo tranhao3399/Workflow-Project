@@ -40,6 +40,18 @@ export function listManagedRequests(filter: RequestFilter = {}): Promise<Paginat
   return apiClient(withQuery('/requests/managed', filter))
 }
 
+/** Ask the existing scoped list rather than reproducing organization rules in the client. */
+export async function isRequestInManagedList(request: Pick<RequestRecord, 'id' | 'requestNo'>): Promise<boolean> {
+  if (!request.requestNo?.trim()) return false
+  let page = 1
+  while (true) {
+    const result = await listManagedRequests({ search: request.requestNo, page, limit: 100 })
+    if (result.data.some(item => item.id === request.id)) return true
+    if (page >= result.pagination.totalPages) return false
+    page++
+  }
+}
+
 export async function getManagedDepartments(): Promise<ManagedDepartmentOption[]> {
   return (await apiClient<ApiDataResponse<ManagedDepartmentOption[]>>('/requests/managed/departments')).data
 }

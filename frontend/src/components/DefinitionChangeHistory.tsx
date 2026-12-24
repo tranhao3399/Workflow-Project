@@ -60,6 +60,8 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
     }
   }
 
+  if (error === 'forbidden') return null
+
   return <section className="employee-activity-section definition-history-section" aria-label="Lịch sử">
     <div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div>
     <SurfaceCard className="employee-activity-card">
@@ -67,8 +69,8 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
         <DefinitionHistoryEntry key={`${source}:${log._id}`} log={log} resourceName={resourceName} currentUserId={currentUserId} />
       ))}</div>}
       {isLoading && items.length === 0 && <p className="employee-activity-empty" role="status">Đang tải lịch sử thay đổi...</p>}
-      {!isLoading && !error && items.length === 0 && <p className="employee-activity-empty">Chưa có lịch sử thay đổi của {resourceType === 'FORM_DEFINITION' ? 'biểu mẫu' : 'quy trình'} này.</p>}
-      {error && <p className="employee-activity-empty" role="alert">{error === 'forbidden' ? 'Bạn không có quyền xem lịch sử thay đổi.' : 'Không thể tải lịch sử thay đổi. Vui lòng thử lại.'}</p>}
+      {!isLoading && !error && items.length === 0 && <p className="employee-activity-empty">Chưa có lịch sử thay đổi</p>}
+      {error && <p className="employee-activity-empty" role="alert">Không thể tải lịch sử thay đổi. Vui lòng thử lại.</p>}
       {error === 'load'
         ? <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoading} onClick={() => page === 0 ? setRetry((value) => value + 1) : void loadMore()}>Thử lại</button></div>
         : !error && page < totalPages && <div className="employee-activity-more"><button className="secondary-button" type="button" disabled={isLoading} onClick={() => void loadMore()}>{isLoading ? 'Đang tải...' : 'Xem thêm'}</button></div>}

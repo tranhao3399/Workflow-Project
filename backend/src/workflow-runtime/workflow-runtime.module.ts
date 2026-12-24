@@ -37,6 +37,7 @@ import { WorkflowRuntimeService } from './workflow-runtime.service.js';
   exports: [
     WorkflowRuntimeService,
     WorkflowHistoryService,
+    AssigneeResolverService,
   ],
 })
 export class WorkflowRuntimeModule {}

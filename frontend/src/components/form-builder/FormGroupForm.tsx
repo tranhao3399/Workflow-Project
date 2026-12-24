@@ -87,7 +87,7 @@ export function FormGroupForm({
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false)
   const [pendingFormId, setPendingFormId] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const { logs: auditLogs, isLoading: auditLoading, error: auditError, reload: reloadAudit } = useAuditHistory(formGroupId, getFormGroupAuditLogs)
+  const { logs: auditLogs, isLoading: auditLoading, error: auditError, forbidden: auditForbidden, reload: reloadAudit } = useAuditHistory(formGroupId, getFormGroupAuditLogs)
   const [visibleLogs, setVisibleLogs] = useState(5)
   const codeInputRef = useRef<HTMLInputElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
@@ -422,14 +422,14 @@ export function FormGroupForm({
 
       {formGroupId && <FormGroupFormsSection key={formGroupId} groupId={formGroupId} onOpen={requestOpenForm} />}
 
-      {isEdit && (
+      {isEdit && !auditForbidden && (
         <section className="employee-activity-section job-title-audit-section">
           <div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div>
           <SurfaceCard className="employee-activity-card">
             {auditLoading || auditError ? (
               <AuditHistoryFeedback isLoading={auditLoading} error={auditError} onRetry={() => void reloadAudit()} />
             ) : auditLogs.length === 0 ? (
-              <p className="employee-activity-empty">Chưa có lịch sử liên quan đến nhóm biểu mẫu này.</p>
+              <p className="employee-activity-empty">Chưa có lịch sử thay đổi</p>
             ) : (
               <>
                 <div className="employee-activity-list">

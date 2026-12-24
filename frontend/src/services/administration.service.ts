@@ -1,18 +1,8 @@
 import type { User, UserActivityLog, UserFormValues } from '../types/administration'
 import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
+import { getLinkedUserAuditLogs } from './employee-audit.service'
 import type { UserRole } from '../types/auth'
-
-interface AuditLogApiRecord {
-  metadata?: Record<string, unknown>
-  _id: string
-  occurredAt: string
-  action: string
-  outcome: 'SUCCESS' | 'FAILED'
-  resource: { type: string; code?: string }
-  actor: { userId?: string; fullName?: string; employeeCode?: string }
-  changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> }
-}
 
 export interface UserRoleOption {
   id: string
@@ -108,16 +98,17 @@ export async function getActiveUserRoles(): Promise<UserRoleOption[]> {
 }
 
 export async function getUserActivity(userId: string): Promise<UserActivityLog[]> {
-  const response = await apiClient<{ data: AuditLogApiRecord[] }>(`/audit-logs?resourceType=USER&resourceId=${encodeURIComponent(userId)}&actionGroup=USER_CHANGES&page=1&limit=100`)
-  return response.data.map((item) => ({
-    id: item._id,
+  const activity = await getLinkedUserAuditLogs(userId)
+  return activity.map((item) => ({
+    id: item._id ?? item.id ?? '',
     actorId: item.actor.userId ?? '',
     occurredAt: item.occurredAt,
     action: item.action,
     resourceType: item.resource.type,
     resourceCode: item.resource.code,
-    outcome: item.outcome,
-    description: item.actor.fullName ?? 'Người dùng hệ thống',
+    outcome: 'SUCCESS',
+    summary: item.summary,
+    description: item.summary ?? item.actor.fullName ?? '',
     actorName: item.actor.fullName,
     actorEmployeeCode: item.actor.employeeCode,
     changes: item.changes,

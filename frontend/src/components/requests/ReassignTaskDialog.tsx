@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Search, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { useMotionTokens, useShouldReduceMotion } from '@animate-ui/react/utils/motion'
 import { motion } from 'motion/react'
 import { listReassignCandidates } from '../../services/approvals.service'
@@ -8,7 +8,6 @@ import { normalizeSearchText } from '../../utils/formatters'
 
 interface ReassignTaskDialogProps {
   taskId: string
-  requestNo: string
   stepName: string
   isSubmitting: boolean
   onCancel: () => void
@@ -19,7 +18,6 @@ type ScopeFilter = 'all' | 'peers'
 
 export function ReassignTaskDialog({
   taskId,
-  requestNo,
   stepName,
   isSubmitting,
   onCancel,
@@ -111,7 +109,7 @@ export function ReassignTaskDialog({
           <div>
             <h2 id="reassign-dialog-title">Chuyển giao phê duyệt</h2>
             <p className="reassign-dialog-subtitle">
-              Phiếu <strong>{requestNo}</strong> · Bước hiện tại: <strong>{stepName}</strong>
+              Bước hiện tại: <strong>{stepName}</strong>
             </p>
           </div>
           <button
@@ -126,9 +124,11 @@ export function ReassignTaskDialog({
         </div>
 
         <div className="reassign-toolbar">
+          <label className="reassign-recipient-label" id="reassign-recipient-label" htmlFor="reassign-recipient-search">Người nhận chuyển giao <b aria-hidden="true">*</b></label>
           <div className="reassign-search-box">
             <Search size={15} aria-hidden="true" />
             <input
+              id="reassign-recipient-search"
               ref={searchInputRef}
               type="text"
               value={search}
@@ -141,6 +141,7 @@ export function ReassignTaskDialog({
               <button
                 className="reassign-search-clear"
                 type="button"
+                disabled={isSubmitting}
                 aria-label="Xóa từ khóa tìm kiếm"
                 onClick={() => {
                   setSearch('')
@@ -158,6 +159,7 @@ export function ReassignTaskDialog({
                 className={scopeFilter === 'all' ? 'is-active' : ''}
                 type="button"
                 role="tab"
+                disabled={isSubmitting}
                 aria-selected={scopeFilter === 'all'}
                 onClick={() => setScopeFilter('all')}
               >
@@ -167,16 +169,17 @@ export function ReassignTaskDialog({
                 className={scopeFilter === 'peers' ? 'is-active' : ''}
                 type="button"
                 role="tab"
+                disabled={isSubmitting}
                 aria-selected={scopeFilter === 'peers'}
                 onClick={() => setScopeFilter('peers')}
               >
-                Cùng cấp / Cùng phòng ban ({peerCandidates.length})
+                Cùng chức danh / Cùng phòng ban ({peerCandidates.length})
               </button>
             </div>
           )}
         </div>
 
-        <div className="reassign-candidate-container" role="listbox" aria-label="Danh sách nhân viên đủ điều kiện">
+        <div className="reassign-candidate-container" role="radiogroup" aria-labelledby="reassign-recipient-label" aria-required="true" aria-busy={isLoading}>
           {isLoading ? (
             <div className="reassign-empty-state">
               <span>Đang tải danh sách nhân viên đủ điều kiện...</span>
@@ -208,37 +211,31 @@ export function ReassignTaskDialog({
                   candidate.departmentName || candidate.workUnitName,
                 ].filter(Boolean)
                 return (
-                  <button
+                  <label
                     key={candidate.userId}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    disabled={isSubmitting}
+                    aria-disabled={isSubmitting}
                     className={`reassign-candidate-item${isSelected ? ' is-selected' : ''}`}
-                    onClick={() => setSelectedUserId(candidate.userId)}
                   >
                     <span className="reassign-candidate-avatar" aria-hidden="true">
                       {initialsOf(candidate.fullName)}
                     </span>
                     <span className="reassign-candidate-info">
                       <span className="reassign-candidate-title-row">
-                        <strong>{candidate.fullName}</strong>
+                        <strong title={candidate.fullName}>{candidate.fullName}</strong>
                         {candidate.employeeCode && (
                           <span className="reassign-candidate-code">{candidate.employeeCode}</span>
                         )}
                         {candidate.isSamePosition && (
-                          <span className="reassign-peer-badge is-position">Cùng cấp</span>
+                          <span className="reassign-peer-badge is-position">Cùng chức danh</span>
                         )}
                         {candidate.isSameDepartment && (
                           <span className="reassign-peer-badge is-department">Cùng phòng ban</span>
                         )}
                       </span>
-                      <span className="reassign-candidate-meta">{metaParts.join(' · ')}</span>
+                      <span className="reassign-candidate-meta" title={metaParts.join(' · ')}>{metaParts.join(' · ')}</span>
                     </span>
-                    <span className={`reassign-candidate-check${isSelected ? ' is-selected' : ''}`} aria-hidden="true">
-                      {isSelected && <Check size={14} />}
-                    </span>
-                  </button>
+                    <input className="reassign-candidate-radio" type="radio" name="reassign-recipient" value={candidate.userId} checked={isSelected} onChange={() => setSelectedUserId(candidate.userId)} disabled={isSubmitting} aria-label={`${candidate.fullName}${candidate.employeeCode ? ` (${candidate.employeeCode})` : ''}`} />
+                  </label>
                 )
               })}
             </div>

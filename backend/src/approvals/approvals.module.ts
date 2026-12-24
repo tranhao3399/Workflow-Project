@@ -13,6 +13,8 @@ import { WorkflowRuntimeModule } from '../workflow-runtime/workflow-runtime.modu
 import { ApprovalsController } from './approvals.controller.js';
 import { ApprovalSlaReminderService } from './approval-sla-reminder.service.js';
 import { ApprovalsService } from './approvals.service.js';
+import { ApprovalReassignmentPolicy } from './approval-reassignment.policy.js';
+import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
 import { ApprovalHistory, ApprovalHistorySchema } from './schemas/approval-history.schema.js';
 import { ApprovalTask, ApprovalTaskSchema } from './schemas/approval-task.schema.js';
 
@@ -22,6 +24,7 @@ import { ApprovalTask, ApprovalTaskSchema } from './schemas/approval-task.schema
     NotificationsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     WorkflowRuntimeModule,
+    OrganizationScopeModule,
     MongooseModule.forFeature([
       { name: ApprovalTask.name, schema: ApprovalTaskSchema },
       { name: ApprovalHistory.name, schema: ApprovalHistorySchema },
@@ -34,6 +37,6 @@ import { ApprovalTask, ApprovalTaskSchema } from './schemas/approval-task.schema
     ]),
   ],
   controllers: [ApprovalsController],
-  providers: [ApprovalsService, ApprovalSlaReminderService],
+  providers: [ApprovalsService, ApprovalSlaReminderService, ApprovalReassignmentPolicy],
 })
 export class ApprovalsModule {}

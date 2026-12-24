@@ -1,3 +1,4 @@
+import { RequestContentHeader } from '../requests/RequestContentHeader'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquareText } from 'lucide-react'
 import { getCurrentUser } from '../../services/auth.service'
@@ -132,12 +133,7 @@ export function FormBuilderRequestPreview({
   return (
     <div className="form-builder-request-preview">
       <section className="form-preview-sheet" aria-label="Tờ phiếu xem trước">
-        <header className="form-preview-sheet-header">
-          <div className="form-preview-heading-copy">
-            <h2>{formDefinition.name}</h2>
-            {formDefinition.description && <p>{formDefinition.description}</p>}
-          </div>
-        </header>
+        <RequestContentHeader className="form-preview-sheet-header" />
 
         <section className="form-preview-dynamic-fields" aria-label="Nội dung phiếu">
           <DynamicFormRenderer

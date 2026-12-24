@@ -106,11 +106,21 @@ function assert(condition: unknown, message: string): asserts condition { if (!c
 
 async function run() {
   assert(!expectedWidth || (window.innerWidth <= expectedWidth && window.innerWidth >= expectedWidth - 16), 'Browser viewport must fit the screenshot')
+  const probe = document.createElement('div')
+  probe.style.color = 'var(--erp-danger)'; document.body.append(probe)
+  const dangerColor = getComputedStyle(probe).color; probe.remove()
+  await act(async () => root.render(dashboard({ ...data, approvalQueue: [], metrics: data.metrics.map(metric => metric.key === 'overdue-approvals' || metric.key === 'pending-approvals' ? { ...metric, value: 0 } : metric) })))
+  assert(!document.querySelector('.dashboard-page .state-kicker'), 'Dashboard empty states must not repeat the uppercase no-data kicker')
+  const zeroOverdue = document.querySelector('.dashboard-overdue-filter .dashboard-tab-count')!
+  assert(zeroOverdue.textContent === '0' && getComputedStyle(zeroOverdue).color !== dangerColor, 'Zero overdue tasks must stay neutral')
   await act(async () => root.render(dashboard()))
   await document.fonts.ready
   assert(!document.querySelector('.dashboard-metric-grid, .dashboard-metric-card'), 'Remove the large personal metric row')
   assert(!document.querySelector('.dashboard-person-row'), 'Remove the direct reports list from the dashboard')
   const approvals = document.querySelector('.dashboard-main-stack > .dashboard-main-card')!
+  assert(!approvals.querySelector('.dashboard-section-heading p'), 'The work heading must not repeat what its tabs already explain')
+  assert(document.querySelector('[role="tab"]')?.textContent?.startsWith('Chờ duyệt'), 'Keep the pending tab label concise')
+  assert(getComputedStyle(document.querySelector('.dashboard-overdue-filter .dashboard-tab-count')!).color === dangerColor, 'Highlight the overdue count only when it is positive')
   const rows = [...approvals.querySelectorAll<HTMLButtonElement>('.dashboard-action-row')]
   assert(rows.map((row) => row.querySelector('.dashboard-request-title')!.getAttribute('title')).join('|') === [longTitle, data.approvalQueue[3].title, data.approvalQueue[1].title, data.approvalQueue[0].title].join('|'), 'Preserve oldest overdue work before undated work')
   assert(document.querySelector('.dashboard-tab-count')?.textContent === '4', 'Move the approval count into the tab')
@@ -140,7 +150,7 @@ async function run() {
   }
   assert(rows[0].querySelector('.status-badge.status-overdue')?.textContent === 'Quá hạn' && rows[3].querySelector('.status-badge.status-in_progress')?.textContent === 'Chờ duyệt', 'Use shared status components for both deadline states')
   const scope = document.querySelector('.dashboard-side-stack > .dashboard-scope-card')!
-  assert(scope.querySelector('h3')?.textContent === 'Tổng quan phạm vi quản lý', 'Use a title that includes descendants and reporting-line scope')
+  assert(scope.querySelector('h3')?.textContent === 'Phạm vi quản lý', 'Use a title that includes descendants and reporting-line scope')
   assert(scope.querySelector('.dashboard-governance-head p')?.textContent === `Phạm vi phiếu: ${data.workflowGovernance?.scopeLabel}`, 'Use the actual request management scope from the API')
   const scopeRows = [...scope.querySelectorAll<HTMLButtonElement>('button.dashboard-governance-stat-row')]
   assert(scopeRows.length === 3, 'Use shared admin stat rows for running requests, overdue requests and active employees')
@@ -148,7 +158,7 @@ async function run() {
   assert(!document.querySelector('.dashboard-main-stack > .dashboard-scope-card'), 'Reserve the left column for personal work')
   assert(scope.nextElementSibling?.classList.contains('dashboard-side-card'), 'Place the scope summary immediately above quick forms')
   assert(![...scope.querySelectorAll('button')].some((button) => button.textContent?.includes('Theo dõi phiếu')), 'Remove the separate tracking button')
-  assert(scopeRows[2].querySelector('small')?.textContent?.includes('phạm vi nhân sự'), 'Explain the independent employee visibility scope')
+  assert(scopeRows[2].querySelector('small')?.textContent === 'Theo phạm vi nhân sự', 'Explain the independent employee visibility scope concisely')
   assert(!document.querySelector('.dashboard-governance-section')?.textContent?.includes('SLA'), 'Do not duplicate the scoped operating counts')
   assert(!document.querySelector('.dashboard-side-card .dashboard-section-heading p'), 'Keep quick forms concise')
   assert(!document.querySelector('.dashboard-quick-forms small, .dashboard-quick-form-tag, .dashboard-quick-form-desc'), 'Use a concise quick-form list without descriptions or category chips')
@@ -255,7 +265,7 @@ async function run() {
   await act(async () => userRow.click())
   assert(readNavigation()?.key === 'users' && readNavigation()?.filter?.isActive === 'true', 'Keep admin metric rows clickable with their original filters')
   await act(async () => root.render(dashboard(broadScopeData)))
-  assert(document.querySelector('.dashboard-scope-card h3')?.textContent === 'Tổng quan phạm vi quản lý', 'Do not mislabel a multi-unit reporting scope as one department')
+  assert(document.querySelector('.dashboard-scope-card h3')?.textContent === 'Phạm vi quản lý', 'Do not mislabel a multi-unit reporting scope as one department')
   assert(document.querySelector('.dashboard-scope-card p')?.textContent?.includes(broadScopeData.workflowGovernance!.scopeLabel!), 'Keep the complete backend scope label for multiple units')
   assert(document.documentElement.scrollWidth <= window.innerWidth, 'Long management scope names must wrap inside the right column')
   await act(async () => root.render(dashboard(data, navigationItems.filter((item) => item.key !== 'employees'))))

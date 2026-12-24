@@ -20,6 +20,8 @@ describe('comment notification targets and compatibility', () => {
   it('supports legacy request links and data.requestId when resource metadata is missing', () => {
     expect(resolveNotificationTarget({ ...notification, resource: undefined, link: `/requests/${requestId}?from=request-monitoring` })?.path).toBe(`/requests/${requestId}?from=request-monitoring&tab=comments`)
     expect(resolveNotificationTarget({ ...notification, resource: undefined, data: { requestId } })?.path).toBe(`/requests/${requestId}?tab=comments`)
+    expect(resolveNotificationTarget({ ...notification, resource: undefined, link: `/my-requests/${requestId}?from=approval-inbox` })?.requestId).toBe(requestId)
+    expect(resolveNotificationTarget({ ...notification, resource: { type: 'APPROVAL_TASK', id: 'task-id' }, data: { requestId } })?.path).toContain('tab=comments')
   })
   it('does not change normal request or approval-task navigation', () => {
     expect(resolveNotificationTarget({ ...notification, type: 'DECISION', data: {} })?.path).toBe(`/requests/${requestId}`)

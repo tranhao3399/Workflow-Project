@@ -9,7 +9,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
-import { EmptyState, ErrorState, LoadingState } from './DataStates'
+import { EmptyState as SharedEmptyState, ErrorState, LoadingState } from './DataStates'
 import { ApprovalTaskStatusBadge, RequestStatusBadge } from './StatusBadge'
 import { SurfaceCard } from './ui/SurfaceCard'
 import type {
@@ -72,6 +72,10 @@ function MyRequestsList({ data, status, onOpen }: { data: DashboardData; status:
     </span>
     <span className="dashboard-row-meta"><RequestStatusBadge status={request.status} label={request.displayStatusLabel} /><ArrowRight size={16} aria-hidden="true" /></span>
   </button>)}</div>
+}
+
+function EmptyState({ title, description }: { title: string; description: string }) {
+  return <SharedEmptyState title={title} description={description} showKicker={false} />
 }
 
 function GovernanceCard({
@@ -167,7 +171,7 @@ export function OverviewDashboard({
     { key: 'scope-overdue', label: 'Phiếu quá hạn', value: inlineRequestGovernance.overdueSlaRequests, tone: 'danger',
       target: 'request-monitoring', filter: { status: 'IN_PROGRESS', overdue: 'true' } },
     ...(compactHrSummary && canNavigateTo('employees') ? [{ key: 'scope-employees', label: 'Nhân viên đang hoạt động', value: compactHrSummary.activeEmployees,
-      hint: 'Theo phạm vi nhân sự được cấp quyền', target: 'employees' as const, filter: { isActive: 'true' } }] : []),
+      hint: 'Theo phạm vi nhân sự', target: 'employees' as const, filter: { isActive: 'true' } }] : []),
   ] : []
 
   const governanceCards: Array<{
@@ -332,7 +336,6 @@ export function OverviewDashboard({
           <SurfaceCard className="dashboard-main-card">
             <SectionHeader
               title={hasApprovalScope ? 'Công việc của tôi' : 'Phiếu của tôi'}
-              description={hasApprovalScope ? activeWorkTab === 'APPROVALS' ? 'Công việc được giao cho bạn phê duyệt.' : 'Các phiếu do bạn tạo.' : undefined}
               action={<div className="dashboard-main-actions">
                 {canNavigateTo(activeWorkTab === 'APPROVALS' ? 'approval-inbox' : 'my-requests') && (
                   <button
@@ -350,11 +353,11 @@ export function OverviewDashboard({
             />
             {hasApprovalScope && <div className="dashboard-work-toolbar">
               <div className="dashboard-card-tabs" role="tablist" aria-label="Công việc của tôi">
-                <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ tôi duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
+                <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
                 <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>
               </div>
               {activeWorkTab === 'APPROVALS' && <div className="dashboard-approval-filters" role="group" aria-label="Lọc danh sách chờ duyệt">
-                <button type="button" className="dashboard-overdue-filter" aria-label="Chỉ xem công việc quá hạn được giao cho tôi" aria-pressed={overdueOnly} onClick={() => setOverdueOnly((current) => !current)}>Quá hạn <span className="dashboard-tab-count">{overdueMetric?.value ?? 0}</span></button>
+                <button type="button" className={`dashboard-overdue-filter${(overdueMetric?.value ?? 0) > 0 ? ' has-overdue' : ''}`} aria-label="Chỉ xem công việc quá hạn được giao cho tôi" aria-pressed={overdueOnly} onClick={() => setOverdueOnly((current) => !current)}>Quá hạn <span className="dashboard-tab-count">{overdueMetric?.value ?? 0}</span></button>
               </div>}
             </div>}
             {activeWorkTab === 'REQUESTS' && <div className="dashboard-request-filters" role="group" aria-label="Lọc phiếu của tôi">
@@ -386,7 +389,7 @@ export function OverviewDashboard({
         {(inlineRequestGovernance || data.canCreateRequest) && <div className="dashboard-side-stack">
           {inlineRequestGovernance && <GovernanceCard
             className="dashboard-scope-card"
-            title="Tổng quan phạm vi quản lý"
+            title="Phạm vi quản lý"
             description={`Phạm vi phiếu: ${inlineRequestGovernance.scopeLabel}`}
             icon={Workflow}
             items={managedScopeItems}

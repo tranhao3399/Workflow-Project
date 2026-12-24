@@ -5,6 +5,7 @@ import { resolveApiAssetUrl } from '../services/api-client'
 import type { AuthUser } from '../types/auth'
 import type { EmploymentType, Gender } from '../types/employees'
 import { formatDate, formatRole } from '../utils/formatters'
+import { ProfileChangeHistory } from './ProfileChangeHistory'
 import { ActivityStatusBadge } from './StatusBadge'
 import { ActiveStatusBadge } from './ui/MasterDataStatusBadge'
 import { ProfileField } from './ui/ProfileField'
@@ -342,6 +343,8 @@ export function MyAccountPage({ user, onBack, onPasswordChanged, onCurrentUserUp
     <SurfaceCard className="my-account-security-card">
       <div className="my-account-security-heading"><div><h2>Bảo mật</h2><p>Cập nhật mật khẩu định kỳ để bảo vệ tài khoản của bạn.</p></div><button className="secondary-button compact-button" type="button" onClick={() => setIsPasswordDialogOpen(true)}>Đổi mật khẩu</button></div>
     </SurfaceCard>
+
+    <ProfileChangeHistory employeeId={profile.employeeId ? 'me' : undefined} userId="me" currentUserId={user.id} />
 
     {isPasswordDialogOpen && <div className="modal-backdrop" role="presentation"><section className="modal-panel my-account-password-modal" role="dialog" aria-modal="true" aria-labelledby="change-password-title"><header className="modal-header"><div><h2 id="change-password-title">Đổi mật khẩu</h2></div><button className="icon-close" type="button" aria-label="Đóng" onClick={closePasswordDialog} disabled={isSaving}>×</button></header><form className="editor-form" onSubmit={(event) => void submitPasswordChange(event)} noValidate>
       <label>Mật khẩu hiện tại<div className="password-input-control"><input ref={currentPasswordRef} type={showCurrentPassword ? 'text' : 'password'} autoComplete="current-password" value={form.currentPassword} onChange={(event) => updateField('currentPassword', event.target.value)} onBlur={() => setErrors((current) => ({ ...current, currentPassword: currentPasswordError(form.currentPassword) }))} aria-invalid={Boolean(errors.currentPassword)} aria-describedby={errors.currentPassword ? 'change-current-password-error' : undefined} disabled={isSaving} maxLength={128} required /><PasswordVisibilityButton passwordLabel="mật khẩu hiện tại" isVisible={showCurrentPassword} onToggle={() => setShowCurrentPassword((current) => !current)} disabled={isSaving} /></div>{errors.currentPassword && <small className="field-error" id="change-current-password-error" role="alert">{errors.currentPassword}</small>}</label>

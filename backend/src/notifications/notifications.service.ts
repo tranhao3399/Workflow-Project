@@ -19,7 +19,7 @@ import { MailService } from '../mail/mail.service.js';
 import { Request, type RequestStatus } from '../requests/schemas/request.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import type { SafeUser } from '../users/users.service.js';
-import { boundAutomaticNotificationText } from './notification-request-format.helper.js';
+import { boundAutomaticNotificationText, isResubmittedApprovalAction } from './notification-request-format.helper.js';
 import { CreateNotificationDto, ListNotificationsDto } from './dto/notification.dto.js';
 import {
   Notification,
@@ -627,10 +627,10 @@ export class NotificationsService {
       .lean()
       .exec();
     if (!user?.email) return 'SKIPPED';
-    if (!this.isUserEmailPreferenceEnabled(user.preferences?.emailNotifications, input.type)) {
-      return 'SKIPPED';
-    }
-    if (this.mailService.isRequestNotificationEmailEnabled?.(input.type) === false) return 'SKIPPED';
+    const emailTypes: NotificationType[] = isResubmittedApprovalAction(input.data?.action) ? ['APPROVAL', 'REVISION'] : [input.type];
+    const emailType = emailTypes.find(type => this.isUserEmailPreferenceEnabled(user.preferences?.emailNotifications, type)
+      && this.mailService!.isRequestNotificationEmailEnabled?.(type) !== false);
+    if (!emailType) return 'SKIPPED';
 
     const requestId = this.resolveRequestId(input);
     const [employee, request] = await Promise.all([
@@ -677,7 +677,7 @@ export class NotificationsService {
     const sent = await this.mailService.sendRequestNotification({
       toEmail: user.email,
       recipientName: employee?.fullName ?? user.displayName ?? user.email,
-      type: input.type,
+      type: emailType,
       title: input.title.trim(),
       message: input.message.trim(),
       requestNo,

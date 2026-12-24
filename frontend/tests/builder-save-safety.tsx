@@ -23,6 +23,7 @@ const tableFormatOnly = new URLSearchParams(location.search).get('scenario') ===
 const inspectorScrollOnly = new URLSearchParams(location.search).get('scenario') === 'properties-scroll'
 const builderUiOnly = new URLSearchParams(location.search).get('scenario') === 'builder-ui'
 const sectionDividersOnly = new URLSearchParams(location.search).get('scenario') === 'section-dividers'
+const dragVisualsOnly = new URLSearchParams(location.search).get('scenario') === 'drag-visuals'
 const formId = '507f1f77bcf86cd799439011'
 const workflowId = '507f1f77bcf86cd799439012'
 const timestamp = '2026-12-20T03:00:00Z'
@@ -412,7 +413,7 @@ async function checkSectionDividers() {
     check(!document.querySelector('.form-section-heading') && getComputedStyle(document.querySelector('.form-builder-sheet-title')!).borderBottomWidth === '0px', 'A form without sections must not acquire a divider or a section')
 
     const condition = { fieldKey: 'control', operator: 'EQUALS' as const, value: 'show' }
-    const previewForm: FormDefinition = { ...form, fields: [
+    const previewForm: FormDefinition = { ...form, description: 'Stored preview form description', fields: [
       { ...section('Hidden section', 1), visibilityCondition: condition },
       { ...section('Hidden data', 2), type: 'TEXT', visibilityCondition: condition },
       section('First visible', 3),
@@ -425,6 +426,11 @@ async function checkSectionDividers() {
     check(hasDivider('First visible') && hasDivider('Next visible') && hasDivider('Empty visible'), 'Every visible section has a divider, including first and consecutive sections')
     const first = document.querySelector<HTMLElement>('[data-dynamic-field="First visible"]')!
     const header = document.querySelector('.form-preview-sheet-header')!
+    const contentTitle = header.querySelector('h2')!
+    check(contentTitle.textContent === 'Nội dung phiếu' && !header.querySelector('p'), 'Preview must share the title-only request content header')
+    check(!document.querySelector('.form-preview-sheet')!.textContent?.includes(previewForm.description!), 'Preview must omit form description only from its content presentation')
+    check(previewForm.description === 'Stored preview form description', 'Preview must keep original form metadata intact')
+    check(getComputedStyle(contentTitle).fontSize === '22px' && getComputedStyle(contentTitle).fontWeight === '750' && getComputedStyle(contentTitle).margin === '0px', 'Preview and requests must share typography without residual description spacing')
     check(getComputedStyle(header).borderBottomWidth === '0px' && getComputedStyle(header).paddingBottom === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'Preview header has no divider or redundant padding')
     check(sectionStyle(first) === sharedStyle, 'Canvas and preview must use identical section styles')
     check(first.style.gridColumn === '1 / -1', 'Preview section must occupy the full form width')
@@ -455,7 +461,141 @@ async function checkSectionDividers() {
   }
 }
 
+async function checkDragVisuals() {
+  const originalFields = form.fields
+  const fixture: FormField[] = []
+  const add = (type: FormField['type'], label: string, span = 12) => {
+    const field = createField(type, fixture)
+    fixture.push({ ...field, label, layout: { columnSpan: span as 6 | 12 } })
+  }
+  add('TEXT', 'Full-width target')
+  add('TEXT', 'Left target', 6)
+  add('NUMBER', 'Right target', 6)
+  for (const type of formFieldTypes) add(type, `Drag ${type}`)
+  const cards = () => [...document.querySelectorAll<HTMLElement>('.form-builder-canvas-field')]
+  const labels = () => cards().map(card => card.querySelector('.form-builder-mock-label')!.textContent)
+  const tools = () => [...document.querySelectorAll<HTMLElement>('.form-builder-field-floating-actions')].filter(element => getComputedStyle(element).visibility === 'visible')
+  const neutral = () => {
+    for (const card of cards()) {
+      const style = getComputedStyle(card)
+      check(style.borderTopColor === 'rgba(0, 0, 0, 0)' && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.boxShadow === 'none' && style.opacity === '1', 'Dragging must hide card highlights without fading any part of the drop line')
+    }
+    check(tools().length === 0 && !document.querySelector('.form-builder-drop-pill'), 'Only the drop line may remain; no toolbars or blue placement pills')
+  }
+  const over = async (element: HTMLElement, transfer: DataTransfer, x = 0.5, y = 0.1) => act(async () => {
+    const rect = element.getBoundingClientRect()
+    element.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + rect.width * x, clientY: rect.top + rect.height * y }))
+  })
+  const cancel = async (element: HTMLElement) => act(async () => {
+    element.dispatchEvent(new DragEvent('dragend', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 180))
+  })
+  const dropClasses = '.is-drop-before-row, .is-drop-after-row, .is-drop-before-col, .is-drop-after-col'
+  let hoverSequence = 0
+  const hover = async (element: HTMLElement) => act(async () => {
+    document.querySelector('[data-builder-ui-hover]')?.removeAttribute('data-builder-ui-hover')
+    element.dataset.builderUiHover = 'true'
+    element.scrollIntoView({ block: 'center', behavior: 'instant' })
+    const done = new Promise<void>(resolve => window.addEventListener('builder-ui:hovered', () => resolve(), { once: true }))
+    document.getElementById('result')!.dataset.phase = `builder-ui-hover-drag-${++hoverSequence}`
+    await done
+    await new Promise(resolve => setTimeout(resolve, 170))
+  })
+  try {
+    form.fields = fixture
+    await act(async () => root.render(<AppShell sidebar={<div>Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="drag-visuals" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} /></AppShell>))
+    await waitFor(() => cards().length === fixture.length)
+    const originalLabels = labels()
+    const section = document.querySelector('.form-section-heading')!
+    const sectionBorder = getComputedStyle(section).borderTop
+    for (const index of [1, 2, ...fixture.slice(3).map((_, index) => index + 3)]) {
+      const source = cards()[index]
+      await act(async () => source.click())
+      const transfer = new DataTransfer()
+      await act(async () => {
+        source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }))
+        neutral()
+        await new Promise(resolve => setTimeout(resolve, 40))
+      })
+      check(source.classList.contains('is-selected'), 'Dragging must preserve the selection state while hiding its visual styling')
+      await over(cards()[0], transfer)
+      neutral()
+      check(cards()[0].classList.contains('is-drop-before-row') && document.querySelectorAll(dropClasses).length === 1, 'A full-width row has one current drop line')
+      await over(cards()[1], transfer)
+      neutral()
+      check(!cards()[0].matches(dropClasses) && cards()[1].classList.contains('is-drop-before-row') && cards()[2].classList.contains('is-drop-before-row'), 'Moving across targets replaces the old indicator with a single line spanning the two-column row')
+      check(getComputedStyle(cards()[1], '::before').top === getComputedStyle(cards()[2], '::before').top && cards()[1].classList.contains('is-row-bridge-right'), 'The two-column row segments must join on the same axis')
+      const left = cards()[1], right = cards()[2]
+      const leftLine = getComputedStyle(left, '::before'), rightLine = getComputedStyle(right, '::before')
+      const lineEnd = left.getBoundingClientRect().left + parseFloat(getComputedStyle(left).borderLeftWidth) + parseFloat(leftLine.left) + parseFloat(leftLine.width)
+      const lineStart = right.getBoundingClientRect().left + parseFloat(getComputedStyle(right).borderLeftWidth) + parseFloat(rightLine.left)
+      check(lineEnd - lineStart >= 2, 'The row indicator must cover card borders and rounded caps without a visual gap')
+      if (fixture[index].type !== 'TABLE' && fixture[index].type !== 'SECTION') {
+        await over(cards()[0], transfer, 0.9, 0.5)
+        neutral()
+        check(cards()[0].classList.contains('is-drop-after-col') && document.querySelectorAll(dropClasses).length === 1, 'A side drop shows only its vertical line')
+      }
+      check(getComputedStyle(section).borderTop === sectionBorder, 'Section dividers must remain unchanged during dragging')
+      await over(source, transfer, 0.5, 0.5)
+      check(document.querySelectorAll(dropClasses).length === 0, 'An invalid self-drop must clear the indicator')
+      await cancel(source)
+      check(!document.querySelector('.is-dragging-active, [data-dragging]') && tools().length === 1 && getComputedStyle(source).borderTopColor !== 'rgba(0, 0, 0, 0)', 'Cancelling restores the selected field and its toolbar')
+      check(JSON.stringify(labels()) === JSON.stringify(originalLabels), 'Cancelled drags must not change field order or content')
+    }
+
+    const source = cards()[4]
+    await act(async () => source.click())
+    const transfer = new DataTransfer()
+    await act(async () => { source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer })); await new Promise(resolve => setTimeout(resolve, 40)) })
+    await hover(cards()[0])
+    await over(cards()[0], transfer, 0.9, 0.5)
+    neutral()
+    check(cards()[0].matches(':hover'), 'Test hover suppression with a real browser pointer')
+    await act(async () => document.querySelector('.form-builder-sheet')!.dispatchEvent(new DragEvent('dragleave', { bubbles: true })))
+    check(document.querySelectorAll(dropClasses).length === 0, 'Leaving the canvas removes its drop indicator')
+    const sourceLabel = source.querySelector('.form-builder-mock-label')!.textContent
+    await over(cards()[0], transfer)
+    await act(async () => {
+      const target = cards()[0], rect = target.getBoundingClientRect()
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height * 0.1 }))
+      await new Promise(resolve => setTimeout(resolve, 180))
+    })
+    check(!document.querySelector('.is-dragging-active, [data-dragging]') && !document.querySelector(dropClasses) && cards()[0].querySelector('.form-builder-mock-label')!.textContent === sourceLabel && cards()[0].classList.contains('is-selected') && tools().length === 1, 'Dropping keeps the existing move logic and restores selection on the moved field')
+    await hover(cards()[1])
+    check(getComputedStyle(cards()[1]).borderTopColor !== 'rgba(0, 0, 0, 0)' && tools().length === 1, 'Normal hover and single selected toolbar return after dragging')
+    const sheet = document.querySelector<HTMLElement>('.form-builder-sheet')!
+    for (const palette of ['.is-standard-fields button', '.is-autofill-fields button']) {
+      const button = document.querySelector<HTMLButtonElement>(palette)!
+      const transfer = new DataTransfer()
+      await act(async () => { button.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer })); await new Promise(resolve => setTimeout(resolve, 40)) })
+      await over(cards()[0], transfer)
+      neutral()
+      await over(sheet, transfer, 0.5, 0.99)
+      neutral()
+      check(sheet.classList.contains('is-drop-sheet-end') && !document.querySelector(dropClasses) && getComputedStyle(sheet, '::after').height === '3px', 'Palette drags replace the field indicator with the single sheet-end line')
+      await cancel(button)
+      check(!document.querySelector('.is-dragging-active, .is-drop-sheet-end') && tools().length === 1 && cards()[0].classList.contains('is-selected'), 'Cancelling a palette drag restores the previous selection')
+    }
+    // Keep one active drag visible in the regression screenshot.
+    const palette = document.querySelector<HTMLButtonElement>('.is-standard-fields button')!
+    const finalTransfer = new DataTransfer()
+    await act(async () => { palette.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: finalTransfer })); await new Promise(resolve => setTimeout(resolve, 40)) })
+    await hover(cards()[2])
+    await over(cards()[2], finalTransfer)
+    neutral()
+    return [{ scenario: 'drag-visuals-all-types-single-drop-line-cancel-drop-hover-and-section-divider', types: formFieldTypes.length, viewport: `${innerWidth}x${innerHeight}`, passed: true }]
+  } finally {
+    form.fields = originalFields
+  }
+}
+
 async function run() {
+  if (dragVisualsOnly) {
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify(await checkDragVisuals())
+    result.dataset.result = 'passed'
+    return
+  }
   if (sectionDividersOnly) {
     const result = document.getElementById('result')!
     result.textContent = JSON.stringify(await checkSectionDividers())
