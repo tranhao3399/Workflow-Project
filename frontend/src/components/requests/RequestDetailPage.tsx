@@ -694,7 +694,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
           <DynamicFormRenderer
             ref={rendererRef}
             formSnapshot={composeFormSnapshot}
-            hasLeadingContent
             initialValues={composeContext.formData}
             systemAutoFillValues={composeContext.systemAutoFillValues}
             mode="edit"
@@ -935,7 +934,6 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         <DynamicFormRenderer
           ref={rendererRef}
           formSnapshot={detailFormSnapshot}
-          hasLeadingContent={editable}
           initialValues={request.formData}
           systemAutoFillValues={request.systemAutoFillValues ?? {
             REQUEST_CODE: request.requestNo,

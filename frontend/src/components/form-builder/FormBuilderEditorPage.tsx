@@ -43,7 +43,6 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ApiError } from '../../services/api-client';
-import { formSectionDividerKeys } from '../../utils/form-section-dividers';
 import {
   cloneFormDefinition,
   createFormDefinition,
@@ -384,10 +383,6 @@ export function FormBuilderEditorPage({
     selectedIndex === null ? null : (draft.fields[selectedIndex] ?? null);
   const fieldRows = useMemo(
     () => computeFieldRows(draft.fields),
-    [draft.fields],
-  );
-  const sectionDividers = useMemo(
-    () => formSectionDividerKeys(draft.fields),
     [draft.fields],
   );
 
@@ -2415,7 +2410,7 @@ export function FormBuilderEditorPage({
                             </div>
 
                             <div
-                              className="form-builder-field-preview-trigger"
+                              className={`form-builder-field-preview-trigger${field.type === 'SECTION' ? ' form-section-heading' : ''}`}
                               role="button"
                               tabIndex={0}
                               onClick={() => setSelectedIndex(index)}
@@ -2431,7 +2426,7 @@ export function FormBuilderEditorPage({
                             >
                               <span className="form-builder-mock-label-row">
                                 <span
-                                  className="form-builder-mock-label"
+                                  className={`form-builder-mock-label${field.type === 'SECTION' ? ' form-section-title' : ''}`}
                                   title={
                                     isEditable && !isSystemRequestField(field)
                                       ? 'Nhấp đúp để sửa nhanh tiêu đề'
@@ -2494,7 +2489,7 @@ export function FormBuilderEditorPage({
                                 </span>
                               </span>
 
-                              <CanvasFieldPreview field={field} showSectionDivider={sectionDividers.has(field.key)} />
+                              <CanvasFieldPreview field={field} />
                             </div>
 
                             {fieldHasIssue && (
@@ -2712,7 +2707,7 @@ function canvasPreviewPlaceholder(field: FormField): string {
   }
 }
 
-function CanvasFieldPreview({ field, showSectionDivider }: { field: FormField; showSectionDivider: boolean }) {
+function CanvasFieldPreview({ field }: { field: FormField }) {
   const isFormulaLocked = Boolean(field.formula?.trim());
   const isReadonlyLocked = Boolean(field.autoFill?.readOnly || isFormulaLocked);
   const placeholder = canvasPreviewPlaceholder(field);
@@ -2725,7 +2720,7 @@ function CanvasFieldPreview({ field, showSectionDivider }: { field: FormField; s
 
   switch (field.type) {
     case 'SECTION':
-      return showSectionDivider ? <span className="form-builder-mock-section" aria-hidden="true" /> : null;
+      return null;
     case 'TEXT':
       return (
         <span className={mockInputClass} aria-hidden="true">

@@ -48,7 +48,6 @@ import {
 } from '../../utils/dynamic-form'
 import { autoFillFieldPlaceholder, defaultFieldPlaceholder, isSystemRequestField } from '../../utils/form-builder'
 import { evaluateFormCalculations } from '../../utils/form-calculation'
-import { formSectionDividerKeys } from '../../utils/form-section-dividers'
 import { DatePicker } from '../ui/DatePicker'
 import { DateTimePicker } from '../ui/DateTimePicker'
 import { FilePreviewDialog } from '../ui/FilePreviewDialog'
@@ -73,8 +72,6 @@ export interface DynamicFormRendererProps {
   initialValues?: Record<string, unknown>
   systemAutoFillValues?: Partial<Record<FormAutoFillSource, unknown>>
   mode: DynamicFormMode
-  /** Visible content between the surrounding sheet header and this renderer. */
-  hasLeadingContent?: boolean
   requestId?: string
   allowFileDelete?: boolean
   isLoading?: boolean
@@ -112,7 +109,6 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   initialValues = emptyValues,
   systemAutoFillValues = emptySystemAutoFillValues,
   mode,
-  hasLeadingContent = false,
   requestId,
   allowFileDelete = false,
   isLoading = false,
@@ -319,7 +315,6 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
 
   const hasIntroduction = Boolean(formDefinition?.description || source.settings.instructions)
   const visibleFields = fields.filter((field) => visibility.get(field.key) !== false)
-  const sectionDividers = formSectionDividerKeys(visibleFields, hasLeadingContent || hasIntroduction)
 
   return (
     <section className={`dynamic-form-renderer dynamic-form-${mode}`} aria-label={source.name}>
@@ -348,12 +343,12 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
           if (field.type === 'SECTION') {
             return (
               <section
-                className={`dynamic-form-section${sectionDividers.has(field.key) ? '' : ' without-divider'}`}
+                className="dynamic-form-section form-section-heading"
                 data-dynamic-field={field.key}
                 key={field.key}
                 style={{ gridColumn: '1 / -1' }}
               >
-                <h3>{field.label}</h3>
+                <h3 className="form-section-title">{field.label}</h3>
               </section>
             )
           }

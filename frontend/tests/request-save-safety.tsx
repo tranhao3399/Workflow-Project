@@ -124,16 +124,27 @@ async function run() {
     const first = document.querySelector<HTMLElement>('[data-dynamic-field="first"]')!
     const next = document.querySelector<HTMLElement>('[data-dynamic-field="next"]')!
     const empty = document.querySelector<HTMLElement>('[data-dynamic-field="empty"]')!
-    check((getComputedStyle(first).borderTopWidth !== '0px') === editable, 'First divider must respect the actual Title input for ' + status)
-    check(getComputedStyle(next).borderTopWidth !== '0px' && getComputedStyle(empty).borderTopWidth === '0px', 'Only populated sections need separators for ' + status)
+    check(getComputedStyle(first).borderTopWidth === '1px', 'First section must always have its divider for ' + status)
+    check(getComputedStyle(next).borderTopWidth === '1px' && getComputedStyle(empty).borderTopWidth === '1px', 'Consecutive sections must retain their own dividers for ' + status)
     check(!document.querySelector('[data-dynamic-field="hidden"]'), 'Hidden data must not affect section separators for ' + status)
     check(Boolean(first.parentElement?.querySelector('input')) === editable, 'Divider styling must preserve input versus read-only rendering for ' + status)
-    if (!editable) {
-      const header = document.querySelector('.request-sheet-header')!
-      check(getComputedStyle(first).paddingTop === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'No redundant section gap after the header for ' + status)
-    }
+    const header = document.querySelector('.request-sheet-header')!
+    check(getComputedStyle(header).borderBottomWidth === '0px' && getComputedStyle(header).paddingBottom === '0px', 'Request header must not have a fixed divider for ' + status)
+    check(getComputedStyle(first).paddingTop === '12px' && first.style.gridColumn === '1 / -1', 'Keep consistent section padding and full width for ' + status)
+    if (!editable) check(first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'No redundant section gap after the header for ' + status)
     results.push({ scenario: 'request-section-dividers', status, editable, passed: true })
   }
+  for (const viewContext of ['approver', 'monitoring'] as const) {
+    detailOverride = { status: 'IN_PROGRESS', formSnapshot: dividerSnapshot, formData: { control: 'hide' }, availableActions: { canEdit: false, canDelete: false, canSubmit: false, canComment: false } }
+    await act(async () => root.render(<RequestDetailPage key={`divider-${viewContext}`} requestId={id} currentUserId={actor} viewContext={viewContext} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
+    check(getComputedStyle(document.querySelector('.request-sheet-header')!).borderBottomWidth === '0px' && [...document.querySelectorAll('.dynamic-form-section')].every(element => getComputedStyle(element).borderTopWidth === '1px'), 'Approval and monitoring views must use the same divider rule')
+    results.push({ scenario: 'uniform-section-dividers', viewContext, passed: true })
+  }
+  detailOverride = { status: 'APPROVED', availableActions: { canEdit: false, canDelete: false, canSubmit: false, canComment: false } }
+  await act(async () => root.render(<RequestDetailPage key="divider-no-sections" requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+  await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="reason"]')))
+  check(!document.querySelector('.form-section-heading') && getComputedStyle(document.querySelector('.request-sheet-header')!).borderBottomWidth === '0px', 'Requests without sections must not have an automatic divider or heading')
   detailOverride = {}
   composeSnapshotOverride = dividerSnapshot
   await act(async () => root.render(<RequestDetailPage key="divider-compose" composeFormId="review-form" currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))

@@ -7537,22 +7537,25 @@ td strong,
   align-items: start;
   gap: 20px 24px;
 }
-.dynamic-form-section {
+.form-section-heading,
+.form-builder-field-preview-trigger.form-section-heading {
   min-width: 0;
+  width: 100%;
   padding: 12px 0 4px;
   border-top: 1px solid var(--erp-border-strong);
 }
-.dynamic-form-section h3 {
+.form-section-heading .form-section-title {
+  display: block;
+  min-width: 0;
   margin: 0;
+  overflow: visible;
   color: var(--erp-text);
   font-size: 16px;
   font-weight: 750;
   line-height: 1.35;
-}
-
-.dynamic-form-section.without-divider {
-  padding-top: 0;
-  border-top: 0;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .dynamic-form-section p {
   margin: 4px 0 0;
@@ -9069,8 +9072,6 @@ td strong,
 }
 .form-builder-sheet-title {
   min-width: 0;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--erp-border);
   text-align: left;
 }
 .form-builder-sheet-title h3 {
@@ -9339,14 +9340,6 @@ td strong,
   background: var(--erp-surface);
   font: inherit;
   box-shadow: var(--erp-focus-ring);
-}
-.form-builder-mock-section {
-  display: block;
-  order: -1;
-  width: 100%;
-  height: 1px;
-  margin-bottom: 2px;
-  background: var(--erp-border-strong);
 }
 .form-builder-mock-input {
   box-sizing: border-box;
@@ -11923,8 +11916,6 @@ td strong,
 .request-sheet-header {
   display: grid;
   gap: 14px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--erp-border);
 }
 .request-sheet-heading-copy {
   min-width: 0;

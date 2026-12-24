@@ -373,7 +373,7 @@ async function checkRequestPreview() {
 
 async function checkSectionDividers() {
   const originalFields = form.fields
-  const section = (key: string, order: number): FormField => ({ key, label: key, type: 'SECTION', required: false, order })
+  const section = (key: string, order: number): FormField => ({ key, label: key, type: 'SECTION', required: false, order, layout: { columnSpan: 6 } })
   const fields: FormField[] = [section('First section', 1), { ...section('name', 2), type: 'TEXT' }, section('Next section', 3), section('Empty section', 4), { ...section('amount', 5), type: 'NUMBER' }]
   const design = async (key: string) => {
     await act(async () => root.render(<FormBuilderEditorPage key={key} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
@@ -385,16 +385,31 @@ async function checkSectionDividers() {
     check(Boolean(element), 'Expected visible section: ' + key)
     return getComputedStyle(element).borderTopWidth !== '0px'
   }
+  const sectionStyle = (element: Element) => {
+    const heading = getComputedStyle(element)
+    const title = getComputedStyle(element.querySelector('.form-section-title')!)
+    return JSON.stringify([heading.borderTopWidth, heading.borderTopColor, heading.paddingTop, heading.paddingBottom, title.fontFamily, title.fontSize, title.fontWeight, title.color, title.lineHeight])
+  }
   try {
     form.fields = fields
     await design('section-first')
     let cards = document.querySelectorAll('.form-builder-canvas-field')
-    check(!cards[0].querySelector('.form-builder-mock-section'), 'Canvas must not duplicate the sheet header divider')
-    check(cards[2].querySelector('.form-builder-mock-section') && !cards[3].querySelector('.form-builder-mock-section'), 'Canvas separates populated sections without stacking dividers on empty sections')
+    const canvasHeading = cards[0].querySelector('.form-section-heading')!
+    const sharedStyle = sectionStyle(canvasHeading)
+    check(getComputedStyle(document.querySelector('.form-builder-sheet-title')!).borderBottomWidth === '0px', 'Canvas header must not have a fixed divider')
+    for (const index of [0, 2, 3]) {
+      const heading = cards[index].querySelector('.form-section-heading')!
+      check(getComputedStyle(heading).borderTopWidth === '1px' && sectionStyle(heading) === sharedStyle, 'Every canvas section has the same divider, typography and spacing')
+      check((cards[index] as HTMLElement).style.gridColumn.includes('12'), 'Sections must span all twelve canvas columns even with legacy half-width layout')
+    }
     form.fields = [fields[1], fields[0], ...fields.slice(2)].map((field, index) => ({ ...field, order: index + 1 }))
     await design('data-first')
     cards = document.querySelectorAll('.form-builder-canvas-field')
-    check(cards[1].querySelector('.form-builder-mock-section'), 'Moving data before a section must preserve its divider')
+    check(getComputedStyle(cards[1].querySelector('.form-section-heading')!).borderTopWidth === '1px', 'Moving data before a section must preserve its divider')
+
+    form.fields = [fields[1]]
+    await design('canvas-no-sections')
+    check(!document.querySelector('.form-section-heading') && getComputedStyle(document.querySelector('.form-builder-sheet-title')!).borderBottomWidth === '0px', 'A form without sections must not acquire a divider or a section')
 
     const condition = { fieldKey: 'control', operator: 'EQUALS' as const, value: 'show' }
     const previewForm: FormDefinition = { ...form, fields: [
@@ -407,25 +422,34 @@ async function checkSectionDividers() {
     ] }
     await act(async () => root.render(<FormBuilderRequestPreview key="section-preview" formDefinition={previewForm} createdAt={timestamp} />))
     await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="First visible"]')))
-    check(!hasDivider('First visible') && hasDivider('Next visible') && !hasDivider('Empty visible'), 'Preview must base dividers on actual visible content')
+    check(hasDivider('First visible') && hasDivider('Next visible') && hasDivider('Empty visible'), 'Every visible section has a divider, including first and consecutive sections')
     const first = document.querySelector<HTMLElement>('[data-dynamic-field="First visible"]')!
     const header = document.querySelector('.form-preview-sheet-header')!
-    check(getComputedStyle(first).paddingTop === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'Suppressing a divider must also remove its padding without leaving a blank row')
+    check(getComputedStyle(header).borderBottomWidth === '0px' && getComputedStyle(header).paddingBottom === '0px' && first.getBoundingClientRect().top - header.getBoundingClientRect().bottom <= 24, 'Preview header has no divider or redundant padding')
+    check(sectionStyle(first) === sharedStyle, 'Canvas and preview must use identical section styles')
+    check(first.style.gridColumn === '1 / -1', 'Preview section must occupy the full form width')
     const control = document.querySelector<HTMLInputElement>('[data-dynamic-field="control"] input')!
     for (const value of ['show', 'hide']) {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value)
         control.dispatchEvent(new Event('input', { bubbles: true }))
       })
-      check(hasDivider('First visible') === (value === 'show'), 'Divider must react when preceding data becomes visible or hidden')
-      if (value === 'show') check(!hasDivider('Hidden section'), 'A newly visible first section must also reuse the header divider')
+      check(hasDivider('First visible'), 'Hiding or showing earlier data must not change a section divider')
+      if (value === 'show') check(hasDivider('Hidden section'), 'A newly visible first section must have its own divider')
+      else check(!document.querySelector('[data-dynamic-field="Hidden section"]'), 'A hidden section must not leave its heading or divider behind')
     }
     await act(async () => root.render(<FormBuilderRequestPreview key="section-instructions" formDefinition={{ ...form, fields, settings: { ...form.settings, instructions: 'Please complete the fields.' } }} createdAt={timestamp} />))
     check(hasDivider('First section'), 'Visible form instructions before a section must retain its divider')
+    await act(async () => root.render(<FormBuilderRequestPreview key="preview-no-sections" formDefinition={{ ...form, fields: [fields[1]] }} createdAt={timestamp} />))
+    check(!document.querySelector('.form-section-heading') && getComputedStyle(document.querySelector('.form-preview-sheet-header')!).borderBottomWidth === '0px', 'Preview without sections must have no section or header divider')
+    const longLabel = 'Tiêu đề phân đoạn dài cần hiển thị đầy đủ '.repeat(8) + 'x'.repeat(100)
+    await act(async () => root.render(<FormBuilderRequestPreview key="long-section-preview" formDefinition={{ ...form, fields: [{ ...fields[0], label: longLabel }, fields[1]] }} createdAt={timestamp} />))
+    const longTitle = document.querySelector<HTMLElement>('.form-section-title')!
+    check(longTitle.textContent === longLabel && longTitle.scrollWidth <= longTitle.clientWidth + 1, 'Long section titles must wrap without losing text')
     check(document.documentElement.scrollWidth <= innerWidth, 'Section layout must not introduce page overflow')
     form.fields = fields
     await design('section-divider-screenshot')
-    return [{ scenario: 'canvas-preview-visible-content-section-dividers', viewport: `${innerWidth}x${innerHeight}`, passed: true }]
+    return [{ scenario: 'uniform-section-dividers-no-header-line-full-width-visibility-and-typography', viewport: `${innerWidth}x${innerHeight}`, passed: true }]
   } finally {
     form.fields = originalFields
   }
