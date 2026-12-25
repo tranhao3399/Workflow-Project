@@ -103,28 +103,19 @@ describe('QA failed cases against an isolated MongoDB database', () => {
     const employee = await employeesService.create(context(), employeeInput(positionId));
     const role = await connection.model('Role').create({ key: 'QA_LINK', name: 'QA link role', nameNormalized: 'qa link role', isActive: true, permissionKeys: [] });
     const users = await connection.model('User').create([1, 2].map((value) => ({ displayName: `QA ${value}`, email: `link-${value}@qa.example`, passwordHash: 'unused-test-hash', roleIds: [role._id], isActive: true })));
-    // Barrier: both preflight uniqueness checks read the same old state.
+    // Start both calls together; the eligibility lock now serializes preflight and write.
     const model = connection.model('User');
-    const originalFindOne = model.findOne.bind(model);
-    let arrivals = 0;
     let release!: () => void;
     const ready = new Promise<void>((resolve) => { release = resolve; });
-    const preflight = vi.spyOn(model, 'findOne').mockImplementation((filter) => {
-      const query = originalFindOne(filter);
-      const originalExec = query.exec.bind(query);
-      query.exec = (async () => {
-        const result = await originalExec();
-        if (filter && 'employeeId' in filter) { arrivals += 1; if (arrivals === 2) release(); await ready; }
-        return result;
-      }) as typeof query.exec;
-      return query;
+    const attempts = users.map(async (user: { id: string }) => {
+      await ready;
+      return usersService.linkManagedEmployee(context(), user.id, String(employee._id));
     });
-    try {
-      const results = await Promise.allSettled(users.map((user: { id: string }) => usersService.linkManagedEmployee(context(), user.id, String(employee._id))));
-      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-      expect(results.filter((result) => result.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409 }) })]);
-      expect(await model.countDocuments({ employeeId: employee._id })).toBe(1);
-    } finally { preflight.mockRestore(); }
+    release();
+    const results = await Promise.allSettled(attempts);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409 }) })]);
+    expect(await model.countDocuments({ employeeId: employee._id })).toBe(1);
   });
 
   it('TC-EMP-002 and TC-ORG-010: given a valid employee with 12.5 leave days, then create succeeds and its assignment cannot be removed', async () => {

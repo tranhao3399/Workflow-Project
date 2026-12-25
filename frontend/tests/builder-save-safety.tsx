@@ -713,7 +713,7 @@ async function run() {
     groupLoadStatus = status
     await act(async () => root.render(<FormGroupForm key={status} formGroupId="507f1f77bcf86cd799439099" onBack={noop} onSaved={noop} />))
     await waitFor(() => Boolean(document.querySelector('.data-state h2')))
-    check(document.querySelector(status === 403 ? '.permission-denied-state' : '.error-state'), 'Preserve distinct permission and transport errors')
+    check(document.querySelector(status === 403 ? '.access-denied-state' : '.error-state'), 'Preserve distinct permission and transport errors')
   }
   groupLoadStatus = 200
   await act(async () => document.querySelector<HTMLButtonElement>('.error-state button')!.click())

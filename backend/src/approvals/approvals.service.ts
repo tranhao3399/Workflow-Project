@@ -2,6 +2,7 @@ import { ApprovalReassignmentPolicy } from './approval-reassignment.policy.js';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,6 +18,8 @@ import {
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { queryWithSession } from '../common/database/serialized-transaction.js';
+import { findApproverEligibleUserIds } from '../common/authorization/approver-eligibility.helper.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { escapeRegExp } from '../common/text/escape-reg-exp.js';
@@ -132,7 +135,7 @@ export class ApprovalsService {
       ];
     }
     if (dateFrom || dateTo) {
-      postGroupMatch.assignedAt = {
+      postGroupMatch[query.scope === 'processed' ? 'actedAt' : 'assignedAt'] = {
         ...(dateFrom ? { $gte: dateFrom } : {}),
         ...(dateTo ? { $lte: dateTo } : {}),
       };
@@ -262,6 +265,7 @@ export class ApprovalsService {
         request as StoredRequest,
         userId,
         permissionKeys,
+        storedTask.status === 'PENDING' && await this.isEligibleActor(storedTask, userId),
       ),
     };
   }
@@ -446,6 +450,7 @@ export class ApprovalsService {
           message: 'Không thể chuyển giao phê duyệt cho chính người tạo phiếu.',
         });
       }
+      await this.requireEligibleActor(task, userId, session);
       const candidates = await this.reassignment.findCandidates(request, task, userId, session);
       if (!candidates.some(candidate => candidate.userId.toString() === newAssigneeUserId)) {
         throw new BadRequestException({ code: 'ASSIGNEE_OUTSIDE_REASSIGNMENT_AUTHORITY', message: 'Người nhận không thuộc phạm vi được phép nhận chuyển giao của bước này hoặc đã được xác định phê duyệt ở bước khác.' });
@@ -621,6 +626,7 @@ export class ApprovalsService {
       const task = await this.assignedTask(id, userId, session);
       if (task.status !== 'PENDING') throw this.taskAlreadyProcessed();
       const request = await this.currentRequest(task, session);
+      await this.requireEligibleActor(task, userId, session);
       if (
         decision === 'REVISION_REQUESTED'
         && !this.revisionAllowed(request, task.stepKey)
@@ -850,18 +856,39 @@ export class ApprovalsService {
     };
   }
 
+  private async isEligibleActor(task: StoredTask, userId: string, session?: ClientSession): Promise<boolean> {
+    if (task.assigneeUserId.toString() !== userId) return false;
+    const eligible = await findApproverEligibleUserIds(this.roles, this.users, this.employees, session, [new Types.ObjectId(userId)]);
+    if (!eligible.length) return false;
+    if (!task.assigneeEmployeeId) return true;
+    const user = await queryWithSession(this.users.findById(userId), session).select({ employeeId: 1 }).lean().exec();
+    return user?.employeeId?.toString() === task.assigneeEmployeeId.toString();
+  }
+
+  private async requireEligibleActor(task: StoredTask, userId: string, session: ClientSession): Promise<void> {
+    if (!await this.isEligibleActor(task, userId, session)) {
+      throw new ForbiddenException({ code: 'APPROVER_UNAVAILABLE', message: 'Tài khoản hoặc hồ sơ nhân viên không còn đủ điều kiện xử lý tác vụ này.' });
+    }
+    // Conflict with offboarding/account-link changes, then recheck on transaction retry.
+    const locked = await this.users.updateOne({ _id: userId, isActive: true }, { $inc: { approvalAssignmentVersion: 1 } }, { session, timestamps: false }).exec();
+    if (locked.matchedCount !== 1) {
+      throw new ForbiddenException({ code: 'APPROVER_UNAVAILABLE', message: 'Tài khoản không còn đủ điều kiện xử lý tác vụ này.' });
+    }
+  }
+
   private availableActions(
     task: StoredTask,
     request: StoredRequest,
     userId: string,
     permissionKeys: readonly string[],
+    eligibleActor = true,
   ) {
     const assigned = task.assigneeUserId.toString() === userId;
     const current = task.status === 'PENDING'
       && request.status === 'IN_PROGRESS'
       && request.currentStepKey === task.stepKey
       && request.currentStepRunNo === task.stepRunNo;
-    const canDecide = assigned && current && permissionKeys.includes('APPROVALS.HANDLE');
+    const canDecide = assigned && current && permissionKeys.includes('APPROVALS.HANDLE') && eligibleActor;
     return {
       canApprove: canDecide,
       canReject: canDecide,

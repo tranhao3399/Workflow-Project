@@ -81,12 +81,12 @@ export class ListApprovalInboxDto {
   @IsBoolean()
   overdue?: boolean;
 
-  @ApiPropertyOptional({ description: 'Lọc assignedAt từ thời điểm ISO-8601.' })
+  @ApiPropertyOptional({ description: 'Từ thời điểm ISO-8601: lọc actedAt khi scope=processed, assignedAt với các scope khác.' })
   @IsOptional()
   @IsDateString()
   dateFrom?: string;
 
-  @ApiPropertyOptional({ description: 'Lọc assignedAt đến thời điểm ISO-8601.' })
+  @ApiPropertyOptional({ description: 'Đến thời điểm ISO-8601: lọc actedAt khi scope=processed, assignedAt với các scope khác.' })
   @IsOptional()
   @IsDateString()
   dateTo?: string;

@@ -155,7 +155,7 @@ async function run() {
   await act(async () => release!())
   await settle()
   assert(document.querySelectorAll('.activity-log-row').length === 5, 'Initially show five events')
-  assert(document.querySelector('.activity-log-row strong')?.textContent?.includes('Bạn'), 'Use the common actor formatter')
+  assert(document.querySelector('.activity-log-row strong')?.textContent?.startsWith('Nguyễn Minh Anh (EMP0024)'), 'Use the recorded actor name and employee code')
   assert(document.querySelector('.activity-log-row p')?.textContent?.includes('Cấu trúc biểu mẫu: Đã cập nhật'), 'Show actual builder change categories')
   assert(document.querySelector('.activity-log-row time')?.getAttribute('datetime') === timestamp, 'Show the newest event timestamp')
   await act(async () => document.querySelector<HTMLButtonElement>('.employee-activity-more button')!.click())

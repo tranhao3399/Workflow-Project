@@ -453,12 +453,12 @@ export class UsersService {
     }
   }
 
-  async updateManagedAccount(request: RequestWithContext, id: string, input: UpdateManagedUserDto): Promise<SafeUser> {
+  async updateManagedAccount(request: RequestWithContext, id: string, input: UpdateManagedUserDto, employeeLinkEvent = false): Promise<SafeUser> {
     if (input.newPassword !== undefined) {
       assertPasswordMeetsPolicy(input.newPassword, this.settingsService?.getCached().security);
     }
     const saved = await withSerializedTransaction(this.connection, 'APPROVAL_ELIGIBILITY', async (session) => {
-      try { return await this.updateManagedAccountInTransaction(request, id, input, session); }
+      try { return await this.updateManagedAccountInTransaction(request, id, input, session, employeeLinkEvent); }
       catch (error) {
         if (isMongoDuplicateKeyError(error)) throw new ConflictException('Email hoặc liên kết nhân viên đã được sử dụng.');
         throw error;
@@ -467,7 +467,7 @@ export class UsersService {
     return this.buildSafeUser(saved.updated, saved.updatedRoles, await this.loadProfile(saved.updated));
   }
 
-  private async updateManagedAccountInTransaction(request: RequestWithContext, id: string, input: UpdateManagedUserDto, session?: ClientSession) {
+  private async updateManagedAccountInTransaction(request: RequestWithContext, id: string, input: UpdateManagedUserDto, session?: ClientSession, employeeLinkEvent = false) {
     const user = await queryWithSession(this.userModel.findById(id), session).exec();
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
     const currentRoles = await this.findAssignedRoles(user.roleIds ?? [], session);
@@ -481,6 +481,7 @@ export class UsersService {
     const email = input.email?.toLowerCase();
     if (email && email !== user.email && await this.findByEmailForAuth(email)) throw new ConflictException('Email đã được sử dụng.');
     const employeeChanged = input.employeeId !== undefined && (input.employeeId ?? '') !== (user.employeeId?.toString() ?? '');
+    if (employeeLinkEvent && !employeeChanged) return { updated: user, updatedRoles: currentRoles };
     const employee = employeeChanged && input.employeeId
       ? await queryWithSession(this.employeeModel.findById(input.employeeId), session).exec() : null;
     if (employeeChanged && input.employeeId) {
@@ -492,7 +493,7 @@ export class UsersService {
     const losesApproval = input.roleIds !== undefined
       && currentRoles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'))
       && !roleReferences.roles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'));
-    if (losesApproval || (employeeChanged && input.employeeId === null)) {
+    if (losesApproval || employeeChanged) {
       await requireNoPendingApprovals(this.approvalTasks, user._id, session);
     }
     const passwordHash = input.newPassword ? await bcrypt.hash(input.newPassword, 12) : undefined;
@@ -564,7 +565,7 @@ export class UsersService {
     }
 
     await this.auditLogService.record(request, {
-      action: input.newPassword ? 'USER.PASSWORD_RESET' : input.isActive !== undefined && input.isActive !== user.isActive ? 'USER.STATUS_CHANGED' : 'USER.UPDATED',
+      action: employeeLinkEvent ? 'USER.EMPLOYEE_LINKED' : input.newPassword ? 'USER.PASSWORD_RESET' : input.isActive !== undefined && input.isActive !== user.isActive ? 'USER.STATUS_CHANGED' : 'USER.UPDATED',
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'USER', id: updated._id.toString(), code: updated.email },
       changes: Object.keys(beforeChanges).length > 0 ? { before: beforeChanges, after: afterChanges } : undefined,
@@ -573,23 +574,7 @@ export class UsersService {
   }
 
   async linkManagedEmployee(request: RequestWithContext, userId: string, employeeId: string): Promise<SafeUser> {
-    const [user, employee] = await Promise.all([this.findById(userId), this.employeeModel.findById(employeeId).exec()]);
-    if (!user) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    this.assertEmployeeCanLink(employee);
-    const linkedUser = await this.userModel.findOne({ employeeId: employee._id, _id: { $ne: user._id } }).select({ _id: 1 }).lean().exec();
-    if (linkedUser) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
-    const previousEmployeeId = user.employeeId?.toString();
-    if (previousEmployeeId === employeeId) return this.toSafeUser(user);
-    let updated: UserDocument | null;
-    try {
-      updated = await this.userModel.findByIdAndUpdate(userId, { $set: { employeeId: employee._id, updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true }).exec();
-    } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException('Nhân viên đã được liên kết với một tài khoản.');
-      throw error;
-    }
-    if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
-    await this.auditLogService.record(request, { action: 'USER.EMPLOYEE_LINKED', outcome: AuditOutcome.SUCCESS, resource: { type: 'USER', id: updated._id.toString(), code: updated.email }, changes: { before: { employeeId: previousEmployeeId ?? null }, after: { employeeId: employee._id.toString(), employeeCode: employee.employeeCode } } });
-    return this.toSafeUser(updated);
+    return this.updateManagedAccount(request, userId, { employeeId }, true);
   }
 
   private assertEmployeeCanLink(employee: Employee | null): asserts employee is Employee {

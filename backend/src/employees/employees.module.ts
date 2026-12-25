@@ -19,6 +19,7 @@ import { CloudinaryAvatarStorageAdapter } from './avatar-storage/cloudinary-avat
 import { LocalAvatarStorageAdapter } from './avatar-storage/local-avatar-storage.adapter.js';
 import { OrganizationScopeModule } from '../common/organization/organization-scope.module.js';
 import { EmployeeCodeService } from './employee-code.service.js';
+import { ApprovalTask, ApprovalTaskSchema } from '../approvals/schemas/approval-task.schema.js';
 import {
   EmployeeCodeSequence,
   EmployeeCodeSequenceSchema,
@@ -39,6 +40,7 @@ import {
       { name: User.name, schema: UserSchema },
       { name: Role.name, schema: RoleSchema },
       { name: Request.name, schema: RequestSchema },
+      { name: ApprovalTask.name, schema: ApprovalTaskSchema },
     ]),
   ],
   controllers: [EmployeesController],

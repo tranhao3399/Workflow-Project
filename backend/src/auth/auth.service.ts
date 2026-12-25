@@ -76,7 +76,7 @@ export class AuthService {
     const safeUser = user ? await this.usersService.toSafeUser(user) : undefined;
     const sendClaim = await this.claimPasswordResetSend(email, now);
     if (!sendClaim.shouldSend) {
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
         outcome: AuditOutcome.FAILED,
         description: 'Yêu cầu gửi mã OTP đặt lại mật khẩu bị từ chối do đang trong thời gian chờ.',
@@ -96,7 +96,7 @@ export class AuthService {
       const failureReason = user
         ? 'Tài khoản đã ngưng hoạt động.'
         : 'Email chưa được đăng ký tài khoản.';
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
         outcome: AuditOutcome.FAILED,
         description: `Gửi mã OTP đặt lại mật khẩu thất bại: ${failureReason}`,
@@ -133,7 +133,7 @@ export class AuthService {
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     ).exec();
     this.dispatchPasswordResetOtp(email, otp);
-    await this.auditLogService.recordForResolvedActor(request, safeUser, {
+    await this.auditLogService.recordForResolvedActor(request, undefined, {
       action: 'AUTH.PASSWORD_RESET_OTP_REQUESTED',
       outcome: AuditOutcome.SUCCESS,
       description: 'Đã yêu cầu và gửi mã OTP đặt lại mật khẩu qua email.',
@@ -152,7 +152,7 @@ export class AuthService {
     const user = await this.usersService.findByEmailForAuth(email);
     const safeUser = user ? await this.usersService.toSafeUser(user) : undefined;
     if (!user || !user.isActive) {
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
         outcome: AuditOutcome.FAILED,
         description: 'Xác minh mã OTP đặt lại mật khẩu thất bại.',
@@ -175,7 +175,7 @@ export class AuthService {
       expiresAt: { $gt: now },
     }).select('+otpHash').exec();
     if (!resetRequest || !resetRequest.otpHash) {
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
         outcome: AuditOutcome.FAILED,
         description: 'Xác minh mã OTP đặt lại mật khẩu thất bại do mã không tồn tại hoặc đã hết hạn.',
@@ -208,7 +208,7 @@ export class AuthService {
           { $set: { status: 'INVALIDATED', invalidatedAt: new Date() } },
         ).exec();
       }
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: isInvalidated ? 'AUTH.PASSWORD_RESET_OTP_INVALIDATED' : 'AUTH.PASSWORD_RESET_OTP_FAILED',
         outcome: AuditOutcome.FAILED,
         description: isInvalidated
@@ -253,7 +253,7 @@ export class AuthService {
       { returnDocument: 'after' },
     ).exec();
     if (!verified) {
-      await this.auditLogService.recordForResolvedActor(request, safeUser, {
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
         action: 'AUTH.PASSWORD_RESET_OTP_FAILED',
         outcome: AuditOutcome.FAILED,
         description: 'Xác minh mã OTP đặt lại mật khẩu thất bại do mã không hợp lệ hoặc đã hết hạn.',

@@ -463,7 +463,7 @@ describe('AuthService OTP & password audit logging', () => {
 
     expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
       request,
-      safeUser,
+      undefined,
       expect.objectContaining({
         action: 'AUTH.PASSWORD_RESET_OTP_REQUESTED',
         outcome: 'SUCCESS',
@@ -538,7 +538,7 @@ describe('AuthService OTP & password audit logging', () => {
 
     expect(audit.recordForResolvedActor).toHaveBeenCalledWith(
       request,
-      safeUser,
+      undefined,
       expect.objectContaining({
         action: 'AUTH.PASSWORD_RESET_OTP_INVALIDATED',
         outcome: 'FAILED',

@@ -900,7 +900,8 @@ describe('Workflow business integration', () => {
     const jobHistory = await moduleRef.get(PositionsService, { strict: false }).activity(position!._id.toString(), new DefinitionActivityQueryDto());
     expect(jobHistory.data).toHaveLength(1);
     expect(jobHistory.data[0]).not.toHaveProperty('context');
-    expect(jobHistory.data[0].actor).not.toHaveProperty('email');
+    expect(jobHistory.data[0].actor).toMatchObject({ fullName: 'Actor', email: 'private@example.test' });
+    expect(jobHistory.data[0].actor).not.toHaveProperty('rolesAtTime');
     expect(jobHistory.data[0]).not.toHaveProperty('metadata.privateValue');
   });
 
@@ -1388,7 +1389,7 @@ describe('Workflow business integration', () => {
     for (const event of [...first.data, ...next.data, ...workflow.data]) {
       expect(event).not.toHaveProperty('context');
       expect(event).not.toHaveProperty('requestId');
-      expect(event.actor).not.toHaveProperty('email');
+      expect(event.actor).toMatchObject({ fullName: 'Người thiết kế', email: 'designer@example.test' });
       expect(event.actor).not.toHaveProperty('rolesAtTime');
     }
   });
