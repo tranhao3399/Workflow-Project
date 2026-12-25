@@ -37,6 +37,10 @@ try {
     { view: 'employee', size: '1440,1000', output: join(dirname(output), 'dashboard-employee.png') },
     { view: 'employee', size: '600,1000', output: join(dirname(output), 'dashboard-employee-mobile.png') },
     { view: 'admin', size: '1440,1180', output: join(dirname(output), 'dashboard-admin.png') },
+    { view: 'admin', size: '1366,768', output: join(dirname(output), 'dashboard-admin-1366.png') },
+    { view: 'admin', size: '1920,1080', output: join(dirname(output), 'dashboard-admin-1920.png') },
+    { view: 'admin', size: '1024,900', output: join(dirname(output), 'dashboard-admin-1024.png') },
+    { view: 'admin', size: '600,844', output: join(dirname(output), 'dashboard-admin-600.png') },
   ]) {
     const url = `http://127.0.0.1:${address.port}/tests/dashboard.html?view=${scenario.view}&width=${scenario.size.split(',')[0]}`
     const { stdout } = await promisify(execFile)(browser, [

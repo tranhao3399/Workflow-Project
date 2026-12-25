@@ -98,7 +98,7 @@ describe('Profile history business response allowlist', () => {
     _id: 'audit', occurredAt: new Date('2026-12-24T01:00:00Z'), action: 'EMPLOYEE.UPDATED', resource: { type: 'EMPLOYEE', id: employeeId },
     actor: { userId: otherId, fullName: 'Quản lý', employeeCode: 'NV-001', email: 'private@example.test', rolesAtTime: ['ADMIN'] },
     requestId: 'trace-private', context: { path: '/private', userAgent: 'secret-agent' }, metadata: { reason: 'internal', token: 'secret-token' },
-    changes: { before: { fullName: 'Cũ', annualLeaveDays: 12 }, after: { fullName: 'Mới', annualLeaveDays: 13, password: 'secret-password', token: 'secret-token', otp: 'secret-otp', cookie: 'secret-cookie', nested: { secret: true }, rolesAtTime: ['ADMIN'] }, references: { after: { managerId: { id: otherId, type: 'EMPLOYEE', name: 'Quản lý cũ', code: 'NV-001', token: 'reference-secret' }, token: { name: 'hidden-reference' } } } },
+    changes: { before: { fullName: 'Cũ', annualLeaveDays: 12 }, after: { fullName: 'Mới', annualLeaveDays: 13, managerId: otherId, password: 'secret-password', token: 'secret-token', otp: 'secret-otp', cookie: 'secret-cookie', nested: { secret: true }, rolesAtTime: ['ADMIN'] }, references: { after: { managerId: { id: otherId, type: 'EMPLOYEE', name: 'Quản lý cũ', code: 'NV-001', token: 'reference-secret' }, token: { name: 'hidden-reference' } } } },
   };
 
   it('returns permitted before/after and immutable identity snapshots, without credentials or internal metadata', () => {
@@ -121,17 +121,17 @@ describe('Profile history business response allowlist', () => {
     expect(result.changes?.after).toEqual({ hiredAt: '2026-01-01T00:00:00.000Z', managerId: otherId });
   });
 
-  it.each(['USER.PASSWORD_CHANGED', 'USER.PASSWORD_RESET', 'AUTH.PASSWORD_RESET_SUCCEEDED'])('returns only action and time presentation for %s', action => {
+  it.each(['USER.PASSWORD_CHANGED', 'USER.PASSWORD_RESET', 'AUTH.PASSWORD_RESET_SUCCEEDED'])('retains the performer snapshot but excludes credential changes for %s', action => {
     const result = toProfileHistoryEntry({ ...log, action, resource: { type: 'USER', id: userId } }, userId);
-    expect(result).not.toHaveProperty('actor');
+    expect(result.actor).toEqual({ userId: otherId, fullName: 'Quản lý', employeeCode: 'NV-001' });
     expect(result).not.toHaveProperty('changes');
-    expect(result.summary).toBe('Đã đặt lại mật khẩu.');
-    expect(JSON.stringify(result)).not.toMatch(/secret|Quản lý|metadata|context/);
+    expect(result.summary).toBe(`Quản lý (NV-001) ${action === 'USER.PASSWORD_CHANGED' ? 'đã đổi mật khẩu' : 'đã đặt lại mật khẩu'}.`);
+    expect(JSON.stringify(result)).not.toMatch(/secret|metadata|context|private@example/);
   });
 
   it('preserves user, genuine system and maintenance actor presentation without exposing maintenance metadata', () => {
-    expect(toProfileHistoryEntry(log, otherId).summary).toMatch(/^Bạn /);
-    expect(toProfileHistoryEntry({ ...log, actor: { rolesAtTime: [] } }, userId).summary).toMatch(/^Hệ thống /);
+    expect(toProfileHistoryEntry(log, otherId).summary).toMatch(/^Quản lý \(NV-001\) /);
+    expect(toProfileHistoryEntry({ ...log, actor: { kind: 'SYSTEM', rolesAtTime: [] } }, userId).summary).toMatch(/^Hệ thống /);
     const maintenance = toProfileHistoryEntry({ ...log, actor: { fullName: 'Codex', rolesAtTime: [] }, metadata: { source: 'authorized-atlas-maintenance' } }, userId);
     expect(maintenance.summary).toBe('Đã cập nhật hồ sơ nhân viên.');
     expect(maintenance.actor).toEqual({});

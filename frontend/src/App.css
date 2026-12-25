@@ -1526,7 +1526,6 @@ td strong {
   line-height: 1;
 }
 .advanced-filter-panel {
-  --catalog-filter-width: 240px;
   max-height: 0;
   overflow: hidden;
   opacity: 0;
@@ -1537,7 +1536,7 @@ td strong {
     visibility 0s linear 180ms;
 }
 .advanced-filter-panel.open {
-  max-height: 220px;
+  max-height: 640px;
   overflow: visible;
   opacity: 1;
   visibility: visible;
@@ -1551,11 +1550,15 @@ td strong {
 }
 .advanced-filter-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(0, min(100%, var(--catalog-filter-width))));
+  /* Collapse unused tracks and share all available space between the visible fields. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  width: 100%;
+  min-width: 0;
   align-items: start;
   gap: 12px;
 }
 .advanced-filter-fields > label {
+  width: 100%;
   min-width: 0;
 }
 .advanced-filter-panel label {
@@ -1787,17 +1790,6 @@ td strong {
 .user-catalog-section .pagination-bar {
   position: relative;
   z-index: 1;
-}
-.advanced-filter-panel.is-single-field .advanced-filter-content {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-}
-.advanced-filter-panel.is-single-field .advanced-filter-fields {
-  flex: 0 1 var(--catalog-filter-width);
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
 }
 .user-catalog-table {
   min-width: 850px;
@@ -16183,7 +16175,7 @@ label.role-permission-button-item:hover {
 .dashboard-governance-grid {
   display: grid;
   align-items: start;
-  gap: 14px;
+  gap: 16px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .dashboard-governance-grid-1 { grid-template-columns: minmax(0, 1fr); }
@@ -16195,10 +16187,14 @@ label.role-permission-button-item:hover {
 }
 .dashboard-governance-head {
   display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 15px 18px 12px;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 16px 18px;
   border-bottom: 1px solid var(--erp-border);
+}
+.dashboard-governance-head > div {
+  min-width: 0;
 }
 .dashboard-governance-icon {
   width: 34px;
@@ -16215,6 +16211,7 @@ label.role-permission-button-item:hover {
   color: var(--erp-text);
   font-size: 14px;
   font-weight: 700;
+  line-height: 20px;
 }
 .dashboard-governance-head p {
   margin: 3px 0 0;
@@ -16228,11 +16225,12 @@ label.role-permission-button-item:hover {
 .dashboard-governance-stat-row {
   width: 100%;
   min-width: 0;
+  min-height: 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 18px;
+  padding: 10px 18px;
   border: 0;
   border-bottom: 1px solid var(--erp-border);
   color: inherit;
@@ -16248,8 +16246,11 @@ label.role-permission-button-item:hover {
 }
 .dashboard-governance-stat-row.is-clickable:hover,
 .dashboard-governance-stat-row.is-clickable:focus-visible {
-  background: #f8fafb;
-  outline: 0;
+  background: var(--erp-surface-subtle);
+}
+.dashboard-governance-stat-row.is-clickable:focus-visible {
+  outline: 2px solid var(--erp-primary-border);
+  outline-offset: -2px;
 }
 .dashboard-governance-stat-copy {
   min-width: 0;
@@ -16260,22 +16261,34 @@ label.role-permission-button-item:hover {
   color: var(--erp-text);
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 20px;
 }
 .dashboard-governance-stat-copy > small {
   color: var(--erp-muted);
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
 }
 .dashboard-governance-stat-value {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: max-content 14px;
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
-  color: #9aa9b6;
+  color: var(--erp-subtle-text);
 }
 .dashboard-governance-stat-value strong {
   color: var(--erp-text);
   font-size: 16px;
-  font-weight: 750;
+  font-weight: 700;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.dashboard-governance-stat-value > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
 }
 .dashboard-governance-stat-value strong.tone-success { color: #24724e; }
 .dashboard-governance-stat-value strong.tone-warning { color: #9a6515; }

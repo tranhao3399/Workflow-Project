@@ -63,6 +63,7 @@ export interface SafeUser {
   roleIds?: string[];
   roleNames?: string[];
   hasManagedScope?: boolean;
+  hasFollowedRequests?: boolean;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -362,9 +363,11 @@ export class UsersService {
     const permissionKeys = [...new Set(orderedRoles.filter((role) => role.isActive).flatMap((role) => role.permissionKeys ?? []))].sort();
     const profile = await this.loadSelfProfile(user);
     const hasManagedScope = await this.resolveHasManagedScope(orderedRoles, user.employeeId);
+    const hasFollowedRequests = Boolean(this.requestModel && await this.requestModel.exists({ notifiedUserIds: user._id, status: { $ne: 'DRAFT' } }));
     return {
       ...this.buildSafeUser(user, orderedRoles, profile),
       hasManagedScope,
+      hasFollowedRequests,
       permissionKeys,
     };
   }
@@ -561,7 +564,7 @@ export class UsersService {
     }
 
     await this.auditLogService.record(request, {
-      action: input.newPassword ? 'USER.PASSWORD_CHANGED' : input.isActive !== undefined && input.isActive !== user.isActive ? 'USER.STATUS_CHANGED' : 'USER.UPDATED',
+      action: input.newPassword ? 'USER.PASSWORD_RESET' : input.isActive !== undefined && input.isActive !== user.isActive ? 'USER.STATUS_CHANGED' : 'USER.UPDATED',
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'USER', id: updated._id.toString(), code: updated.email },
       changes: Object.keys(beforeChanges).length > 0 ? { before: beforeChanges, after: afterChanges } : undefined,

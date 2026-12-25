@@ -23,7 +23,7 @@ export class WorkspaceModulesController {
   async findMyMenu(@Req() request: RequestWithContext) {
     const permissionKeys = request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [];
     const hasMonitoringAccess = Boolean(
-      request.user?.hasManagedScope || permissionKeys.includes('REQUESTS.VIEW_ALL'),
+      request.user?.hasManagedScope || request.user?.hasFollowedRequests || permissionKeys.includes('REQUESTS.VIEW_ALL'),
     );
     const items = await this.workspaceModulesService.findEnabled(permissionKeys, hasMonitoringAccess);
     if (!request.user?.employeeId) {

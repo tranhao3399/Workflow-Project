@@ -102,8 +102,8 @@ describe('Profile history MongoDB authorization and safe projection', () => {
     expect(employee.data[0].changes?.after).toEqual({ annualLeaveDays: 14 });
     const account = await service.read(ids.self.toString(), [], 'USER', undefined, query);
     expect(account.data).toHaveLength(3);
-    expect(account.data.find(row => row.action === 'USER.ROLES_ADDED')?.changes?.references.after.roles).toEqual([{ id: 'role', type: 'ROLE', code: 'MANAGER', name: 'Manager at event time' }]);
-    expect(account.data.filter(row => row.action.includes('PASSWORD')).every(row => !('actor' in row) && !('changes' in row))).toBe(true);
+    expect(account.data.find(row => row.action === 'USER.ROLES_ADDED')?.changes?.references.after.roles).toEqual([{ id: 'EMPLOYEE', type: 'ROLE', code: 'EMPLOYEE' }, { id: 'role', type: 'ROLE', code: 'MANAGER', name: 'Manager at event time' }]);
+    expect(account.data.filter(row => row.action.includes('PASSWORD')).every(row => 'actor' in row && !('changes' in row))).toBe(true);
     expect(JSON.stringify([employee, account])).not.toMatch(/secret|internal-request|internal-endpoint|rolesAtTime|hidden@example|metadata|context|LOGIN/);
     expect(await connection.model(AuditLog.name).find().lean().exec()).toEqual(before);
   });

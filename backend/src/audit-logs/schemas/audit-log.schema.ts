@@ -4,10 +4,13 @@ import { AuditOutcome } from '../enums/audit-outcome.enum.js';
 
 @Schema({ _id: false })
 export class AuditActor {
+  @Prop({ required: false, enum: ['USER', 'SYSTEM', 'UNKNOWN'] })
+  kind?: 'USER' | 'SYSTEM' | 'UNKNOWN';
+
   @Prop({ required: false })
   userId?: string;
 
-  @Prop({ required: false, trim: true, maxlength: 100 })
+  @Prop({ required: false, trim: true, maxlength: 160 })
   fullName?: string;
 
   @Prop({ required: false, trim: true, maxlength: 64 })

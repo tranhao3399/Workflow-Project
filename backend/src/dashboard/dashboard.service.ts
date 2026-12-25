@@ -4,6 +4,7 @@ import { Model, Types, type QueryFilter } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLog } from '../audit-logs/schemas/audit-log.schema.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { auditActorName } from '../audit-logs/audit-history-identity.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
 import { Department } from '../departments/schemas/department.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
@@ -11,6 +12,7 @@ import { FormDefinition } from '../form-definitions/schemas/form-definition.sche
 import { FormGroup } from '../form-definitions/schemas/form-group.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { Request } from '../requests/schemas/request.schema.js';
+import { withWorkflowFollowers } from '../requests/request-monitoring-filter.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import {
@@ -76,7 +78,7 @@ export interface DashboardAuditEvent {
   action: string;
   description: string;
   actor: string;
-  actorDetails?: { userId?: string; fullName?: string; employeeCode?: string };
+  actorDetails?: { userId?: string; fullName?: string; employeeCode?: string; email?: string; kind?: 'USER' | 'SYSTEM' | 'UNKNOWN' };
   metadata?: { source?: string };
   target?: string;
   resourceType?: string;
@@ -416,7 +418,7 @@ export class DashboardService {
     recentAuditEvents: DashboardAuditEvent[];
   }> {
     const canViewManagedRequests =
-      Boolean(user.hasManagedScope) || permissions.has('REQUESTS.VIEW_ALL');
+      Boolean(user.hasManagedScope || user.hasFollowedRequests) || permissions.has('REQUESTS.VIEW_ALL');
     const canViewForms = permissions.has('FORM_BUILDER.VIEW');
     const canViewWorkflows = permissions.has('WORKFLOW_BUILDER.VIEW');
     const hasWorkflowGovernance =
@@ -434,6 +436,7 @@ export class DashboardService {
             permissions.has('REQUESTS.VIEW_ALL'),
             canViewForms,
             canViewWorkflows,
+            Boolean(user.hasFollowedRequests),
           )
         : Promise.resolve(undefined),
       canViewEmployees ? this.hrSummarySection(user.id) : Promise.resolve(undefined),
@@ -456,15 +459,16 @@ export class DashboardService {
     hasViewAllRequests: boolean,
     canViewForms: boolean,
     canViewWorkflows: boolean,
+    hasFollowedRequests = false,
   ): Promise<DashboardWorkflowGovernance> {
     const now = new Date();
     const managedRequestFilter = !canViewRequests
       ? { _id: { $in: [] } }
       : hasViewAllRequests
         ? {}
-        : await this.organizationScope.managedRequestFilter(userId);
+        : withWorkflowFollowers(userId, await this.organizationScope.managedRequestFilter(userId));
     const requestScope = canViewRequests
-      ? await this.requestScopeLabel(userId, hasViewAllRequests)
+      ? await this.requestScopeLabel(userId, hasViewAllRequests, hasFollowedRequests)
       : { scopeLabel: 'Toàn hệ thống' };
 
     const [
@@ -513,7 +517,7 @@ export class DashboardService {
     };
   }
 
-  private async requestScopeLabel(userId: string, hasViewAll: boolean) {
+  private async requestScopeLabel(userId: string, hasViewAll: boolean, hasFollowedRequests = false) {
     if (hasViewAll) return { scopeLabel: 'Toàn hệ thống' };
     const scope = await this.organizationScope.resolve(userId, 'request');
     if (scope.fullAccess) return { scopeLabel: 'Toàn hệ thống' };
@@ -524,11 +528,13 @@ export class DashboardService {
     const names = roots.map((unit) => unit.name).filter(Boolean);
     if (names.length) {
       return {
-        scopeLabel: names.join(', '),
+        scopeLabel: names.join(', ') + (hasFollowedRequests ? ' và phiếu được Workflow gửi theo dõi' : ''),
         scopeDescription: 'Bao gồm đơn vị trực thuộc và nhân viên thuộc tuyến quản lý theo phân quyền.',
       };
     }
-    return { scopeLabel: scope.directReportEmployeeIds?.length ? 'Nhân viên thuộc tuyến quản lý' : 'Chưa có phạm vi quản lý phiếu' };
+    return { scopeLabel: scope.directReportEmployeeIds?.length
+      ? 'Nhân viên thuộc tuyến quản lý' + (hasFollowedRequests ? ' và phiếu được Workflow gửi theo dõi' : '')
+      : hasFollowedRequests ? 'Phiếu được Workflow gửi theo dõi' : 'Chưa có phạm vi quản lý phiếu' };
   }
 
   private async hrSummarySection(userId: string): Promise<DashboardHrSummary> {
@@ -598,7 +604,6 @@ export class DashboardService {
       ]);
 
     const mapEvent = (event: (typeof rawAuditEvents)[number]): DashboardAuditEvent => {
-      const actorName = readNonEmptyString(event.actor?.fullName);
       const target =
         readNonEmptyString(event.metadata?.attemptedEmail) ??
         readNonEmptyString(event.metadata?.email) ??
@@ -610,11 +615,13 @@ export class DashboardService {
         id: event._id.toString(),
         action: event.action,
         description: event.description,
-        actor: actorName ?? target ?? 'Không rõ tài khoản',
+        actor: auditActorName(event.actor, event.metadata?.source),
         actorDetails: {
           userId: event.actor?.userId,
           fullName: event.actor?.fullName,
           employeeCode: event.actor?.employeeCode,
+          ...(event.actor?.email ? { email: event.actor.email } : {}),
+          ...(event.actor?.kind ? { kind: event.actor.kind } : {}),
         },
         ...(typeof event.metadata?.source === 'string' ? { metadata: { source: event.metadata.source } } : {}),
         ...(target ? { target } : {}),

@@ -685,6 +685,7 @@ export class WorkflowRuntimeService {
       metadata: {
         actionType: config.actionType,
         recipientCount: recipients.length,
+        recipientUserIds: recipientUserIds.map(id => id.toString()),
       },
     }, session);
   }

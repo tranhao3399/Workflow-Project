@@ -14,6 +14,8 @@ import { ListAuditActorsDto } from './dto/list-audit-actors.dto.js';
 import { DefinitionActivityQueryDto } from './dto/definition-activity-query.dto.js';
 import { AuditOutcome } from './enums/audit-outcome.enum.js';
 import { AuditReferenceService } from './audit-reference.service.js';
+import { AuditActorSnapshotService } from './audit-actor-snapshot.service.js';
+import { recordedReferenceChanges } from './audit-history-identity.js';
 import {
   AuditActor,
   AuditChangeSet,
@@ -122,6 +124,7 @@ export class AuditLogService {
     @InjectModel(AuditLog.name) private readonly auditLogModel: Model<AuditLog>,
     @Optional() @InjectModel(Request.name) private readonly requestModel?: Model<Request>,
     @Optional() private readonly auditReferences?: AuditReferenceService,
+    @Optional() private readonly actorSnapshots?: AuditActorSnapshotService,
   ) {}
 
   async record(
@@ -176,7 +179,7 @@ export class AuditLogService {
       this.auditLogModel.find(filter)
         .select({
           occurredAt: 1, action: 1, description: 1, resource: 1, outcome: 1, changes: 1,
-          'actor.userId': 1, 'actor.fullName': 1, 'actor.employeeCode': 1,
+          'actor.userId': 1, 'actor.fullName': 1, 'actor.employeeCode': 1, 'actor.email': 1, 'actor.kind': 1,
           'metadata.changedDefinition': 1, 'metadata.changedSettings': 1,
           'metadata.changedGraph': 1, 'metadata.changedDescription': 1,
           'metadata.changedFormDefinition': 1,
@@ -188,7 +191,7 @@ export class AuditLogService {
         .lean().exec(),
       this.auditLogModel.countDocuments(filter).exec(),
     ]);
-    return { data, pagination: createPaginationMetadata(query.page, query.limit, total) };
+    return { data: data.map(log => ({ ...log, changes: recordedReferenceChanges(log.changes) })), pagination: createPaginationMetadata(query.page, query.limit, total) };
   }
 
   async findAll(query: ListAuditLogsDto) {
@@ -274,7 +277,7 @@ export class AuditLogService {
       ? [await records.session(session).exec(), await count.session(session).exec()] as const
       : await Promise.all([records.exec(), count.exec()]);
     return {
-      data,
+      data: data.map(log => ({ ...log, changes: recordedReferenceChanges(log.changes) })),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
   }
@@ -376,7 +379,7 @@ export class AuditLogService {
           'USER.CREATED', 'USER.UPDATED', 'USER.STATUS_CHANGED',
           'USER.EMPLOYEE_LINKED', 'USER.EMPLOYEE_UNLINKED',
           'USER.ROLES_ADDED', 'USER.ROLES_REMOVED',
-          'USER.PASSWORD_CHANGED', 'AUTH.PASSWORD_RESET_SUCCEEDED',
+          'USER.PASSWORD_CHANGED', 'USER.PASSWORD_RESET', 'AUTH.PASSWORD_RESET_SUCCEEDED',
         ] },
         outcome: AuditOutcome.SUCCESS,
       };
@@ -403,7 +406,7 @@ export class AuditLogService {
     const document = {
       occurredAt: new Date(),
       requestId: request.requestId ?? randomUUID(),
-      actor: this.resolveActor(actor),
+      actor: this.resolveActor(actor, request),
       action: event.action.trim().toUpperCase(),
       description: event.description?.trim() || this.defaultDescription(event.action),
       resource: this.sanitizeResource(event.resource),
@@ -414,10 +417,11 @@ export class AuditLogService {
         ipAddress: extractClientIp(request),
         userAgent: request.headers['user-agent']?.slice(0, 1000),
         method: request.method,
-        path: request.originalUrl?.slice(0, 500),
+        path: request.originalUrl?.split('?')[0]?.slice(0, 500),
       },
     };
     try {
+      if (this.actorSnapshots) document.actor = await this.actorSnapshots.capture(document.actor, session);
       if (sanitizedChanges && this.auditReferences) {
         document.changes = await this.auditReferences.snapshot(sanitizedChanges, session);
       }
@@ -443,16 +447,17 @@ export class AuditLogService {
       && (path === '/api/auth/refresh' || path === '/auth/refresh');
   }
 
-  private resolveActor(actor?: SafeUser): AuditActor {
+  private resolveActor(actor: SafeUser | undefined, request: RequestWithContext): AuditActor {
     return actor
       ? {
+          kind: actor.id ? 'USER' : 'UNKNOWN',
           userId: actor.id,
-          fullName: actor.fullName,
+          ...(actor.fullName?.trim() ? { fullName: actor.fullName.trim().slice(0, 160) } : {}),
           ...(actor.employeeCode ? { employeeCode: actor.employeeCode } : {}),
           email: actor.email,
-          rolesAtTime: actor.roles?.length ? actor.roles : [actor.role],
+          rolesAtTime: actor.roles?.length ? [...actor.roles] : actor.role ? [actor.role] : [],
         }
-      : { rolesAtTime: [] };
+      : { kind: !request.method || request.method.toUpperCase() === 'SYSTEM' ? 'SYSTEM' : 'UNKNOWN', rolesAtTime: [] };
   }
 
   private sanitizeResource(resource: AuditResource): AuditResource {
@@ -471,7 +476,7 @@ export class AuditLogService {
     const after = this.sanitizeChangeSnapshot(changes.after, resourceType, resourceId);
     if (!before && !after) return undefined;
 
-    return { ...(before ? { before } : {}), ...(after ? { after } : {}) };
+    return recordedReferenceChanges({ ...(before ? { before } : {}), ...(after ? { after } : {}), ...(changes.references ? { references: changes.references } : {}) }, false);
   }
 
   private sanitizeChangeSnapshot(snapshot?: Record<string, unknown>, resourceType?: string, resourceId?: string): Record<string, unknown> | undefined {

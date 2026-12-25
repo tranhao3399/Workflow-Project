@@ -38,6 +38,7 @@ export interface AuthUser {
   annualLeave?: EmployeeAnnualLeaveSummary
   roles?: UserRole[]
   hasManagedScope?: boolean
+  hasFollowedRequests?: boolean
   permissionKeys?: string[]
 }
 

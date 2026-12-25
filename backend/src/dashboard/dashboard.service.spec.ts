@@ -197,7 +197,7 @@ describe('DashboardService', () => {
     expect(result).not.toHaveProperty('securityEvents');
   });
 
-  it('given failed login audit events without resolved user actor, when loading dashboard, then extract attempted account into target and actor', async () => {
+  it('given anonymous login audit events, when loading dashboard, then keep the attempted account as target without inventing the performer', async () => {
     const occurredAt = new Date('2026-11-26T08:46:00.000Z');
     const queryChain = <T>(value: T) => {
       const chain = {
@@ -263,7 +263,7 @@ describe('DashboardService', () => {
         id: 'evt-1',
         action: 'USER.LOGIN_FAILED',
         description: 'USER đăng nhập thất bại.',
-        actor: 'unknown.staff@nexasport.vn',
+        actor: 'Chưa xác định người thực hiện',
         actorDetails: {},
         target: 'unknown.staff@nexasport.vn',
         resourceType: 'AUTH_SESSION',
@@ -276,7 +276,7 @@ describe('DashboardService', () => {
         action: 'USER.LOGIN_LOCKED',
         description: 'Tài khoản bị tạm khóa.',
         actor: 'Trần Bảo Long',
-        actorDetails: { fullName: 'Trần Bảo Long' },
+        actorDetails: { fullName: 'Trần Bảo Long', email: 'long.tb@nexasport.vn' },
         target: 'long.tb@nexasport.vn',
         resourceType: 'USER',
         resourceCode: 'long.tb@nexasport.vn',

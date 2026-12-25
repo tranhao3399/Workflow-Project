@@ -231,7 +231,7 @@ describe('RequestQueryService managed monitoring', () => {
       }),
     };
     const service = new RequestQueryService(
-      {} as never,
+      { exists: vi.fn().mockResolvedValue(null) } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -333,7 +333,7 @@ describe('RequestQueryService managed monitoring', () => {
     );
 
     const result = await service.findManaged(
-      'area-mgr',
+      '64b64b64b64b64b64b64b601',
       { page: 1, limit: 10, sortBy: 'updatedAt', sortOrder: 'desc', departmentId: hcmRegionId, search: 'MUA' },
       ['APPROVALS.HANDLE'],
     );
@@ -341,7 +341,7 @@ describe('RequestQueryService managed monitoring', () => {
     const mongoFilter = requestsModel.find.mock.calls[0][0] as { $and?: unknown[] };
     expect(Array.isArray(mongoFilter.$and)).toBe(true);
     expect(mongoFilter.$and).toHaveLength(4);
-    expect(mongoFilter.$and?.[0]).toEqual(scopeFilter);
+    expect(mongoFilter.$and?.[0]).toEqual({ $or: [scopeFilter, { notifiedUserIds: new Types.ObjectId('64b64b64b64b64b64b64b601'), status: { $ne: 'DRAFT' } }] });
     expect(mongoFilter.$and?.[1]).toEqual({ status: { $ne: 'DRAFT' } });
     expect(result.data[0].currentStepName).toBe('Quản lý cửa hàng duyệt');
     expect(result.data[0].currentApprovers).toEqual(['Phạm Hoàng Long']);
@@ -370,7 +370,7 @@ describe('RequestQueryService managed monitoring', () => {
       }),
     };
     const service = new RequestQueryService(
-      {} as never,
+      { find: vi.fn().mockReturnValue({ select: vi.fn().mockReturnThis(), lean: vi.fn().mockReturnThis(), exec: vi.fn().mockResolvedValue([]) }) } as never,
       {} as never,
       {} as never,
       {} as never,
@@ -405,7 +405,7 @@ describe('RequestQueryService managed monitoring', () => {
     ]);
   });
 
-  it('given a userId calling findOwn, when listing requests, then own requests and non-draft requests containing userId in notifiedUserIds are queried', async () => {
+  it('given a userId calling findOwn, when listing requests, then only requests created by that user are queried', async () => {
     const userId = new Types.ObjectId().toString();
     const listChain = {
       sort: vi.fn().mockReturnThis(),
@@ -432,11 +432,6 @@ describe('RequestQueryService managed monitoring', () => {
     await service.findOwn(userId, { page: 1, limit: 10, sortBy: 'updatedAt', sortOrder: 'desc' });
 
     const expectedObjectId = new Types.ObjectId(userId);
-    expect(requestsModel.find).toHaveBeenCalledWith({
-      $or: [
-        { requesterUserId: expectedObjectId },
-        { notifiedUserIds: expectedObjectId, status: { $ne: 'DRAFT' } },
-      ],
-    });
+    expect(requestsModel.find).toHaveBeenCalledWith({ requesterUserId: expectedObjectId });
   });
 });

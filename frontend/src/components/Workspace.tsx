@@ -281,7 +281,7 @@ const requiredPermissionsByPage: Partial<Record<NavigationKey, readonly string[]
   'workspace-modules': ['WORKSPACE_MODULE.VIEW'],
 }
 
-function canAccessPage(page: NavigationKey, permissionKeys: readonly string[], user?: AuthUser): boolean {
+function canAccessPage(page: NavigationKey, permissionKeys: readonly string[], user?: AuthUser, hasMonitoringMenu = false): boolean {
   if (page === 'request-detail') {
     return true
   }
@@ -289,7 +289,7 @@ function canAccessPage(page: NavigationKey, permissionKeys: readonly string[], u
     if (!user?.employeeId) return false
   }
   if (page === 'request-monitoring') {
-    return Boolean(user?.hasManagedScope || hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL'))
+    return Boolean(user?.hasManagedScope || user?.hasFollowedRequests || hasMonitoringMenu || hasPermission(permissionKeys, 'REQUESTS.VIEW_ALL'))
   }
   const required = requiredPermissionsByPage[page]
   if (!required?.length) return true
@@ -434,7 +434,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
   const permissionKeys = useMemo(() => user.permissionKeys ?? [], [user.permissionKeys])
   const navigationItems = useMemo(
-    () => toNavigationItems(menuModules.filter(module => module.isEnabled)).filter((item) => canAccessPage(item.key, permissionKeys, user)),
+    () => toNavigationItems(menuModules.filter(module => module.isEnabled)).filter((item) => canAccessPage(item.key, permissionKeys, user, menuModules.some(module => module.moduleKey === 'REQUEST_MONITORING' && module.isEnabled))),
     [menuModules, permissionKeys, user],
   )
   const globalSearchMatches = useMemo(() => {
@@ -554,7 +554,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     }
     void loadMenu()
     return () => { isCurrent = false }
-  }, [permissionKeys, user.hasManagedScope, user.id, user.role])
+  }, [permissionKeys, user.hasManagedScope, user.hasFollowedRequests, user.id, user.role, requestNotificationNavigation])
 
   useEffect(() => {
     let isCurrent = true
@@ -1113,7 +1113,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
 
       const pathname = new URL(target.path, window.location.origin).pathname
       const routeKey = navigationKeyByPath[pathname]
-      if (!routeKey || !canAccessPage(routeKey, permissionKeys, user)) {
+    if (!routeKey || !canAccessPage(routeKey, permissionKeys, user, navigationItems.some(item => item.key === 'request-monitoring'))) {
         notify('Tài nguyên không còn tồn tại hoặc bạn không còn quyền truy cập.', 'error')
         return
       }
@@ -1158,7 +1158,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     const listKey = activePage === 'new-request' ? 'my-requests' : activePage
     const isRequestList = ['my-requests', 'approval-inbox', 'request-monitoring'].includes(listKey)
     if ((isRequestList || activePage === 'request-detail') && isMenuLoading) return <LoadingState />
-    if (!canAccessPage(activePage, permissionKeys, user) || (isRequestList && !navigationItems.some(item => item.key === listKey))) return <PermissionDeniedState onBack={returnToOverview} />
+    if (!canAccessPage(activePage, permissionKeys, user, navigationItems.some(item => item.key === 'request-monitoring')) || (isRequestList && !navigationItems.some(item => item.key === listKey))) return <PermissionDeniedState onBack={returnToOverview} />
     if (activePage === 'my-account') return <MyAccountPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onPasswordChanged={onPasswordChanged} onCurrentUserUpdated={onCurrentUserUpdated} />
     if (activePage === 'settings') return <SettingsPage user={user} onBack={() => navigateTo({ key: 'overview', label: 'Tổng quan', section: 'workspace' })} onOpenMyAccount={openMyAccount} onNotify={notify} />
     if (activePage === 'my-requests') {

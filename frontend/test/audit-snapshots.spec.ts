@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { auditChangeDetails, auditFieldValue, flattenAuditSnapshot } from '../src/utils/audit-display'
 
 describe('shared audit snapshot presentation', () => {
+  it('uses the recorded role group without guessing ObjectId-to-role order for old account logs', () => {
+    const ids = ['64b64b64b64b64b64b64b601', '64b64b64b64b64b64b64b602']
+    expect(auditFieldValue({ after: { roleIds: ids, roles: ['MANAGER', 'ACCOUNTANT'] } }, 'roleIds', 'after', ids)).toBe('MANAGER, ACCOUNTANT')
+    expect(auditFieldValue({ after: { roleIds: ids, roles: ['MANAGER'] } }, 'roleIds', 'after', ids)).toContain('Chưa có snapshot định danh')
+  })
   it('uses recorded names and codes instead of current master data, while raw IDs remain intact', () => {
     const id = '64b64b64b64b64b64b64b601'
     const changes = { before: { departmentId: null }, after: { departmentId: id }, references: {

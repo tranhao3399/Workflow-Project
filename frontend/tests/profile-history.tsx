@@ -22,7 +22,7 @@ let serverPages = 1
 let roleStatus = 403
 const evidence: string[] = []
 const employeeEvent = { _id: 'employee-event', occurredAt: '2026-12-24T02:00:00Z', action: 'EMPLOYEE.UPDATED', summary: 'Quản lý đã cập nhật hồ sơ nhân viên.', resource: { type: 'EMPLOYEE', id: 'employee' }, actor: { fullName: 'Quản lý' }, changes: { before: { annualLeaveDays: 12, managerId: 'old-manager' }, after: { annualLeaveDays: 13, managerId: 'new-manager' }, references: { before: { managerId: { type: 'EMPLOYEE', name: 'Quản lý cũ', code: 'NV-001' } }, after: { managerId: { type: 'EMPLOYEE', name: 'Quản lý mới', code: 'NV-002' } } } } }
-const accountEvent = { _id: 'account-event', occurredAt: '2026-12-24T03:00:00Z', action: 'USER.PASSWORD_CHANGED', summary: 'Đã đặt lại mật khẩu.', resource: { type: 'USER', id: 'account' } }
+const accountEvent = { _id: 'account-event', occurredAt: '2026-12-24T03:00:00Z', action: 'USER.PASSWORD_RESET', summary: 'Quản trị (NV-ADMIN) đã đặt lại mật khẩu.', actor: { userId: 'admin', fullName: 'Quản trị', employeeCode: 'NV-ADMIN', kind: 'USER' }, resource: { type: 'USER', id: 'account' } }
 window.fetch = async input => {
   const url = new URL(String(input), location.origin)
   if (/\/employees\/[^/]+\/activity$/.test(url.pathname)) {
@@ -54,22 +54,22 @@ async function waitFor(condition: () => boolean, message: string) {
 const history = () => document.querySelector('.profile-change-history')?.textContent ?? ''
 async function run() {
   await render('both')
-  await waitFor(() => history().includes('Quản lý cũ') && history().includes('Đã đặt lại mật khẩu.'), 'Both sources must render')
+  await waitFor(() => history().includes('Quản lý cũ') && history().includes(accountEvent.summary), 'Both sources must render, including the password-reset actor')
   check(history().includes('NV-001') && history().includes('NV-002'), 'Historical identity snapshots must display')
   check(!history().includes('old-manager') && !history().includes('new-manager'), 'Snapshots should replace raw IDs')
-  check(!history().includes('Hệ thống'), 'Password events must remain action and time only')
-  evidence.push('PASS: both allowed sources, immutable reference labels and password action/time.')
+  check(!history().includes('Hệ thống') && !document.querySelector('.profile-change-history article:first-child p'), 'Password reset shows the performer and time without credential changes')
+  evidence.push('PASS: both allowed sources, immutable reference labels and password performer/action/time without credential changes.')
 
   accountStatus = 403
   await render('employee-only')
   await waitFor(() => !document.querySelector('[role="status"]'), 'History requests must settle')
-  check(history().includes('Quản lý cũ') && !history().includes('Đã đặt lại'), '403 account must not hide employee data')
+  check(history().includes('Quản lý cũ') && !history().includes(accountEvent.summary), '403 account must not hide employee data')
   check(!document.querySelector('.profile-change-history button'), '403 must not offer retry')
   employeeStatus = 403
   accountStatus = 200
   await render('account-only')
   await waitFor(() => !document.querySelector('[role="status"]'), 'Account request must settle')
-  check(history().includes('Đã đặt lại') && !history().includes('Quản lý cũ'), '403 employee must not hide account history')
+  check(history().includes(accountEvent.summary) && !history().includes('Quản lý cũ'), '403 employee must not hide account history')
   accountStatus = 403
   await render('neither')
   await waitFor(() => !document.querySelector('.profile-change-history'), 'Both forbidden must hide entire history')
@@ -90,7 +90,7 @@ async function run() {
   const retry = [...document.querySelectorAll('button')].find(button => button.textContent === 'Thử lại')
   check(retry, 'Recoverable failure needs retry')
   await act(async () => retry!.click())
-  await waitFor(() => history().includes('Đã đặt lại') && !history().includes('Không thể tải'), 'Retry must recover source')
+  await waitFor(() => history().includes(accountEvent.summary) && !history().includes('Không thể tải'), 'Retry must recover source')
   check(employeeCalls === count, 'Retry must only reload failed source')
   evidence.push('PASS: empty success, partial 500, independent retry without losing successful data.')
 
@@ -99,7 +99,7 @@ async function run() {
   await waitFor(() => document.querySelectorAll('.activity-log-row').length === 3, 'All API history pages must be included')
   serverPages = 1
   await act(async () => root.render(<MyAccountPage user={profile} onBack={noop} onPasswordChanged={noop} />))
-  await waitFor(() => history().includes('Quản lý cũ') && history().includes('Đã đặt lại'), 'Self account page needs both sources without admin permissions')
+  await waitFor(() => history().includes('Quản lý cũ') && history().includes(accountEvent.summary), 'Self account page needs both sources without admin permissions')
   check(employeeCalls > 0 && accountCalls > 0, 'Self endpoints must be requested')
   evidence.push('PASS: API pagination and My Account personal history without HR/audit permissions.')
 
@@ -117,7 +117,7 @@ async function run() {
   await waitFor(() => Boolean(document.querySelector('.role-audit-section .employee-activity-empty')?.textContent?.includes('Chưa có lịch sử thay đổi')), 'Role retry must recover to successful empty state')
   check(!document.querySelector('.history-feedback'), 'Role retry must clear previous error')
   await render('final')
-  await waitFor(() => history().includes('Đã đặt lại'), 'Final history should display')
+  await waitFor(() => history().includes(accountEvent.summary), 'Final history should display')
   check(document.documentElement.scrollWidth <= window.innerWidth, 'History must not overflow viewport')
   evidence.push('PASS: definition/role 403 hides history; role 500 allows retry; successful empty history; no horizontal overflow.')
 }

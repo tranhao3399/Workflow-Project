@@ -18,6 +18,8 @@ import '../src/App.css'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const width = Number(new URLSearchParams(location.search).get('width'))
+// Exercise the same available content width as the desktop shell with its sidebar.
+if (width >= 1024) document.getElementById('root')!.style.marginLeft = '245px'
 const noop = () => undefined
 const root = createRoot(document.getElementById('root')!)
 const queries: URL[] = []
@@ -155,6 +157,36 @@ function assertToolbar() {
   }
 }
 
+function assertFilterLayout() {
+  const panel = document.querySelector<HTMLElement>('.advanced-filter-panel.open')!
+  const grid = panel.querySelector<HTMLElement>('.advanced-filter-fields')!
+  const labels = [...grid.querySelectorAll<HTMLElement>(':scope > label')]
+  const bounds = grid.getBoundingClientRect()
+  const fields = labels.map(label => label.getBoundingClientRect())
+  const firstRow = fields.filter(field => Math.abs(field.top - fields[0].top) < 1)
+  check(getComputedStyle(grid).display === 'grid', 'Use the shared filter grid')
+  check(getComputedStyle(grid).gap === '12px', 'Keep uniform 12px field gaps')
+  check(Math.abs(firstRow[0].left - bounds.left) < 1 && Math.abs(firstRow.at(-1)!.right - bounds.right) < 1, 'Use the whole container without an unused right-hand track')
+  check(fields.every(field => Math.abs(field.width - fields[0].width) < 1), 'Every visible column has the same width')
+  for (let i = 1; i < firstRow.length; i += 1) check(Math.abs(firstRow[i].left - firstRow[i - 1].right - 12) < 1, 'Keep 12px horizontal gutters')
+  for (const [index, label] of labels.entries()) {
+    const control = label.querySelector<HTMLElement>('.filter-select-trigger, .date-picker, select, input')!
+    const rect = control.getBoundingClientRect()
+    check(Math.abs(rect.width - fields[index].width) < 1, 'Controls must fill their column')
+    check(Math.abs(rect.height - 36) < 1, 'Selects, inputs and date pickers share a 36px height')
+    check(Math.abs(rect.top - label.querySelector('span')!.getBoundingClientRect().bottom - 6) < 1, 'Align controls with the same gap below each label')
+  }
+  check(panel.getBoundingClientRect().bottom >= bounds.bottom - 1, 'Expanded panels must contain all responsive rows')
+  const toolbar = grid.closest('.list-toolbar')!
+  const toolbarBounds = toolbar.getBoundingClientRect()
+  const style = getComputedStyle(toolbar)
+  check(Math.abs(bounds.left - toolbarBounds.left - parseFloat(style.paddingLeft)) < 1, 'Match the existing list toolbar left inset')
+  check(Math.abs(toolbarBounds.right - bounds.right - parseFloat(style.paddingRight)) < 1, 'Match the existing list toolbar right inset')
+  check(document.documentElement.scrollWidth <= innerWidth, 'Filter layout must not overflow the page')
+  if (width >= 1366) check(firstRow.length === labels.length, 'Desktop must show all available fields on one equally divided row')
+  if (width === 390) check(firstRow.length === 1, 'Narrow viewports must use a full-width single column')
+}
+
 async function run() {
   check(innerWidth === width, `Expected viewport ${width}, got ${innerWidth}`)
   const results: Array<{ screen: string; applied: number }> = []
@@ -166,6 +198,8 @@ async function run() {
     await waitFor(() => Boolean(document.querySelector('.list-toolbar')))
     check(!clearButton() && badgeCount() === 0, 'No reset action or badge without applied filters')
     await act(async () => toggle().click())
+    await settle(220)
+    assertFilterLayout()
     const labels = [...document.querySelectorAll('.advanced-filter-panel.open [role="combobox"]')].map((node) => node.getAttribute('aria-label')!)
     check(labels.length, 'Keep existing expanded filter controls')
     let applied = 0
@@ -230,6 +264,7 @@ async function run() {
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.employee-view-switch button')[1].click())
   await settle()
   check(badgeCount() === 2, 'Only count organizational filters applied in the employee tree')
+  assertFilterLayout()
   await act(async () => clearButton()!.click())
   check(badgeCount() === 0, 'Reset the currently applied tree filters')
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.employee-view-switch button')[0].click())
@@ -265,7 +300,13 @@ async function run() {
   await act(async () => toggle().click())
   for (const label of [...document.querySelectorAll('.advanced-filter-panel.open [role="combobox"]')].map((node) => node.getAttribute('aria-label')!)) await choose(label)
   assertToolbar()
+  currentScenario = 'monitoring-screenshot'
+  await act(async () => root.render(null))
+  history.replaceState(null, '', '/request-monitoring?status=IN_PROGRESS')
+  await act(async () => root.render(<RequestMonitoringPage onOpenRequest={noop} />))
+  await waitFor(() => Boolean(document.querySelector('.advanced-filter-panel.open')))
   await settle(250)
+  assertFilterLayout()
   const result = document.getElementById('result')!
   result.dataset.result = 'passed'
   result.textContent = JSON.stringify({ width, screens: results, requestCount: queries.length })

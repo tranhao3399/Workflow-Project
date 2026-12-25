@@ -48,7 +48,7 @@ try {
   await command('Runtime.enable')
   const results = []
   const requestedWidths = process.argv.slice(2).map(Number)
-  for (const width of requestedWidths.length ? requestedWidths : [1440, 1024, 600, 390]) {
+  for (const width of requestedWidths.length ? requestedWidths : [1366, 1440, 1920, 1024, 600, 390]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 1050, deviceScaleFactor: 1, mobile: false })
     await command('Page.navigate', { url: `http://127.0.0.1:${server.httpServer.address().port}/tests/list-filters.html?width=${width}` })
     let result

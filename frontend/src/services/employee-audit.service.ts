@@ -1,12 +1,12 @@
 import { apiClient } from './api-client'
-import type { AuditChangesDisplay } from '../utils/audit-display'
+import type { AuditActorDisplay, AuditChangesDisplay } from '../utils/audit-display'
 
 export interface EmployeeAuditLog {
   metadata?: Record<string, unknown>
   _id?: string
   id?: string
   occurredAt: string
-  actor: { userId?: string; fullName?: string; employeeCode?: string; rolesAtTime?: string[] }
+  actor: AuditActorDisplay
   action: string
   summary?: string
   resource: { type: string; id: string; code?: string }

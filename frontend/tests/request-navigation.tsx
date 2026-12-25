@@ -23,6 +23,7 @@ const module = (moduleKey: string, path: string, name: string): WorkspaceModule 
 const defaultModules = [module('DASHBOARD', '/overview', 'Tổng quan'), module('MY_REQUESTS', '/my-requests', 'Phiếu của tôi'), module('APPROVAL_INBOX', '/approval-inbox', 'Phê duyệt'), module('REQUEST_MONITORING', '/request-monitoring', 'Theo dõi phiếu')]
 let user = baseUser, record = baseRequest, modules = defaultModules
 let task: ApprovalTask | null = null, requestError = 0, scoped = true, authenticated = true
+let serverMonitoring = false
 let notifications: NotificationRecord[] = []
 const calls: string[] = []
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -36,7 +37,7 @@ window.fetch = async (input) => {
   if (path === '/auth/login') { authenticated = true; return data(loginPayload()) }
   if (path === '/auth/me') return data(user)
   if (path === '/settings/public') return json({ general: { companyName: 'NexaSport', systemName: 'Workflow', companyTagline: '', supportEmail: '' }, security: { minPasswordLength: 8 } })
-  if (path === '/workspace-modules/me') return json(modules)
+  if (path === '/workspace-modules/me') return json(modules.filter(item => item.moduleKey !== 'REQUEST_MONITORING' || serverMonitoring || user.hasManagedScope || user.hasFollowedRequests || user.permissionKeys?.includes('REQUESTS.VIEW_ALL')))
   if (path === '/dashboard') return data({ profile: { fullName: user.fullName }, activeView: 'PERSONAL', hasPersonalSection: false, canCreateRequest: false, metrics: [], recentRequests: [], approvalQueue: [], quickForms: [] })
   if (path === '/notifications') return page(url.searchParams.get('isRead') === 'false' ? notifications.filter(item => !item.isRead) : notifications)
   if (/^\/notifications\/[^/]+\/read$/.test(path)) { notifications = notifications.map(item => ({ ...item, isRead: true })); return data(notifications[0]) }
@@ -61,7 +62,7 @@ async function mount(path: string) {
   history.replaceState(null, '', path)
   await act(async () => root.render(<App key={++mountId} />))
 }
-function reset() { user = { ...baseUser }; record = structuredClone(baseRequest); modules = structuredClone(defaultModules); task = null; requestError = 0; scoped = true; authenticated = true; notifications = [] }
+function reset() { user = { ...baseUser }; record = structuredClone(baseRequest); modules = structuredClone(defaultModules); task = null; requestError = 0; scoped = true; authenticated = true; notifications = []; serverMonitoring = false }
 async function assertDetail(expected: string, hasApproval = false) {
   await waitFor(() => Boolean(document.querySelector('.request-detail-header h1')), 'Request detail must load')
   await settle(80)
@@ -83,6 +84,15 @@ async function run() {
   await mount(approvalLink); await assertDetail('Theo dõi phiếu'); await back('/request-monitoring')
   check(!document.querySelector('.nav-item[title="Phê duyệt"]'), 'Admin must not gain approval module access')
   evidence.push('admin-email-approval-link-uses-monitoring-and-valid-back')
+
+  reset(); user = { ...baseUser, permissionKeys: [], hasManagedScope: false, hasFollowedRequests: true }
+  await mount(approvalLink); await assertDetail('Theo dõi phiếu'); await back('/request-monitoring')
+  check(document.querySelector('.nav-item[title="Theo dõi phiếu"]'), 'Workflow followers must receive monitoring navigation without organization-wide permissions')
+  evidence.push('workflow-follower-without-global-permission-uses-monitoring-read-only')
+
+  reset(); serverMonitoring = true
+  await mount(approvalLink); await assertDetail('Theo dõi phiếu'); await back('/request-monitoring')
+  evidence.push('new-follower-menu-from-current-backend-overrides-stale-session-capability')
 
   reset(); user.permissionKeys = ['APPROVALS.HANDLE']; task = baseTask; record = { ...record, currentApprovalTaskId: taskId, availableActions: { ...record.availableActions, ...actions } }
   await mount(approvalLink); await assertDetail('Phê duyệt', true); await back('/approval-inbox')
@@ -173,8 +183,8 @@ async function run() {
   await back('/my-requests')
   evidence.push('anonymous-login-restores-legacy-request-link-and-comments')
 
-  for (const source of ['bell', 'center'] as const) {
-    reset(); user = { ...baseUser, employeeId: undefined, permissionKeys: ['REQUESTS.VIEW_ALL'] }
+  for (const source of ['bell', 'center'] as const) for (const follower of [false, true]) {
+    reset(); user = follower ? { ...baseUser, hasFollowedRequests: true, permissionKeys: [] } : { ...baseUser, employeeId: undefined, permissionKeys: ['REQUESTS.VIEW_ALL'] }
     notifications = [{ _id: 'notice', targetType: 'PERSONAL', type: source === 'bell' ? 'APPROVAL' : 'COMMENT', title: 'Open request sample', description: 'Notification body', isRead: false, resource: { type: source === 'bell' ? 'APPROVAL_TASK' : 'REQUEST', id: source === 'bell' ? taskId : id }, data: { requestId: id, ...(source === 'center' ? { commentCount: 1 } : {}) }, createdAt: timestamp, updatedAt: timestamp }]
     await mount(source === 'bell' ? '/overview' : '/notifications')
     if (source === 'bell') { await waitFor(() => Boolean(document.querySelector('.notification-trigger')), 'Bell ready'); await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click()) }
@@ -185,7 +195,7 @@ async function run() {
     check(notifications[0].isRead, 'Only the selected notification is marked read')
     if (source === 'center') check(new URLSearchParams(location.search).get('tab') === 'comments', 'Comment notifications still open the comments tab')
     await back('/request-monitoring')
-    evidence.push(source + '-notification-uses-same-authoritative-navigation')
+    evidence.push(source + (follower ? '-workflow-follower' : '-global-reader') + '-notification-uses-same-authoritative-navigation')
   }
   reset(); requestError = 404; await mount(approvalLink)
   await waitFor(() => Boolean(document.querySelector('.access-denied-state')), 'Final screenshot error')

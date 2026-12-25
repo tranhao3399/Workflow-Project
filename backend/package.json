@@ -24,6 +24,8 @@
     "db:demo:titles:dry": "node --env-file=.env ./scripts/refine-development-request-titles.mjs",
     "db:demo:titles": "node --env-file=.env ./scripts/refine-development-request-titles.mjs --apply",
     "db:migrate:user-role-ids": "node --env-file=.env ./scripts/migrate-user-role-ids.mjs",
+    "db:recover:workflow-followers:dry": "node --env-file=.env ./scripts/recover-workflow-followers.mjs",
+    "db:recover:workflow-followers": "node --env-file=.env ./scripts/recover-workflow-followers.mjs --apply",
     "db:migrate:core-collections": "node --env-file=.env ./scripts/migrate-core-collections.mjs",
     "db:migrate:master-data-names:dry": "node --env-file=.env ./scripts/migrate-master-data-names.mjs",
     "db:migrate:master-data-names": "node --env-file=.env ./scripts/migrate-master-data-names.mjs --apply",

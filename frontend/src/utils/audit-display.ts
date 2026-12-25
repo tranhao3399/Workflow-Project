@@ -1,6 +1,7 @@
 import { formatDate } from './formatters'
 
 export interface AuditActorDisplay {
+  kind?: 'USER' | 'SYSTEM' | 'UNKNOWN'
   userId?: string
   fullName?: string
   employeeCode?: string
@@ -87,6 +88,12 @@ export function flattenAuditSnapshot(snapshot: Record<string, unknown>, prefix =
 }
 
 export function auditFieldValue(changes: AuditChangesDisplay | undefined, path: string, side: 'before' | 'after', value: unknown, format = auditValue): string {
+  if (path === 'roleIds' && Array.isArray(value) && value.length > 0) {
+    const references = changes?.references?.[side]?.[path]
+    const complete = Array.isArray(references) && references.length === value.length && references.every(item => item.name || item.code)
+    const roles = changes?.[side]?.roles
+    if (!complete && Array.isArray(roles) && roles.length === value.length && roles.every(role => typeof role === 'string' && role.trim() && !/^[a-f\d]{24}$/i.test(role))) return roles.join(', ')
+  }
   const reference = changes?.references?.[side]?.[path]
   if (reference != null) {
     const label = (item: AuditIdentityDisplay) => item.name && item.code && item.name !== item.code
@@ -152,6 +159,7 @@ const auditActionPhrases: Record<string, string> = {
   'ROLE.PERMISSIONS_UPDATED': 'đã cập nhật phân quyền của',
   'ROLE.STATUS_CHANGED': 'đã thay đổi trạng thái',
   'USER.PASSWORD_CHANGED': 'đã thay đổi mật khẩu của',
+  'USER.PASSWORD_RESET': 'đã đặt lại mật khẩu của',
   'USER.STATUS_CHANGED': 'đã thay đổi trạng thái',
   'USER.EMPLOYEE_LINKED': 'đã liên kết hồ sơ nhân viên với',
   'USER.EMPLOYEE_UNLINKED': 'đã gỡ liên kết hồ sơ nhân viên khỏi',
@@ -319,16 +327,12 @@ export function auditPermissionLabel(permissionKey: string): string {
   return permissionActionLabels[normalized] ?? permissionKey
 }
 
-function auditActorLabel(actor: AuditActorDisplay, currentUserId: string): string {
-  if (actor.userId && actor.userId === currentUserId) return 'Bạn'
-  const name = actor.fullName?.trim()
+function auditActorLabel(actor: AuditActorDisplay): string {
+  const name = actor.fullName?.trim() || actor.email?.trim()
   const code = actor.employeeCode?.trim()
   if (name) return code ? `${name} (${code})` : name
-  return actor.rolesAtTime?.includes('ADMIN')
-    ? 'Quản trị viên'
-    : actor.userId
-      ? 'Người dùng hệ thống'
-      : 'Hệ thống'
+  if (!actor.userId && actor.kind === 'SYSTEM') return 'Hệ thống'
+  return code ? `Người thực hiện (${code})` : 'Chưa xác định người thực hiện'
 }
 
 export function isMaintenanceAudit(input: Pick<AuditSentenceInput, 'actor' | 'metadata'>): boolean {
@@ -338,7 +342,8 @@ export function isMaintenanceAudit(input: Pick<AuditSentenceInput, 'actor' | 'me
 /** Empty means this event intentionally has no named performer. Callers may render an em dash in details. */
 export function auditPerformerLabel(input: Pick<AuditSentenceInput, 'actor' | 'actorLabel' | 'metadata' | 'currentUserId'>): string {
   if (isMaintenanceAudit(input)) return ''
-  return input.actorLabel?.trim() || (input.actor ? auditActorLabel(input.actor, input.currentUserId ?? '') : 'Hệ thống')
+  if (!input.actor?.userId && input.metadata?.source === 'sla-scheduler') return 'Hệ thống'
+  return input.actorLabel?.trim() || auditActorLabel(input.actor ?? {})
 }
 
 function metadataString(metadata: Record<string, unknown> | undefined, key: string): string | undefined {

@@ -422,6 +422,7 @@ describe('UsersService server-side pagination', () => {
     ]);
 
     const requestModel = {
+      exists: vi.fn().mockResolvedValue(null),
       find: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           sort: vi.fn().mockReturnValue({

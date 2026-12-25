@@ -1169,7 +1169,7 @@ interface RequestProgressFooter {
   tone: 'danger' | 'warning'
   label: string
   message: string
-  meta: string
+  meta?: string
 }
 
 function buildRequestProgressFooter(
@@ -1179,16 +1179,10 @@ function buildRequestProgressFooter(
   const entries = orderedRequestHistory(history)
   if (request.status === requestStatus.rejected) {
     const latestRejection = [...entries].reverse().find((item) => item.action === 'REJECTED')
-    const occurredAtRaw = latestRejection?.occurredAt ?? request.completedAt
-    const occurredAt = occurredAtRaw ? formatDateTime(occurredAtRaw, 'date-first') : undefined
     return {
       tone: 'danger',
       label: 'Lý do từ chối',
       message: latestRejection?.comment?.trim() || 'Không có lý do cụ thể',
-      meta: [
-        latestRejection ? actorName(latestRejection) : undefined,
-        occurredAt,
-      ].filter(Boolean).join(' · '),
     }
   }
   if (request.status === requestStatus.revisionRequested) {

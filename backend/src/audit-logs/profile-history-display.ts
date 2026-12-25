@@ -1,5 +1,6 @@
 import type { AuditActor, AuditChangeSet, AuditResource } from './schemas/audit-log.schema.js';
 import { Types } from 'mongoose';
+import { auditActorName, recordedReferenceChanges } from './audit-history-identity.js';
 
 export const profileHistoryActions: Record<'EMPLOYEE' | 'USER', Record<string, string>> = {
   EMPLOYEE: {
@@ -40,20 +41,21 @@ function safeChanges(changes: AuditChangeSet | undefined, allowed: ReadonlySet<s
 }
 
 /** Dedicated business DTO: never spread a stored audit record into this response. */
-export function toProfileHistoryEntry(log: { _id?: unknown; occurredAt: Date; action: string; resource: AuditResource; actor?: AuditActor; changes?: AuditChangeSet; metadata?: Record<string, unknown> }, currentUserId: string) {
+export function toProfileHistoryEntry(log: { _id?: unknown; occurredAt: Date; action: string; resource: AuditResource; actor?: AuditActor; changes?: AuditChangeSet; metadata?: Record<string, unknown> }, _currentUserId: string) {
   const password = ['USER.PASSWORD_CHANGED', 'USER.PASSWORD_RESET', 'AUTH.PASSWORD_RESET_SUCCEEDED'].includes(log.action);
-  const maintenance = !log.actor?.userId && log.metadata?.source === 'authorized-atlas-maintenance';
-  const actor = maintenance || password ? {} : Object.fromEntries(['userId', 'fullName', 'employeeCode'].flatMap(key => {
+  const maintenance = !log.actor?.userId?.trim() && log.metadata?.source === 'authorized-atlas-maintenance';
+  const actor = maintenance ? {} : Object.fromEntries(['userId', 'fullName', 'employeeCode', 'kind'].flatMap(key => {
     const value = log.actor?.[key as keyof AuditActor];
     return typeof value === 'string' ? [[key, value]] : [];
   }));
-  const actorName = actor.userId === currentUserId ? 'Bạn' : actor.fullName ? `${actor.fullName}${actor.employeeCode ? ` (${actor.employeeCode})` : ''}` : actor.userId ? 'Người dùng' : 'Hệ thống';
+  if (!maintenance && !actor.fullName && log.actor?.email?.trim()) actor.fullName = log.actor.email.trim();
+  const actorName = auditActorName(log.actor, log.metadata?.source);
   const phrase = profileHistoryActions[log.resource.type as 'EMPLOYEE' | 'USER']?.[log.action] ?? 'đã cập nhật thông tin';
-  const summary = password ? (log.action === 'USER.PASSWORD_CHANGED' && log.actor?.userId === log.resource.id ? 'Đã đổi mật khẩu.' : 'Đã đặt lại mật khẩu.')
-    : maintenance ? `${phrase.charAt(0).toLocaleUpperCase('vi')}${phrase.slice(1)}.` : `${actorName} ${phrase}.`;
+  const summary = maintenance ? `${phrase.charAt(0).toLocaleUpperCase('vi')}${phrase.slice(1)}.` : `${actorName} ${phrase}.`;
   return {
     _id: String(log._id), occurredAt: log.occurredAt, action: log.action, summary,
     resource: { type: log.resource.type, id: log.resource.id },
-    ...(password ? {} : { actor, changes: safeChanges(log.changes, log.resource.type === 'EMPLOYEE' ? employeeFields : accountFields) }),
+    actor,
+    ...(password ? {} : { changes: safeChanges(recordedReferenceChanges(log.changes), log.resource.type === 'EMPLOYEE' ? employeeFields : accountFields) }),
   };
 }

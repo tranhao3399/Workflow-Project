@@ -5,6 +5,7 @@ export type AuditModuleFilter = 'AUTH_ACCOUNT' | 'EMPLOYEE' | 'ORGANIZATION' | '
 export type AuditActionGroup = 'LOGIN_LOGOUT' | 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVAL'
 
 export interface AuditLogActor {
+  kind?: 'USER' | 'SYSTEM' | 'UNKNOWN'
   userId?: string
   fullName?: string
   employeeCode?: string

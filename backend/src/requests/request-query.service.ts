@@ -22,6 +22,7 @@ import {
   type FormAccessActorProfile,
 } from './form-access-scope.helper.js';
 import { RequestAccessPolicy } from './request-access.policy.js';
+import { withWorkflowFollowers } from './request-monitoring-filter.js';
 import { RequestActorContextService } from './request-actor-context.service.js';
 import {
   buildInitialRequestFormData,
@@ -239,13 +240,7 @@ export class RequestQueryService {
   }
 
   findOwn(userId: string, query: ListRequestsDto) {
-    const userObjectId = new Types.ObjectId(userId);
-    return this.list(query, {
-      $or: [
-        { requesterUserId: userObjectId },
-        { notifiedUserIds: userObjectId, status: { $ne: 'DRAFT' } },
-      ],
-    });
+    return this.list(query, { requesterUserId: new Types.ObjectId(userId) });
   }
 
   findAll(userId: string, query: ListRequestsDto) {
@@ -262,7 +257,7 @@ export class RequestQueryService {
     const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
     const hasUnitScope =
       scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
-    if (!hasFullAccess && !hasUnitScope) {
+    if (!hasFullAccess && !hasUnitScope && !await this.requests.exists({ notifiedUserIds: userId, status: { $ne: 'DRAFT' } })) {
       throw new ForbiddenException('Bạn không có quyền theo dõi phiếu của đơn vị.');
     }
 
@@ -270,12 +265,6 @@ export class RequestQueryService {
       { status: { $ne: 'DRAFT' } },
     ];
     if (query.departmentId) {
-      if (!hasFullAccess && !scope.departmentIds.includes(query.departmentId)) {
-        return {
-          data: [],
-          pagination: createPaginationMetadata(query.page, query.limit, 0),
-        };
-      }
       const targetUnitIds = await this.organizationScope.descendantUnitIds(query.departmentId);
       const targetObjectIds = targetUnitIds
         .filter((id) => Types.ObjectId.isValid(id))
@@ -296,7 +285,7 @@ export class RequestQueryService {
 
     const baseFilter = hasFullAccess
       ? {}
-      : await this.organizationScope.managedRequestFilter(userId);
+      : withWorkflowFollowers(userId, await this.organizationScope.managedRequestFilter(userId));
     return this.list(query, baseFilter, extraClauses);
   }
 
@@ -305,16 +294,21 @@ export class RequestQueryService {
     const hasFullAccess = permissionKeys.includes('REQUESTS.VIEW_ALL') || scope.fullAccess;
     const hasUnitScope =
       scope.departmentIds.length > 0 || (scope.directReportEmployeeIds?.length ?? 0) > 0;
-    if (!hasFullAccess && !hasUnitScope) {
+    if (!hasFullAccess && !hasUnitScope && !await this.requests.exists({ notifiedUserIds: userId, status: { $ne: 'DRAFT' } })) {
       throw new ForbiddenException('Bạn không có quyền theo dõi phiếu của đơn vị.');
     }
-    if (!this.departments || (!hasFullAccess && !scope.departmentIds.length)) {
+    if (!this.departments) {
       return [];
     }
 
+    const followed = !hasFullAccess ? await this.requests.find({ notifiedUserIds: userId, status: { $ne: 'DRAFT' } })
+      .select({ 'requesterSnapshot.departmentId': 1, 'requesterSnapshot.workUnitId': 1 }).lean().exec() : [];
+    const visibleDepartmentIds = new Set([...scope.departmentIds, ...followed.flatMap(request =>
+      [request.requesterSnapshot.departmentId, request.requesterSnapshot.workUnitId].filter(Boolean).map(id => String(id)))]);
+
     const rows = await this.departments
       .find({
-        ...(hasFullAccess ? {} : { _id: { $in: scope.departmentIds } }),
+        ...(hasFullAccess ? {} : { _id: { $in: [...visibleDepartmentIds] } }),
         isActive: { $ne: false },
       })
       .select({ code: 1, name: 1, unitType: 1, parentId: 1, sortOrder: 1 })

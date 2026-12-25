@@ -5,6 +5,7 @@ import { Request, RequestSchema } from '../requests/schemas/request.schema.js';
 import { AuditLogController } from './audit-log.controller.js';
 import { AuditLogService } from './audit-log.service.js';
 import { AuditReferenceService } from './audit-reference.service.js';
+import { AuditActorSnapshotService } from './audit-actor-snapshot.service.js';
 import { AuditLog, AuditLogSchema } from './schemas/audit-log.schema.js';
 import { User, UserSchema } from '../users/schemas/user.schema.js';
 import { Employee, EmployeeSchema } from '../employees/schemas/employee.schema.js';
@@ -24,7 +25,7 @@ import { ProfileHistoryService } from './profile-history.service.js';
     OrganizationScopeModule,
   ],
   controllers: [AuditLogController, ProfileHistoryController],
-  providers: [AuditLogService, AuditReferenceService, ProfileHistoryService],
+  providers: [AuditLogService, AuditReferenceService, AuditActorSnapshotService, ProfileHistoryService],
   exports: [AuditLogService],
 })
 export class AuditLogModule {}

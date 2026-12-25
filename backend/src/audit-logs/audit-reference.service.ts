@@ -22,7 +22,9 @@ export class AuditReferenceService {
   async snapshot(changes: AuditChangeSet, session?: ClientSession): Promise<AuditChangeSet> {
     const identifiers = new Map<string, Set<string>>();
     const identifier = (value: unknown): string => {
+      if (value instanceof Types.ObjectId) return value.toHexString();
       if (value && typeof value === 'object' && 'id' in value) return String(value.id);
+      if (value && typeof value === 'object' && '_id' in value) return String(value._id);
       return typeof value === 'string' ? value : '';
     };
     const entries = (value: Record<string, unknown>, prefix = ''): Array<[string, unknown]> =>
@@ -91,6 +93,9 @@ export class AuditReferenceService {
         if (!collection) continue;
         const resolve = (item: unknown): AuditIdentity => {
           const id = identifier(item);
+          const provided = changes.references?.[side]?.[key];
+          const recorded = (Array.isArray(provided) ? provided : provided ? [provided] : []).find(identity => identity.id === id && (identity.name || identity.code));
+          if (recorded) return recorded;
           const found = lookup.get(collection)?.get(id);
           if (found) return found;
           // Some association events already contain an immutable identity.

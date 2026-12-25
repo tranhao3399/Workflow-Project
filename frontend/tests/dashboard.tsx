@@ -54,7 +54,7 @@ const approvedRequests = Array.from({ length: 4 }, (_, index) => ({ ...employeeD
 const adminData: DashboardData = {
   ...data, activeView: 'SYSTEM', hasPersonalSection: false, canApprove: false, canCreateRequest: false,
   profile: { fullName: 'Admin' }, metrics: [], recentRequests: [], approvalQueue: [], quickForms: [],
-  workflowGovernance: { ...data.workflowGovernance!, scopeLabel: 'Toàn hệ thống', canViewForms: true, publishedForms: 5, canViewWorkflows: true, publishedWorkflows: 5 },
+  workflowGovernance: { ...data.workflowGovernance!, scopeLabel: 'Toàn hệ thống', canViewForms: true, publishedForms: 5, draftForms: 1, canViewWorkflows: true, publishedWorkflows: 5, draftWorkflows: 1 },
   systemSummary: { canViewUsers: true, activeUsers: 12, canViewRoles: true, activeRoles: 9, canViewAudit: true, failedLogins24h: 1 },
   recentAuditEvents: [
     { id: 'audit-1', action: 'ROLE.PERMISSIONS_UPDATED', actor: 'Nguyễn Minh Anh', resourceType: 'ROLE', resourceName: 'Duyệt mua hàng', description: 'Cập nhật quyền phê duyệt đơn mua hàng.', outcome: 'SUCCESS', occurredAt: '2026-12-14T03:00:00Z' },
@@ -103,6 +103,34 @@ window.fetch = async (input) => {
 }
 const dashboard = (value = data, allowedNavigation = navigationItems) => { currentDashboard = value; return <OverviewDashboard data={value} navigationItems={value.canApprove ? allowedNavigation : allowedNavigation.filter((item) => item.key !== 'approval-inbox')} onNavigate={(item, filter) => { navigation = { key: item.key, filter } }} onCreateRequest={(id) => { created = id ?? 'new' }} onOpenRequest={(id) => { opened = id }} onOpenApproval={(id) => { opened = id }} /> }
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
+
+function assertGovernanceAlignment() {
+  const cards = [...document.querySelectorAll<HTMLElement>('.dashboard-governance-grid > .dashboard-governance-card')]
+  const centerY = (rect: DOMRect) => rect.top + rect.height / 2
+  const headers = cards.map(card => card.querySelector<HTMLElement>('.dashboard-governance-head')!.getBoundingClientRect())
+  assert(cards.every(card => Math.abs(card.getBoundingClientRect().width - cards[0].getBoundingClientRect().width) < 1), 'Governance cards must have equal widths')
+  assert(headers.every(header => Math.abs(header.height - headers[0].height) < 1), 'Governance headers must share the same height')
+  if (window.innerWidth > 1180) assert(headers.every(header => Math.abs(header.top - headers[0].top) < 1), 'Desktop governance cards must start on the same horizontal line')
+  for (const card of cards) {
+    const icon = card.querySelector('.dashboard-governance-head .dashboard-governance-icon')!.getBoundingClientRect()
+    const title = card.querySelector('h3')!.getBoundingClientRect()
+    assert(Math.abs(centerY(icon) - centerY(title)) < 1, 'Center each governance icon with its title')
+    assert(Math.abs(title.left - icon.right - 12) < 1, 'Use a consistent 12px icon-to-title gap')
+    const rows = [...card.querySelectorAll<HTMLElement>('.dashboard-governance-stat-row')]
+    const numberRight = rows[0].querySelector('strong')!.getBoundingClientRect().right
+    for (const row of rows) {
+      const rowRect = row.getBoundingClientRect()
+      const number = row.querySelector('strong')!.getBoundingClientRect()
+      const arrow = row.querySelector('svg')?.getBoundingClientRect()
+      assert(rowRect.height >= 48, 'Keep stat rows comfortably spaced')
+      assert(Math.abs(centerY(number) - centerY(rowRect)) < 1, 'Center values across the full row, including draft hints')
+      assert(Math.abs(number.right - numberRight) < 1, 'Align numbers even when a row has no navigation arrow')
+      if (arrow) assert(Math.abs(centerY(arrow) - centerY(rowRect)) < 1, 'Center navigation arrows with their metric rows')
+    }
+    assert(Math.abs(card.getBoundingClientRect().bottom - rows.at(-1)!.getBoundingClientRect().bottom) <= 2, 'Do not stretch shorter cards or add blank space below the last row')
+  }
+  assert(document.documentElement.scrollWidth <= window.innerWidth, 'Governance cards must not overflow the page')
+}
 
 async function run() {
   assert(!expectedWidth || (window.innerWidth <= expectedWidth && window.innerWidth >= expectedWidth - 16), 'Browser viewport must fit the screenshot')
@@ -256,6 +284,7 @@ async function run() {
   assert(!document.querySelector('.dashboard-governance-section-title, .dashboard-governance-scope, .dashboard-work-grid'), 'Remove repeated global scope headings and personal work from the admin overview')
   assert(document.querySelector('.dashboard-hero')!.nextElementSibling?.classList.contains('dashboard-governance-section'), 'Put governance groups directly after the admin header')
   assert(document.querySelectorAll('.dashboard-governance-card').length === 3 && !document.querySelector('.dashboard-governance-head p'), 'Keep all three groups without repeated descriptions')
+  assertGovernanceAlignment()
   const attention = [...document.querySelectorAll('.dashboard-main-card')].find((card) => card.querySelector('h2')?.textContent === 'Hoạt động cần chú ý')!
   assert(attention && attention.querySelectorAll('.dashboard-action-row').length === 5, 'Show the five noteworthy events in the admin attention list')
   await act(async () => attention.querySelector<HTMLButtonElement>('.dashboard-text-action')!.click())
@@ -264,6 +293,8 @@ async function run() {
   const userRow = [...document.querySelectorAll<HTMLButtonElement>('button.dashboard-governance-stat-row')].find((node) => node.textContent?.includes('T\u00e0i kho\u1ea3n ho\u1ea1t \u0111\u1ed9ng'))!
   await act(async () => userRow.click())
   assert(readNavigation()?.key === 'users' && readNavigation()?.filter?.isActive === 'true', 'Keep admin metric rows clickable with their original filters')
+  await act(async () => root.render(dashboard(adminData, navigationItems.filter(item => item.key !== 'users'))))
+  assertGovernanceAlignment()
   await act(async () => root.render(dashboard(broadScopeData)))
   assert(document.querySelector('.dashboard-scope-card h3')?.textContent === 'Phạm vi quản lý', 'Do not mislabel a multi-unit reporting scope as one department')
   assert(document.querySelector('.dashboard-scope-card p')?.textContent?.includes(broadScopeData.workflowGovernance!.scopeLabel!), 'Keep the complete backend scope label for multiple units')

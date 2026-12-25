@@ -5,12 +5,17 @@ const base = { action: 'EMPLOYEE.UPDATED', resourceType: 'EMPLOYEE', resourceNam
 const metadata = { source: 'authorized-atlas-maintenance', reason: 'Đồng bộ dữ liệu đã xác nhận' }
 
 describe('audit performer presentation', () => {
+  it('uses a stored account email when no employee name exists and never infers a user name from the ADMIN role', () => {
+    expect(auditPerformerLabel({ actor: { userId: 'u', email: 'admin@example.test' } })).toBe('admin@example.test')
+    expect(auditPerformerLabel({ actor: { userId: 'u', rolesAtTime: ['ADMIN'] } })).toBe('Chưa xác định người thực hiện')
+    expect(auditPerformerLabel({ actor: { kind: 'SYSTEM' } })).toBe('Hệ thống')
+  })
   it('keeps a web user name even when it contains Codex or a maintenance source is attached to an identified user', () => {
     const input = { ...base, actor: { userId: 'web-user', fullName: ' Nguyễn Codex ', employeeCode: ' NV-001 ' }, metadata }
     expect(isMaintenanceAudit(input)).toBe(false)
     expect(formatAuditSentence(input)).toBe('Nguyễn Codex (NV-001) đã cập nhật nhân viên "Đỗ Khánh Dũng".')
     expect(formatAuditSentenceParts(input).actor).toBe('Nguyễn Codex (NV-001)')
-    expect(auditPerformerLabel({ ...input, currentUserId: 'web-user' })).toBe('Bạn')
+    expect(auditPerformerLabel({ ...input, currentUserId: 'web-user' })).toBe('Nguyễn Codex (NV-001)')
   })
 
   it('keeps System for genuine automatic tasks', () => {
@@ -37,7 +42,7 @@ describe('audit performer presentation', () => {
 
   it('does not infer maintenance from a name or omit an unknown actor without the exact source marker', () => {
     expect(formatAuditSentence({ ...base, actor: { fullName: 'Codex' }, metadata: { source: 'another-source' } }).startsWith('Codex ')).toBe(true)
-    expect(formatAuditSentence({ ...base, actor: {} }).startsWith('Hệ thống ')).toBe(true)
+    expect(formatAuditSentence({ ...base, actor: {} }).startsWith('Chưa xác định người thực hiện ')).toBe(true)
     expect(isMaintenanceAudit({ actor: { userId: 'u' }, metadata })).toBe(false)
     expect(isMaintenanceAudit({ actor: { userId: '  ' }, metadata })).toBe(true)
   })
