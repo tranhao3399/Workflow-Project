@@ -27,6 +27,10 @@ import {
 const BPMN_MODEL_NAMESPACE = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
 const BPMN_DI_NAMESPACE = 'http://www.omg.org/spec/BPMN/20100524/DI';
 const STEP_KEY_PATTERN = /^[A-Z][A-Z0-9_]*$/;
+// BPMN tools serialize line breaks in labels as XML character references.
+// Runtime step names are displayed on a single line outside the diagram.
+const STEP_NAME_LINE_BREAK_ENTITY = /&#0*(?:10|13);|&#x0*[ad];/gi;
+
 const SUPPORTED_PROCESS_ELEMENTS = new Set([
   'startEvent',
   'userTask',
@@ -214,7 +218,11 @@ export class BpmnWorkflowCompilerService {
         }
         const type = this.nodeType(local);
         if (!type) continue;
-        const name = type === 'START' ? this.attribute(element, 'name') ?? 'Bắt đầu' : this.attribute(element, 'name')?.trim() ?? '';
+        const label = this.attribute(element, 'name')
+          ?.replace(STEP_NAME_LINE_BREAK_ENTITY, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const name = label || (type === 'START' ? 'Bắt đầu' : '');
         if (type !== 'START' && !name) {
           this.add(errors, 'BPMN_NODE_NAME_REQUIRED', 'bpmnXml.name', id, 'Node BPMN phải có tên hiển thị.');
         }

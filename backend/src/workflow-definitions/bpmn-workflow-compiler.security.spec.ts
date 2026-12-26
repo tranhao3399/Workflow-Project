@@ -48,6 +48,14 @@ describe('BpmnWorkflowCompilerService kiểm tra đầu vào và liên kết sơ
     expect(compiler.compileOrThrow(xml, []).startStepKey).toBe('APPROVAL_1');
   });
 
+  it.each(['&#10;', '&#xA;', '&#13;&#10;'])('Chuyển mã xuống dòng %s thành khoảng trắng trong tên bước', (lineBreak) => {
+    const xml = approvalXml().replace('Quản lý duyệt', `Kế toán kiểm tra\u00a0${lineBreak}chứng từ`);
+    const compiled = compiler.compileOrThrow(xml, []);
+    expect(compiled.steps.find(step => step.stepKey === 'APPROVAL_1')).toMatchObject({
+      name: 'Kế toán kiểm tra chứng từ',
+    });
+  });
+
   it('UT-BPMN-003 Giữ kiểu số của giá trị điều kiện và liên kết đủ hai nhánh', () => {
     const compiled = compiler.compileOrThrow(conditionXml(), fields);
     expect(compiled.steps.find(step => step.type === 'CONDITION')).toMatchObject({
