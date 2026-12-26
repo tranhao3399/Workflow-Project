@@ -9,6 +9,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 document.getElementById('root')!.style.cssText = 'margin-left:245px;padding:32px;min-width:0'
 const root = createRoot(document.getElementById('root')!)
 const result = document.getElementById('result')!
+const screenshotScope = new URLSearchParams(location.search).get('view') === 'pending' ? 'pending' : 'processed'
 const queries: URL[] = []
 let opened: string[] = []
 const time = '2026-12-24T10:30:00Z'
@@ -35,7 +36,6 @@ async function waitFor(predicate: () => boolean) { for (let i = 0; i < 100; i++)
 const table = () => document.querySelector<HTMLTableElement>('.approval-inbox-table')!
 const rows = () => [...document.querySelectorAll<HTMLTableRowElement>('.approval-inbox-table tbody > tr.approval-inbox-row')]
 const tabs = () => [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-function firstColumns() { return [...table().querySelectorAll<HTMLElement>('thead th')].slice(0, 5).map(cell => ({ width: cell.getBoundingClientRect().width, left: cell.getBoundingClientRect().left - table().getBoundingClientRect().left })) }
 function assertLayout() {
   check(document.documentElement.scrollWidth <= innerWidth, 'Only the table wrapper may scroll horizontally')
   check(getComputedStyle(table().querySelector('.approval-task-time')!).fontVariantNumeric === 'tabular-nums', 'Dates must use tabular numerals')
@@ -43,7 +43,43 @@ function assertLayout() {
   check(!step.querySelector('strong') && Number(getComputedStyle(step).fontWeight) < 600, 'Approval step must use regular weight')
   const wrap = table().parentElement!
   check(wrap.scrollWidth >= wrap.clientWidth, 'Table must preserve readable columns')
+  const processed = table().classList.contains('approval-inbox-table--processed')
+  const ratios = processed ? [19, 20, 13, 15, 12, 11, 10] : [19, 29, 13, 15, 12, 12]
+  const headers = [...table().querySelectorAll<HTMLTableCellElement>('thead th')]
+  const tableWidth = table().getBoundingClientRect().width
+  headers.forEach((header, index) => {
+    const rect = header.getBoundingClientRect()
+    check(Math.abs(rect.width / tableWidth * 100 - ratios[index]) < 0.15, 'Use proportional column widths for the current tab')
+    for (const row of rows()) {
+      const cell = row.cells[index], body = cell.getBoundingClientRect()
+      check(Math.abs(rect.left - body.left) < 1 && Math.abs(rect.width - body.width) < 1, 'Headers and data must stay aligned')
+      check(getComputedStyle(header).textAlign === 'left' && getComputedStyle(cell).textAlign === 'left', 'Keep column headings and content left-aligned')
+      check(getComputedStyle(cell).verticalAlign === 'middle', 'Center every cell vertically')
+      const padding = Number.parseFloat(getComputedStyle(cell).paddingLeft)
+      check(padding >= 12 && padding <= 16, 'Keep consistent horizontal cell padding')
+    }
+  })
+  for (const row of rows()) {
+    const code = row.cells[0].querySelector<HTMLButtonElement>('.master-code-link')!
+    check(code.getBoundingClientRect().right <= row.cells[1].getBoundingClientRect().left - 12, 'Keep request codes away from the title column')
+    check(code.title === code.textContent, 'Preserve the complete request code in a tooltip')
+    const name = row.cells[2].querySelector('strong')!
+    check(getComputedStyle(name).whiteSpace === 'nowrap' && name.title === name.textContent, 'Keep sender names on one line with the full name accessible')
+    const employeeCode = row.cells[2].querySelector('small')!
+    check(employeeCode.getBoundingClientRect().top >= name.getBoundingClientRect().bottom, 'Keep the employee code below the sender name')
+    const overdue = row.querySelector<HTMLElement>('.approval-overdue-badge')
+    if (overdue) check(overdue.getBoundingClientRect().top >= row.querySelector('.approval-task-time > span')!.getBoundingClientRect().bottom, 'Keep the compact overdue badge below the deadline')
+  }
   check([...table().querySelectorAll<HTMLElement>('.status-badge')].every(badge => badge.getBoundingClientRect().right <= badge.parentElement!.getBoundingClientRect().right), 'Result badges must stay inside their cells')
+  for (const badge of table().querySelectorAll<HTMLElement>('.status-badge')) {
+    const cell = badge.parentElement!
+    check(Math.abs(badge.getBoundingClientRect().left - cell.getBoundingClientRect().left - Number.parseFloat(getComputedStyle(cell).paddingLeft)) < 1, 'Align result badges with their column heading')
+  }
+  if (wrap.scrollWidth > wrap.clientWidth) {
+    wrap.scrollLeft = wrap.scrollWidth
+    check(rows()[0].cells[ratios.length - 1].getBoundingClientRect().right <= wrap.getBoundingClientRect().right + 1, 'Horizontal scrolling must reach the last column')
+    wrap.scrollLeft = 0
+  }
 }
 async function run() {
   history.replaceState(null, '', '/approval-inbox')
@@ -54,7 +90,6 @@ async function run() {
   check(table().querySelectorAll('thead th')[4].textContent?.includes('Bước phê duyệt'), 'Use the approval step label')
   check(queries.at(-1)?.searchParams.get('sortBy') === 'dueAt' && queries.at(-1)?.searchParams.get('sortOrder') === 'asc', 'Pending defaults must request deadlines ascending')
   check(rows()[0].cells[5].textContent?.includes('Quá hạn'), 'Keep deadline and overdue marker')
-  const before = firstColumns()
   assertLayout()
   await act(async () => rows()[0].cells[1].click())
   check(opened.length === 0, 'Title must not navigate')
@@ -62,8 +97,6 @@ async function run() {
   check(opened.join(',') === 'request-1,1', 'Request code must navigate with the matching task ID')
   await act(async () => tabs()[1].click())
   await waitFor(() => rows().length === 4)
-  const after = firstColumns()
-  check(before.every((cell, i) => Math.abs(cell.width - after[i].width) < 1 && Math.abs(cell.left - after[i].left) < 1), 'First five columns must align across tabs')
   check(queries.at(-1)?.searchParams.get('sortBy') === 'actedAt' && queries.at(-1)?.searchParams.get('sortOrder') === 'desc', 'Processed defaults must request most recent actions first')
   check(table().querySelectorAll('thead th').length === 7, 'Keep all processed columns')
   check([...table().querySelectorAll('.status-badge')].map(badge => badge.textContent).join('|') === 'Đã chuyển giao|Đã yêu cầu bổ sung|Đã từ chối|Đã phê duyệt', 'Show four distinct personal outcomes')
@@ -84,12 +117,13 @@ async function run() {
     await waitFor(() => Boolean(document.querySelector('.table-empty-row')))
     check(document.querySelector<HTMLTableCellElement>('.table-empty-row td')?.colSpan === count, 'Empty state must span the current columns')
   }
-  // Leave the full processed table visible for visual inspection.
+  // Leave the requested tab visible for screenshots.
   await act(async () => root.render(null))
-  history.replaceState(null, '', '/approval-inbox?scope=processed')
+  history.replaceState(null, '', `/approval-inbox?scope=${screenshotScope}`)
   await act(async () => root.render(<ApprovalInboxPage onOpenRequest={() => undefined} />))
-  await waitFor(() => rows().length === 4)
+  await waitFor(() => rows().length === (screenshotScope === 'pending' ? 2 : 4))
+  assertLayout()
   result.dataset.result = 'passed'
-  result.textContent = JSON.stringify({ width: innerWidth, checks: ['columns-and-alignment', 'semantic-outcomes', 'default-sort', 'transfer-filter', 'code-navigation', 'empty-states', 'responsive-overflow'] })
+  result.textContent = JSON.stringify({ width: innerWidth, scope: screenshotScope, checks: ['proportional-columns-and-alignment', 'sender-and-code-layout', 'semantic-outcomes', 'default-sort', 'transfer-filter', 'code-navigation', 'empty-states', 'responsive-overflow'] })
 }
 run().catch(error => { result.dataset.result = 'failed'; result.textContent = String(error.stack ?? error) })

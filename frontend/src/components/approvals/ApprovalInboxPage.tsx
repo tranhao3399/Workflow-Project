@@ -413,9 +413,9 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
             {scope === 'processed' && <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Kết quả xử lý</SortableTableHeader>}
           </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 6 : 7} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
             return <tr className="approval-inbox-row" key={task.id}>
-              <td><button className="master-code-link" type="button" onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td>
+              <td><button className="master-code-link" type="button" title={task.request?.requestNo} onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td>
               <td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td>
-              <td><strong>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td>
+              <td><strong title={task.request?.requesterSnapshot.fullName}>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td>
               <td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td>
               <td>{task.stepName}</td>
               <td className="approval-task-time">{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td>

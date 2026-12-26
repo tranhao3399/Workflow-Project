@@ -12398,45 +12398,48 @@ td strong,
   border-bottom: 1px solid var(--erp-border);
 }
 .approval-inbox-table {
-  min-width: 1080px;
+  --approval-code-width: 19%;
+  --approval-title-width: 29%;
+  --approval-requester-width: 13%;
+  --approval-department-width: 15%;
+  --approval-step-width: 12%;
+  --approval-time-width: 12%;
+  --approval-status-width: 0%;
+  /* Percentage columns keep readable minimums through the table's scrollable width. */
+  min-width: 1200px;
+}
+.approval-inbox-table--processed {
+  --approval-title-width: 20%;
+  --approval-time-width: 11%;
+  --approval-status-width: 10%;
+  min-width: 1400px;
 }
 .approval-inbox-table th,
 .approval-inbox-table td {
   padding-right: 12px;
   padding-left: 12px;
+  text-align: left;
 }
-.approval-inbox-table col.approval-col-code,
-.approval-inbox-table th:nth-child(1) {
-  width: 190px;
+.approval-inbox-table col.approval-col-code {
+  width: var(--approval-code-width);
 }
-.approval-inbox-table col.approval-col-title,
-.approval-inbox-table th:nth-child(2) {
-  width: auto;
+.approval-inbox-table col.approval-col-title {
+  width: var(--approval-title-width);
 }
-.approval-inbox-table col.approval-col-requester,
-.approval-inbox-table th:nth-child(3) {
-  width: 120px;
+.approval-inbox-table col.approval-col-requester {
+  width: var(--approval-requester-width);
 }
-.approval-inbox-table col.approval-col-department,
-.approval-inbox-table th:nth-child(4) {
-  width: 145px;
+.approval-inbox-table col.approval-col-department {
+  width: var(--approval-department-width);
 }
-.approval-inbox-table col.approval-col-step,
-.approval-inbox-table th:nth-child(5) {
-  width: 135px;
+.approval-inbox-table col.approval-col-step {
+  width: var(--approval-step-width);
 }
-.approval-inbox-table col.approval-col-time,
-.approval-inbox-table th:nth-child(6) {
-  width: 140px;
+.approval-inbox-table col.approval-col-time {
+  width: var(--approval-time-width);
 }
-.approval-inbox-table col.approval-col-status,
-.approval-inbox-table th:nth-child(7) {
-  width: 145px;
-}
-/* Reserve the same total width as time + result so the first five columns stay aligned. */
-.approval-inbox-table--pending col.approval-col-time,
-.approval-inbox-table--pending th:nth-child(6) {
-  width: 285px;
+.approval-inbox-table col.approval-col-status {
+  width: var(--approval-status-width);
 }
 .approval-inbox-table .approval-task-time {
   font-variant-numeric: tabular-nums;
@@ -12451,7 +12454,21 @@ td strong,
   white-space: nowrap;
 }
 .approval-inbox-table td:nth-child(1) .master-code-link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.approval-inbox-table td:nth-child(3) > strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-inbox-table td:nth-child(2),
+.approval-inbox-table td:nth-child(4) {
+  overflow-wrap: break-word;
+  white-space: normal;
 }
 .approval-inbox-row:hover td {
   background: var(--erp-surface-subtle);

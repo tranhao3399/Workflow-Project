@@ -48,21 +48,23 @@ try {
   await command('Runtime.enable')
   const results = []
   const requestedWidths = process.argv.slice(2).map(Number)
-  for (const width of requestedWidths.length ? requestedWidths : [1366, 1440, 1920]) {
-    await command('Emulation.setDeviceMetricsOverride', { width, height: 1050, deviceScaleFactor: 1, mobile: false })
-    await command('Page.navigate', { url: `http://127.0.0.1:${server.httpServer.address().port}/tests/approval-inbox.html?width=${width}` })
-    let result
-    for (let attempt = 0; attempt < 450; attempt += 1) {
-      const evaluation = await command('Runtime.evaluate', { expression: '({status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })
-      result = evaluation.result.value
-      if (result?.status === 'failed' || result?.status === 'passed') break
-      await pause(100)
+  for (const width of requestedWidths.length ? requestedWidths : [1024, 1366, 1440, 1920]) {
+    for (const scope of ['pending', 'processed']) {
+      await command('Emulation.setDeviceMetricsOverride', { width, height: 1050, deviceScaleFactor: 1, mobile: false })
+      await command('Page.navigate', { url: `http://127.0.0.1:${server.httpServer.address().port}/tests/approval-inbox.html?width=${width}&view=${scope}` })
+      let result
+      for (let attempt = 0; attempt < 450; attempt += 1) {
+        const evaluation = await command('Runtime.evaluate', { expression: '({status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })
+        result = evaluation.result.value
+        if (result?.status === 'failed' || result?.status === 'passed') break
+        await pause(100)
+      }
+      const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      await writeFile(join(outputDir, `approval-inbox-${scope === 'pending' ? 'pending-' : ''}${width}.png`), Buffer.from(screenshot.data, 'base64'))
+      if (result?.status !== 'passed') throw new Error(`Viewport ${width}: ${result?.text ?? 'Browser did not finish'}`)
+      results.push(JSON.parse(result.text))
+      console.log(`Passed approval inbox regression (${scope}) at ${width}px`)
     }
-    const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
-    await writeFile(join(outputDir, `approval-inbox-${width}.png`), Buffer.from(screenshot.data, 'base64'))
-    if (result?.status !== 'passed') throw new Error(`Viewport ${width}: ${result?.text ?? 'Browser did not finish'}`)
-    results.push(JSON.parse(result.text))
-    console.log(`Passed approval inbox regression at ${width}px`)
   }
   await writeFile(join(outputDir, 'approval-inbox-browser-results.json'), JSON.stringify(results, null, 2))
   await command('Browser.close').catch(() => undefined)
