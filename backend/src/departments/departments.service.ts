@@ -412,7 +412,7 @@ export class DepartmentsService {
   }
 
   async create(request: RequestWithContext, input: CreateDepartmentDto) {
-    return withSerializedTransaction(this.connection, 'POSITION_REFERENCES', (session) =>
+    return withSerializedTransaction(this.connection, ['POSITION_REFERENCES', ...(input.managerEmployeeId ? ['APPROVAL_ELIGIBILITY'] : [])], (session) =>
       this.createInTransaction(request, input, session));
   }
 
@@ -504,8 +504,12 @@ export class DepartmentsService {
     input: UpdateDepartmentDto,
   ) {
     const work = (session?: ClientSession) => this.updateInTransaction(request, id, input, session);
-    return input.positionIds !== undefined
-      ? withSerializedTransaction(this.connection, 'POSITION_REFERENCES', work)
+    const locks = [
+      ...(input.positionIds !== undefined ? ['POSITION_REFERENCES'] : []),
+      ...(input.managerEmployeeId !== undefined || input.isActive !== undefined ? ['APPROVAL_ELIGIBILITY'] : []),
+    ];
+    return locks.length
+      ? withSerializedTransaction(this.connection, locks, work)
       : work();
   }
 
@@ -548,7 +552,7 @@ export class DepartmentsService {
     await this.ensureRelations(id,
         unitType,
         parentId,
-        isChangingManager ? managerId : undefined,
+        isChangingManager || (input.isActive === true && !current.isActive) ? managerId : undefined,
         session);
     if (unitType !== (current.unitType ?? OrganizationUnitType.UNCLASSIFIED)) {
       const children = await queryWithSession(this.departments

@@ -14,6 +14,7 @@ interface DateTimePickerProps {
   maxDate?: string
   disabled?: boolean
   onBlur?: () => void
+  onInputError?: (message?: string) => void
 }
 
 interface DateTimeParts {
@@ -41,6 +42,7 @@ export function DateTimePicker({
   maxDate,
   disabled = false,
   onBlur,
+  onInputError,
 }: DateTimePickerProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
@@ -119,6 +121,17 @@ export function DateTimePicker({
     const time = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
     return Boolean((earliest && time < earliest.getTime()) || (latest && time > latest.getTime()))
   }
+  const inputError = (raw: string): string | undefined => {
+    if (!raw.trim()) return undefined
+    const next = parseDisplayDateTime(raw)
+    const date = next ? dateFromValue(next.slice(0, 10)) : undefined
+    if (!date) return 'Vui lòng nhập ngày và giờ theo định dạng DD/MM/YYYY HH:mm.'
+    if (earliest && date < earliest) return 'Ngày đã chọn không được nhỏ hơn ngày bắt đầu.'
+    if (latest && date > latest) return 'Không thể chọn ngày vượt quá giới hạn cho phép.'
+    return undefined
+  }
+  const draftError = disabled ? undefined : inputError(displayValue)
+  useEffect(() => { onInputError?.(draftError) }, [draftError, onInputError])
   const draftSelectedDate = dateFromValue(draftDate)
   const normalizedDraftTime = normalizeTimeInput(draftTime)
   const [draftHour = '', draftMinute = ''] = draftTime.split(':')
@@ -158,6 +171,8 @@ export function DateTimePicker({
   }
 
   const commitTyped = (raw: string) => {
+    const message = inputError(raw)
+    onInputError?.(message)
     if (!raw.trim()) {
       setError('')
       onChange(undefined)
@@ -165,15 +180,9 @@ export function DateTimePicker({
       return
     }
     const next = parseDisplayDateTime(raw)
-    const parsedDate = next ? dateFromValue(next.slice(0, 10)) : undefined
-    if (!next || !parsedDate || unavailableDate(parsedDate)) {
-      setError(
-        earliest && parsedDate && parsedDate < earliest
-          ? 'Ngày đã chọn không được nhỏ hơn ngày bắt đầu.'
-          : latest && parsedDate && parsedDate > latest
-            ? 'Không thể chọn ngày vượt quá giới hạn cho phép.'
-            : 'Vui lòng nhập ngày và giờ theo định dạng DD/MM/YYYY HH:mm.',
-      )
+    if (!next || message) {
+      setError(message ?? 'Vui lòng nhập ngày và giờ theo định dạng DD/MM/YYYY HH:mm.')
+      onBlur?.()
       return
     }
     setError('')
@@ -292,6 +301,7 @@ export function DateTimePicker({
           sanitize={(raw) => raw.replace(/[^0-9/: ]/g, '').slice(0, 16)}
           onValueChange={(nextValue) => {
             setDisplayValue(nextValue)
+            onInputError?.(inputError(nextValue))
             if (error) setError('')
           }}
           onKeyDown={(event) => {
@@ -310,7 +320,7 @@ export function DateTimePicker({
           <CalendarClock size={16} strokeWidth={1.7} aria-hidden="true" />
         </button>
       </div>
-      {error && <p className="date-picker-error" role="alert">{error}</p>}
+      {error && !(ariaInvalid && ariaDescribedBy) && <p className="date-picker-error" role="alert">{error}</p>}
       {popup}
     </div>
   )

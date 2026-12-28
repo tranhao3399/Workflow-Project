@@ -345,6 +345,7 @@ describe('Workflow business integration', () => {
   it.each([['user', 'assignment'], ['role', 'assignment'], ['user', 'withdrawal'], ['role', 'withdrawal']] as const)(
     'given %s permission withdrawal racing assignment with %s first, when committing, then never strand pending work', async (path, winner) => {
       const fixture = await seedPublishedFixture();
+      await useUnreferencedApprover(fixture);
       const users = moduleRef.get(UsersService, { strict: false });
       const role = await model<User>(User.name).findById(fixture.approverUserId).lean();
       const basic = await model<Role>(Role.name).create({ key: 'BASIC_RACE', name: 'Basic', nameNormalized: 'basic', permissionKeys: [] });
@@ -393,24 +394,24 @@ describe('Workflow business integration', () => {
   it('given valid combined account edits, when audit persistence fails, then roll back all fields and employee linking', async () => {
     const fixture = await seedPublishedFixture();
     const users = moduleRef.get(UsersService, { strict: false });
-    const before = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const before = await model<User>(User.name).findById(fixture.outsiderUserId).lean();
     const audit = moduleRef.get(AuditLogService, { strict: false });
     const spy = vi.spyOn(audit, 'record').mockRejectedValueOnce(new Error('Audit unavailable'));
     try {
-      await expect(users.updateManagedAccount(requestContext(fixture.requester, [], 'PATCH', '/users'), fixture.approverUserId, { email: 'atomic-change@example.test', employeeId: null })).rejects.toThrow('Audit unavailable');
-      expect(await model<User>(User.name).findById(fixture.approverUserId).lean()).toMatchObject({ email: before!.email, employeeId: before!.employeeId });
+      await expect(users.updateManagedAccount(requestContext(fixture.requester, [], 'PATCH', '/users'), fixture.outsiderUserId, { email: 'atomic-change@example.test', employeeId: null })).rejects.toThrow('Audit unavailable');
+      expect(await model<User>(User.name).findById(fixture.outsiderUserId).lean()).toMatchObject({ email: before!.email, employeeId: before!.employeeId });
     } finally { spy.mockRestore(); }
   });
 
   it('given a combined account save, when unlinking then linking a free employee, then commit fields and explain employee changes in audit', async () => {
     const fixture = await seedPublishedFixture();
     const users = moduleRef.get(UsersService, { strict: false });
-    const before = await model<User>(User.name).findById(fixture.approverUserId).lean();
+    const before = await model<User>(User.name).findById(fixture.outsiderUserId).lean();
     const context = requestContext(fixture.requester, [], 'PATCH', '/users');
-    const unlinked = await users.updateManagedAccount(context, fixture.approverUserId, { email: 'atomic-change@example.test', employeeId: null });
+    const unlinked = await users.updateManagedAccount(context, fixture.outsiderUserId, { email: 'atomic-change@example.test', employeeId: null });
     expect(unlinked.employeeId).toBeUndefined();
     expect(unlinked.email).toBe('atomic-change@example.test');
-    const linked = await users.updateManagedAccount(context, fixture.approverUserId, { employeeId: before!.employeeId!.toString() });
+    const linked = await users.updateManagedAccount(context, fixture.outsiderUserId, { employeeId: before!.employeeId!.toString() });
     expect(linked.employeeId).toBe(before!.employeeId!.toString());
     const log = await model<AuditLog>(AuditLog.name).findOne({ action: 'USER.UPDATED', 'changes.after.employeeId': before!.employeeId!.toString() }).lean();
     expect(log?.changes?.after?.employeeCode).toBeTruthy();
@@ -1246,7 +1247,7 @@ describe('Workflow business integration', () => {
     expect((await model<Employee>(Employee.name).findById(requester!.employeeId))!.annualLeaveDays).toBe(7);
   });
 
-  it('given pending approval work, when disabling the assignee, then require reassignment before deactivation and keep the workflow actionable', async () => {
+  it('given pending approval work and management duties, when disabling the assignee, then require task and management handoff before deactivation', async () => {
     const fixture = await seedPublishedFixture();
     // The backup needs real authority for this direct-manager step, not only APPROVALS.HANDLE.
     const backup = await model<User>(User.name).findById(fixture.outsiderUserId).lean();
@@ -1261,6 +1262,8 @@ describe('Workflow business integration', () => {
     const approver = await model<User>(User.name).findById(fixture.approverUserId);
     await model<User>(User.name).updateOne({ _id: fixture.outsiderUserId }, { $set: { roleIds: approver!.roleIds } });
     const replacement = await approvalsService.reassign(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/reassign'), fixture.approverUserId, submitted.taskId, fixture.outsiderUserId, 'Chuyển giao trước khi khóa', APPROVAL_PERMISSIONS);
+    await expect(users.updateManagedAccount(context, fixture.approverUserId, { isActive: false })).rejects.toMatchObject({ status: 409, response: { code: 'EMPLOYEE_HAS_MANAGEMENT_REFERENCES' } });
+    await moduleRef.get(EmployeesService, { strict: false }).update(context, ownerEmployee!._id.toString(), { managerId: backup!.employeeId!.toString() });
     await users.updateManagedAccount(context, fixture.approverUserId, { isActive: false });
     expect((await model<User>(User.name).findById(fixture.approverUserId))!.isActive).toBe(false);
     await approvalsService.approve(requestContext(fixture.outsider, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.outsiderUserId, replacement.newTaskId, undefined, APPROVAL_PERMISSIONS);
@@ -1269,6 +1272,7 @@ describe('Workflow business integration', () => {
 
   it('given simultaneous assignment and account deactivation, when both transactions finish, then never leave pending work assigned to an inactive account', async () => {
     const fixture = await seedPublishedFixture();
+    await useUnreferencedApprover(fixture);
     const users = moduleRef.get(UsersService, { strict: false });
     const context = requestContext(fixture.requester, ['USER.UPDATE'], 'POST', '/requests');
     const request = await requestsService.create(context, fixture.requesterUserId, { formDefinitionId: fixture.formId, formData: { reason: 'Thiết bị làm việc' } }, REQUEST_PERMISSIONS);
@@ -1731,6 +1735,16 @@ describe('Workflow business integration', () => {
       formId: form._id.toString(),
       workflowId: workflow._id.toString(),
     };
+  }
+
+  async function useUnreferencedApprover(fixture: BusinessFixture): Promise<void> {
+    // These races test pending assignment versus credential/permission changes.
+    // A live management relationship must be handed off first under the new guard.
+    const owner = await model<User>(User.name).findById(fixture.requesterUserId).lean();
+    await model<Employee>(Employee.name).updateOne({ _id: owner!.employeeId }, { $unset: { managerId: 1 } });
+    await model<WorkflowDefinition>(WorkflowDefinition.name).updateOne({ _id: fixture.workflowId }, { $set: {
+      'steps.0.assigneeRule': { type: 'SPECIFIC_USER', userIds: [fixture.approverUserId], includeInactive: false },
+    } });
   }
 
   async function createSubmittedRequest(fixture: BusinessFixture): Promise<{ requestId: string; taskId: string }> {

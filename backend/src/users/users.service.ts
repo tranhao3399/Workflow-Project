@@ -4,6 +4,7 @@ import * as bcrypt from 'bcrypt';
 import { type ClientSession, type Connection, Model, PipelineStage, Types } from 'mongoose';
 import { createWithSession, queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { requireNoPendingApprovals } from '../common/authorization/approval-work-guard.js';
+import { requireNoManagementReferences } from '../common/authorization/management-reference.guard.js';
 import { CreateManagedUserDto } from './dto/create-managed-user.dto.js';
 import { UpdateManagedUserDto } from './dto/update-managed-user.dto.js';
 import { ListUsersDto } from './dto/list-users.dto.js';
@@ -495,6 +496,9 @@ export class UsersService {
       && !roleReferences.roles.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'));
     if (losesApproval || employeeChanged) {
       await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+      if (user.employeeId) {
+        await requireNoManagementReferences(this.employeeModel, this.departmentModel, user.employeeId, session);
+      }
     }
     const passwordHash = input.newPassword ? await bcrypt.hash(input.newPassword, 12) : undefined;
     const update = {
@@ -513,6 +517,9 @@ export class UsersService {
     const applyUpdate = async (activeSession: ClientSession) => {
       if (input.isActive === false) {
         await requireNoPendingApprovals(this.approvalTasks, user._id, activeSession);
+        if (user.isActive && user.employeeId) {
+          await requireNoManagementReferences(this.employeeModel, this.departmentModel, user.employeeId, activeSession);
+        }
       }
       const result = await this.userModel.findOneAndUpdate(
         { _id: id, ...(input.newPassword ? this.passwordVersionFilter(user.passwordVersion ?? 0) : {}) },
@@ -588,6 +595,7 @@ export class UsersService {
       const employeeId = user.employeeId?.toString();
       if (!employeeId) throw new BadRequestException('Tài khoản chưa được liên kết với nhân viên.');
       await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+      await requireNoManagementReferences(this.employeeModel, this.departmentModel, employeeId, session);
       const employee = await queryWithSession(this.employeeModel.findById(employeeId), session).exec();
       const updated = await this.userModel.findByIdAndUpdate(userId, { $unset: { employeeId: 1 }, $set: { updatedBy: request.user?.id } }, { returnDocument: 'after', runValidators: true, session }).exec();
       if (!updated) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
@@ -635,6 +643,9 @@ export class UsersService {
     const remaining = await this.findAssignedRoles(nextRoleIds, session);
     if (!remaining.some((role) => role.isActive && role.permissionKeys?.includes('APPROVALS.HANDLE'))) {
       await requireNoPendingApprovals(this.approvalTasks, user._id, session);
+      if (user.employeeId) {
+        await requireNoManagementReferences(this.employeeModel, this.departmentModel, user.employeeId, session);
+      }
     }
     const updated = await queryWithSession(this.userModel.findOneAndUpdate(
       { _id: userId, roleIds: { $elemMatch: { $nin: roleIds.map((id) => new Types.ObjectId(id)) } } },

@@ -183,6 +183,106 @@ describe('Approval actor lifecycle HTTP regression', () => {
     expect(success?.actor.userId).toBe(ids.approver.toString());
   });
 
+  async function dependOnApprover(kind: 'employee' | 'department') {
+    await records('approval_tasks').deleteMany({});
+    if (kind === 'employee') {
+      await records('employees').updateOne({ _id: ids.ownerEmployee }, { $set: { managerId: ids.employeeA } });
+    } else {
+      await records('departments').updateOne({ _id: ids.department }, { $set: { managerEmployeeId: ids.employeeA } });
+    }
+  }
+
+  it.each(['employee', 'department'] as const)('given an active %s depends on a manager without pending tasks, when deactivating the manager, then retain the hierarchy and return 409', async kind => {
+    await dependOnApprover(kind);
+    const result = await http.patch(`/api/employees/${ids.employeeA}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false });
+    expect(result.status).toBe(409);
+    expect(result.body.code).toBe('EMPLOYEE_HAS_MANAGEMENT_REFERENCES');
+    expect((await records('employees').findOne({ _id: ids.employeeA }))?.isActive).toBe(true);
+    expect(await records('audit_logs').countDocuments({ action: 'EMPLOYEE.DEACTIVATED' })).toBe(0);
+  });
+
+  it.each(['unlink', 'update-link', 'legacy-link', 'deactivate', 'replace-roles', 'remove-role'] as const)('given a manager has reports but no pending tasks, when applying account mutation %s, then preserve its identity and approval eligibility', async action => {
+    await dependOnApprover('employee');
+    await records('users').updateOne({ _id: ids.approver }, { $set: { roleIds: [ids.role, ids.staffRole] } });
+    const result = action === 'unlink'
+      ? await http.delete(`/api/users/${ids.approver}/employee`).auth(adminToken, { type: 'bearer' })
+      : action === 'remove-role'
+        ? await http.delete(`/api/users/${ids.approver}/roles`).auth(adminToken, { type: 'bearer' }).send({ roleIds: [ids.role.toString()] })
+        : await http.patch(`/api/users/${ids.approver}${action === 'legacy-link' ? '/employee' : ''}`).auth(adminToken, { type: 'bearer' }).send(
+          action === 'deactivate' ? { isActive: false }
+            : action === 'replace-roles' ? { roleIds: [ids.staffRole.toString()] }
+              : { employeeId: ids.employeeB.toString() },
+        );
+    expect(result.status).toBe(409);
+    expect(result.body.code).toBe('EMPLOYEE_HAS_MANAGEMENT_REFERENCES');
+    expect(await records('users').findOne({ _id: ids.approver })).toMatchObject({ employeeId: ids.employeeA, isActive: true, roleIds: [ids.role, ids.staffRole] });
+  });
+
+  it.each(['permissions', 'status'] as const)('given a role is the sole approval authority for a unit manager, when changing its %s, then roll back the role change', async action => {
+    await dependOnApprover('department');
+    const result = await http.patch(`/api/roles/${ids.role}`).auth(adminToken, { type: 'bearer' }).send(action === 'status' ? { isActive: false } : { permissionKeys: [] });
+    expect(result.status).toBe(409);
+    expect(result.body.code).toBe('EMPLOYEE_HAS_MANAGEMENT_REFERENCES');
+    expect(await records('roles').findOne({ _id: ids.role })).toMatchObject({ isActive: true, permissionKeys: ['APPROVALS.HANDLE'] });
+  });
+
+  it('given a manager keeps an alternative active approval role, when removing another approval role, then allow the change without breaking the hierarchy', async () => {
+    await dependOnApprover('employee');
+    const alternative = new Types.ObjectId();
+    await records('roles').insertOne({ _id: alternative, key: 'ALTERNATIVE_APPROVER', name: 'Alternative approver', permissionKeys: ['APPROVALS.HANDLE'], isActive: true });
+    await records('users').updateOne({ _id: ids.approver }, { $set: { roleIds: [ids.role, alternative] } });
+    expect((await http.delete(`/api/users/${ids.approver}/roles`).auth(adminToken, { type: 'bearer' }).send({ roleIds: [ids.role.toString()] })).status).toBe(200);
+    expect((await records('users').findOne({ _id: ids.approver }))?.roleIds).toEqual([alternative]);
+    expect((await http.patch(`/api/employees/${ids.ownerEmployee}`).auth(adminToken, { type: 'bearer' }).send({ phone: '0901234567' })).status).toBe(200);
+  });
+
+  it('given management references have been transferred, when deactivating the former manager, then allow offboarding and resolve the replacement', async () => {
+    await dependOnApprover('employee');
+    await records('departments').updateOne({ _id: ids.department }, { $set: { unitType: 'COMPANY', managerEmployeeId: ids.employeeA } });
+    expect((await http.patch(`/api/employees/${ids.ownerEmployee}`).auth(adminToken, { type: 'bearer' }).send({ managerId: ids.employeeC.toString() })).status).toBe(200);
+    expect((await http.patch(`/api/departments/${ids.department}`).auth(adminToken, { type: 'bearer' }).send({ managerEmployeeId: ids.employeeC.toString() })).status).toBe(200);
+    expect((await http.patch(`/api/employees/${ids.employeeA}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false })).status).toBe(200);
+    const owner = (await records('employees').findOne({ _id: ids.ownerEmployee }))!;
+    const candidates = await app.get(AssigneeResolverService).resolveCandidates({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner', managerEmployeeId: owner.managerId } } as never, { type: 'REQUESTER_DIRECT_MANAGER' });
+    expect(candidates.map(candidate => candidate.userId.toString())).toEqual([ids.other.toString()]);
+  });
+
+  it.each(['employee', 'department'] as const)('given concurrent %s manager assignment and account deactivation, when both complete, then never retain a reference to an inactive approver', async kind => {
+    await records('approval_tasks').deleteMany({});
+    await records('departments').updateOne({ _id: ids.department }, { $set: { unitType: 'COMPANY' } });
+    const assign = kind === 'employee'
+      ? http.patch(`/api/employees/${ids.ownerEmployee}`).auth(adminToken, { type: 'bearer' }).send({ managerId: ids.employeeA.toString() })
+      : http.patch(`/api/departments/${ids.department}`).auth(adminToken, { type: 'bearer' }).send({ managerEmployeeId: ids.employeeA.toString() });
+    const deactivate = http.patch(`/api/users/${ids.approver}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false });
+    const results = await Promise.all([assign, deactivate]);
+    const referenced = kind === 'employee'
+      ? await records('employees').findOne({ _id: ids.ownerEmployee, managerId: ids.employeeA })
+      : await records('departments').findOne({ _id: ids.department, managerEmployeeId: ids.employeeA });
+    const account = await records('users').findOne({ _id: ids.approver });
+    expect(Boolean(referenced) && account?.isActive === false).toBe(false);
+    expect(results.filter(result => result.status === 200)).toHaveLength(1);
+    expect(results.every(result => [200, 400, 409].includes(result.status))).toBe(true);
+  });
+
+  it.each([true, false])('given notification sender full employee scope=%s, when sending to the default audience, then derive the audience from permissions rather than the role key', async full => {
+    await records('roles').updateOne({ _id: ids.role }, { $set: {
+      key: full ? 'CUSTOM_HR' : 'DIRECTOR',
+      permissionKeys: ['APPROVALS.HANDLE', 'NOTIFICATION.CREATE', ...(full ? ['EMPLOYEE.VIEW_ALL'] : [])],
+    } });
+    await records('departments').updateOne({ _id: ids.department }, { $set: { managerEmployeeId: ids.employeeA } });
+    const result = await http.post('/api/notifications').auth(approverToken, { type: 'bearer' }).send({ title: 'Review scope', description: 'Isolated test only', dedupeKey: 'permission-scope' });
+    expect(result.status).toBe(201);
+    expect(result.body.data.targetType).toBe(full ? 'BROADCAST' : 'PERSONAL');
+    const notifications = await records('notifications').find({ title: 'Review scope' }).toArray();
+    if (full) {
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0].targetType).toBe('BROADCAST');
+    } else {
+      expect(notifications.map(item => item.recipientUserId.toString()).sort()).toEqual([ids.owner, ids.other].map(id => id.toString()).sort());
+      expect(notifications.every(item => item.targetType === 'PERSONAL')).toBe(true);
+    }
+  });
+
   it('given simultaneous assignment and offboarding, when both transactions finish, then never leave a pending task on an inactive employee', async () => {
     await records('approval_tasks').deleteMany({});
     const resolver = app.get(AssigneeResolverService);

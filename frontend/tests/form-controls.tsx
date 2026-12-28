@@ -248,13 +248,54 @@ async function numericTypography() {
   }
 }
 
+async function dateTimeValidation() {
+  for (const mode of ['edit', 'preview'] as const) {
+    for (const oldValue of [undefined, '2026-12-25T09:00']) {
+      const renderer = createRef<DynamicFormRendererHandle>()
+      const field: FormField = { key: 'meeting', label: 'Ngày và giờ', type: 'DATETIME', required: Boolean(oldValue), order: 1 }
+      await act(async () => root.render(<div key={`${mode}-${oldValue}`}><DynamicFormRenderer ref={renderer} mode={mode} formDefinition={definition([field])} initialValues={oldValue ? { meeting: oldValue } : {}} /><button id="datetime-blur" type="button">Lưu</button></div>))
+      const input = document.querySelector<HTMLInputElement>('.date-time-picker-text')!
+      for (const invalid of ['31/02/2026 09:00', '27/12/2026 25:00', '27/12/2026 09:']) {
+        await enter(input, invalid)
+        check(input.value === invalid, `${mode}: preserve incomplete date/time drafts while typing`)
+        await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+        await settle()
+        for (const validationMode of ['draft', 'submit'] as const) {
+          let valid = true
+          await act(async () => { valid = renderer.current!.validate({ mode: validationMode, focus: false }).valid })
+          check(!valid, `${mode}/${validationMode}: reject invalid typed date/time even when an older stored value is valid`)
+        }
+        check(document.querySelectorAll('[role="alert"]').length === 1, `${mode}: show a single validation message for the date/time field`)
+      }
+      await enter(input, '27/12/2026 09:30')
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      await settle()
+      check(renderer.current!.getValues().meeting === '2026-12-27T09:30', `${mode}: save the corrected date/time rather than its previous value`)
+      let valid = false
+      await act(async () => { valid = renderer.current!.validate({ focus: false }).valid })
+      check(valid && input.getAttribute('aria-invalid') === 'false', `${mode}: clear input validation after a valid correction`)
+      await enter(input, '31/02/2026 09:00')
+      await act(async () => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.getElementById('datetime-blur') })))
+      await settle()
+      await act(async () => { valid = renderer.current!.validate({ mode: 'draft', focus: false }).valid })
+      check(!valid, `${mode}: blur must also block saving an invalid draft`)
+      await enter(input, '')
+      await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      await settle()
+      await act(async () => { valid = renderer.current!.validate({ mode: 'draft', focus: false }).valid })
+      check(valid && renderer.current!.getValues().meeting === undefined, `${mode}: clearing a field removes stale input errors and its value`)
+    }
+  }
+}
+
 async function run() {
   await numbers()
   await formulas()
   await historyTable()
   await popups()
+  await dateTimeValidation()
   await numericTypography()
   result.dataset.result = 'passed'
-  result.textContent = JSON.stringify({ viewport: innerWidth, numericDraftAndSavedValues: true, formulaWrapAndCalculation: true, historyTableEdges: true, tablePortalsEditAndPreview: true, numericTypographyAndFormatting: true })
+  result.textContent = JSON.stringify({ viewport: innerWidth, numericDraftAndSavedValues: true, formulaWrapAndCalculation: true, historyTableEdges: true, tablePortalsEditAndPreview: true, dateTimeDraftAndSubmitValidation: true, numericTypographyAndFormatting: true })
 }
 void run().catch((error: unknown) => { result.dataset.result = 'failed'; result.textContent = String(error) })

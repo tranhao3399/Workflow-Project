@@ -44,6 +44,7 @@ import { Request } from '../requests/schemas/request.schema.js';
 import { EmployeeCodeService } from './employee-code.service.js';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { requireNoPendingEmployeeApprovals } from '../common/authorization/approval-work-guard.js';
+import { requireNoManagementReferences } from '../common/authorization/management-reference.guard.js';
 
 @Injectable()
 export class EmployeesService {
@@ -336,7 +337,7 @@ export class EmployeesService {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const employeeCode = await this.employeeCodes.allocateNext();
-        const employee = await withSerializedTransaction(this.connection, 'POSITION_REFERENCES', async (session) => {
+        const employee = await withSerializedTransaction(this.connection, ['POSITION_REFERENCES', ...(input.managerId ? ['APPROVAL_ELIGIBILITY'] : [])], async (session) => {
           await this.ensureManagerIsValid(input.managerId, undefined, session);
           const references = {
             ...(await this.resolveReferences(input.departmentId, input.positionId, session)),
@@ -403,7 +404,7 @@ export class EmployeesService {
     await this.ensureEmployeeAccess(request.user!.id, id);
     const work = (session?: ClientSession) => this.updateInTransaction(request, id, input, session);
     const locks = [
-      ...(input.isActive !== undefined ? ['APPROVAL_ELIGIBILITY'] : []),
+      ...(input.isActive !== undefined || input.managerId !== undefined ? ['APPROVAL_ELIGIBILITY'] : []),
       ...(input.managerId !== undefined ? ['EMPLOYEE_HIERARCHY'] : []),
       ...(input.departmentId !== undefined || input.positionId !== undefined ? ['POSITION_REFERENCES'] : []),
     ];
@@ -423,6 +424,9 @@ export class EmployeesService {
     if (!employee) throw new NotFoundException('Không tìm thấy nhân viên.');
     if (input.isActive === false && this.approvalTasks && this.userModel) {
       await requireNoPendingEmployeeApprovals(this.approvalTasks, this.userModel, employee._id, session);
+    }
+    if (input.isActive === false && employee.isActive !== false) {
+      await requireNoManagementReferences(this.employeeModel, this.departmentModel, employee._id, session);
     }
     if (input.departmentId === null || input.positionId === null) {
       throw new BadRequestException(

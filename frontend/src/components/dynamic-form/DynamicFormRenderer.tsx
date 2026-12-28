@@ -187,7 +187,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
       const [root, rowIndex, columnKey] = fieldKey.split('.')
       const field = fields.find((item) => item.key === root)
       if (!field || visibility.get(root) === false) return []
-      if (field.type !== 'DATE' && field.type !== 'TABLE') return []
+      if (field.type !== 'DATE' && field.type !== 'DATETIME' && field.type !== 'TABLE') return []
       if (field.type === 'TABLE' && (!tableRows(displayValues[root])[Number(rowIndex)] || !field.tableConfig?.columns.some((column) => column.key === columnKey && column.type === 'DATE'))) return []
       return [{ fieldKey, code: 'DATE_INPUT_INVALID', message }]
     })
@@ -523,7 +523,7 @@ function EditableField({
     return <DatePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} placeholder={effectivePlaceholder} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue); onBlur() }} onBlur={onBlur} onInputError={(message) => onInputError('', message)} />
   }
   if (field.type === 'DATETIME') {
-    return <DateTimePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} />
+    return <DateTimePicker value={stringValue(value) || undefined} minDate={minDate} maxDate={maxDate} placeholder={effectivePlaceholder} ariaLabel={field.label} ariaDescribedBy={errorId} ariaInvalid={Boolean(errorId)} disabled={locked} onChange={(nextValue) => { if (!locked) onChange(nextValue) }} onBlur={onBlur} onInputError={(message) => onInputError('', message)} />
   }
   if (field.type === 'SELECT') {
     return <FilterSelect menuPortal menuPlacement="auto" ariaLabel={field.label} value={stringValue(value)} placeholder={effectivePlaceholder || 'Chọn một giá trị'} options={activeFieldOptions(field)} disabled={locked} invalid={Boolean(errorId)} onChange={(nextValue) => { if (!locked) onChange(nextValue || undefined); onBlur() }} onBlur={onBlur} />

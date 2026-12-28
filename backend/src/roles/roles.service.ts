@@ -3,6 +3,9 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Model, Types, type ClientSession, type Connection } from 'mongoose';
 import { queryWithSession, withSerializedTransaction } from '../common/database/serialized-transaction.js';
 import { requireNoPendingApprovals } from '../common/authorization/approval-work-guard.js';
+import { requireNoManagementReferences } from '../common/authorization/management-reference.guard.js';
+import { Employee } from '../employees/schemas/employee.schema.js';
+import { Department } from '../departments/schemas/department.schema.js';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
@@ -84,6 +87,8 @@ export class RolesService implements OnModuleInit {
     private readonly audit: AuditLogService,
     @Optional() @InjectModel(ApprovalTask.name) private readonly tasks?: Model<ApprovalTask>,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @Optional() @InjectModel(Employee.name) private readonly employees?: Model<Employee>,
+    @Optional() @InjectModel(Department.name) private readonly departments?: Model<Department>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -252,12 +257,17 @@ export class RolesService implements OnModuleInit {
 
     if (current.isActive && current.permissionKeys.includes(APPROVAL_HANDLE_PERMISSION)
       && (!nextIsActive || !nextPermissionKeys.includes(APPROVAL_HANDLE_PERMISSION)) && this.tasks) {
-      const affected = await queryWithSession(this.users.find({ roleIds: current._id }), session).select({ _id: 1, roleIds: 1 }).lean().exec();
+      const affected = await queryWithSession(this.users.find({ roleIds: current._id }), session).select({ _id: 1, roleIds: 1, employeeId: 1 }).lean().exec();
       for (const user of affected) {
         const alternative = await queryWithSession(this.model.exists({
           _id: { $in: user.roleIds, $ne: current._id }, isActive: true, permissionKeys: APPROVAL_HANDLE_PERMISSION,
         }), session).exec();
-        if (!alternative) await requireNoPendingApprovals(this.tasks, user._id, session);
+        if (!alternative) {
+          await requireNoPendingApprovals(this.tasks, user._id, session);
+          if (user.employeeId && this.employees && this.departments) {
+            await requireNoManagementReferences(this.employees, this.departments, user.employeeId, session);
+          }
+        }
       }
     }
 

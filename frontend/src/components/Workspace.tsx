@@ -1177,9 +1177,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     }
     if (activePage === 'approval-inbox') return <ApprovalInboxPage onOpenRequest={openApprovalRequest} />
     if (activePage === 'request-monitoring') return <RequestMonitoringPage onOpenRequest={openMonitoringRequest} />
-    const isSystemAdmin = user.role === 'ADMIN' || Boolean(user.roles?.includes('ADMIN'))
-    const hasFullNotificationScope =
-      isSystemAdmin || user.role === 'DIRECTOR' || Boolean(user.roles?.includes('DIRECTOR'))
+    const hasFullNotificationScope = hasPermission(permissionKeys, 'EMPLOYEE.VIEW_ALL')
     if (activePage === 'notifications') return <NotificationCenterPage canCreate={hasPermission(permissionKeys, 'NOTIFICATION.CREATE')} hasFullRecipientScope={hasFullNotificationScope} onOpenNotification={openNotificationTarget} onNotify={notify} />
     if (activePage === 'new-request') {
       const composeFormId = selectedComposeFormId ?? new URLSearchParams(window.location.search).get('composeFormId') ?? undefined

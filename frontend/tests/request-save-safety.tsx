@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { RequestDetailPage } from '../src/components/requests/RequestDetailPage'
 import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/components/dynamic-form'
 import { NotificationCenterPage } from '../src/components/notifications/NotificationCenterPage'
+import { Workspace } from '../src/components/Workspace'
+import { AnimateUIProvider } from '@animate-ui/react/provider'
 import { TopBar } from '../src/components/ui/TopBar'
 import { resolveNotificationTarget } from '../src/utils/notification-target'
 import type { AuthUser } from '../src/types/auth'
@@ -58,6 +60,9 @@ window.addEventListener('workflow:unsaved-change', (event) => { dirty = (event a
 window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   const path = url.pathname.replace(/^\/api/, '')
+  if (path === '/workspace-modules/me') return Response.json([])
+  if (path === '/dashboard') return response({ activeView: 'MY_WORK', availableViews: [], metrics: [], recentRequests: [], approvalQueue: [], quickForms: [] })
+  if (path === '/notifications/recipients') return response([])
   if (path === '/notifications') {
     const rows = notificationRows.filter((row) => !url.searchParams.has('isRead') || row.isRead === (url.searchParams.get('isRead') === 'true'))
     return Response.json({ data: rows, pagination: { total: rows.length, page: 1, limit: Number(url.searchParams.get('limit') ?? 10), totalPages: rows.length ? 1 : 0 } })
@@ -510,6 +515,21 @@ async function run() {
   check(!document.querySelector('.request-comment-list'), 'A notification never bypasses request permission errors')
   denyRequest = false
   results.push({ scenario: 'comment-notification-bell-center-versioned-read-deep-link-and-permission-denial', passed: true })
+  for (const scopeCase of [
+    { name: 'custom-role-with-full-scope', role: 'EMPLOYEE' as const, full: true },
+    { name: 'director-with-restricted-scope', role: 'DIRECTOR' as const, full: false },
+    { name: 'manager-with-restricted-scope', role: 'MANAGER' as const, full: false },
+  ]) {
+    window.history.replaceState(null, '', '/notifications')
+    const user: AuthUser = { ...authUser, role: scopeCase.role, permissionKeys: ['NOTIFICATION.CREATE', ...(scopeCase.full ? ['EMPLOYEE.VIEW_ALL'] : [])] }
+    await act(async () => root.render(<AnimateUIProvider reducedMotion="user"><Workspace key={scopeCase.name} user={user} isLoggingOut={false} onLogout={async () => {}} onCurrentUserUpdated={noop} onPasswordChanged={noop} /></AnimateUIProvider>))
+    await waitFor(() => Boolean([...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Tạo thông báo')))
+    await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Tạo thông báo')!.click())
+    await waitFor(() => Boolean(document.querySelector('.notification-scope-card strong')))
+    check(document.querySelector('.notification-scope-card strong')!.textContent === (scopeCase.full ? 'Tất cả người dùng' : 'Tất cả nhân sự của tôi'), `${scopeCase.name}: notification scope must follow permissions instead of role names`)
+    await act(async () => root.render(<div />))
+  }
+  results.push({ scenario: 'notification-scope-uses-effective-permissions-in-workspace', passed: true })
   await showProgressStatus(innerWidth <= 600 ? 'REVISION_REQUESTED' : 'REJECTED')
   window.scrollTo(0, 0)
   const target = document.getElementById('result')!
