@@ -102,7 +102,8 @@ describe('Resubmission notification orchestration with the real workflow runtime
         expect(event.link).toContain(`taskId=${event.resource!.id}`);
       } else if (event.type === 'REVISION') {
         expect(event).toMatchObject({ title: 'Phiếu đã được gửi lại', resource: { type: 'REQUEST' }, data: { action: 'RESUBMITTED', revisionRound: 1 } });
-        expect(event.message).not.toContain('Cần phê duyệt');
+        expect(event.message).toContain('Phiếu đang chờ xử lý tại bước Bước xử lý tiếp theo.');
+        expect(event.message).toContain('không cần phê duyệt ở lượt này');
         expect(event.link).not.toContain('taskId');
       } else {
         expect(event).toMatchObject({ type: 'APPROVAL', title: 'Bạn có phiếu cần phê duyệt', resource: { type: 'APPROVAL_TASK' } });

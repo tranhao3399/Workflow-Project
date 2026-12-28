@@ -55,6 +55,7 @@ import { RequestNumberService } from './request-number.service.js';
 import { RequestQueryService } from './request-query.service.js';
 import { RequestSnapshotFactory } from './request-snapshot.factory.js';
 import { hasRevisionRoutingChanged } from './revision-routing.helper.js';
+import { findWorkflowSnapshotStep } from './workflow-snapshot-step.helper.js';
 import type { StoredRequest } from './request.types.js';
 import {
   Request,
@@ -686,12 +687,18 @@ export class RequestsService {
       for (const task of assignedTasks) revisionActors.delete(task.assigneeUserId.toString());
       const requesterName = request.requesterSnapshot?.fullName?.trim();
       const requestSummary = formatRequestNotificationSummary(request.title, request.requestNo);
+      const currentApprovalName = runtimeResult.state === 'AWAITING_APPROVAL'
+        ? findWorkflowSnapshotStep(request.workflowSnapshot, notificationStepKey)?.name
+        : undefined;
+      const revisionUpdate = currentApprovalName
+        ? ` Phiếu đang chờ xử lý tại bước ${currentApprovalName}. Bạn nhận thông báo để theo dõi, không cần phê duyệt ở lượt này.`
+        : ' Bạn nhận thông báo để theo dõi kết quả.';
       for (const recipientUserId of revisionActors) {
         await this.notifications.createPersonal({
           recipientUserId,
           type: 'REVISION',
           title: 'Phiếu đã được gửi lại',
-          message: `${requesterName ? `${requesterName} vừa gửi lại ` : ''}${requestSummary} sau khi bổ sung thông tin.`,
+          message: `${requesterName ? `${requesterName} vừa gửi lại ` : ''}${requestSummary} sau khi bổ sung thông tin.${revisionUpdate}`,
           link: `/requests/${request._id.toString()}`,
           resource: { type: 'REQUEST', id: request._id },
           createdByUserId: userId,
