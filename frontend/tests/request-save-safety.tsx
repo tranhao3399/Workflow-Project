@@ -22,6 +22,12 @@ let commentAccess = true
 let detailOverride: Partial<RequestRecord> = {}
 let historyOverride: ApprovalHistory[] | undefined
 let composeSnapshotOverride: FormDefinitionSnapshot | undefined
+let submissionDateCase: 'local' | 'server' | 'draft-midnight' | 'revision-date' | undefined
+let submissionAttempts: Array<Record<string, unknown>> = []
+const inactiveRequestActions = {
+  canEdit: false, canSubmit: false, canResubmit: false, canApprove: false, canReject: false,
+  canRequestRevision: false, canDelete: false, canComment: false, canRecreate: false,
+}
 const snapshot = { id: 'review-form', code: 'REVIEW', name: 'Review form', version: 1, settings: {}, fields: [{ key: 'reason', label: 'Review reason', type: 'TEXT', required: false, order: 1 }] }
 const record = () => ({
   id, requestNo: 'REVIEW-000001', title: 'Review save', status: scenario === 'revision' ? 'REVISION_REQUESTED' : 'DRAFT',
@@ -88,11 +94,35 @@ window.fetch = async (input, options) => {
     return response(decisionTask)
   }
   if (path.startsWith('/approvals/tasks/')) return response({ message: 'Không thể truy cập tác vụ.' }, taskReadStatus)
-  if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: composeSnapshotOverride ?? snapshot, formData: { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
+  if (path === '/requests/compose/review-form') return response({ defaultTitle: 'Review save', formSnapshot: composeSnapshotOverride ?? snapshot, formData: submissionDateCase ? record().formData : { reason: 'Initial' }, requesterSnapshot: record().requesterSnapshot, systemAutoFillValues: {} })
   if (path === `/requests/${id}/history`) return response(historyOverride ?? (reviewComments ? history : []))
   if (path === `/requests/${id}/comments` && options?.method === 'POST') {
     sentComment = JSON.parse(String(options.body)).comment
     return response({ ...history[1], _id: 'comment-new', sequenceNo: 5, comment: sentComment })
+  }
+  if (submissionDateCase && path === '/requests' && options?.method === 'POST') {
+    const payload = JSON.parse(String(options.body))
+    submissionAttempts.push(payload)
+    if (submissionDateCase === 'server' && !payload.formData.evidence) {
+      const issue = { fieldKey: 'evidence', code: 'REQUIRED', message: 'Bằng chứng là bắt buộc.' }
+      return response({ message: issue.message, field: issue.fieldKey, errors: [issue],
+        details: { submissionDatePreviewAt: '2026-12-28T17:00:00.000Z' } }, 400)
+    }
+    return response({ ...record(), ...payload })
+  }
+  if (submissionDateCase && path === `/requests/${id}` && options?.method === 'PATCH') {
+    detailOverride = { ...detailOverride, ...JSON.parse(String(options.body)) }
+    return response(record())
+  }
+  if (submissionDateCase && path === `/requests/${id}/submit`) {
+    submissionAttempts.push({ formData: record().formData })
+    if (!('evidence' in record().formData)) {
+      const issue = { fieldKey: 'evidence', code: 'REQUIRED', message: 'Bằng chứng là bắt buộc.' }
+      return response({ message: issue.message, field: issue.fieldKey, errors: [issue],
+        details: { submissionDatePreviewAt: '2026-12-28T17:00:00.000Z' } }, 400)
+    }
+    detailOverride = { ...detailOverride, status: 'IN_PROGRESS', availableActions: inactiveRequestActions }
+    return response(record())
   }
   if ((path === `/requests/${id}` && options?.method === 'PATCH') || (path === '/requests' && options?.method === 'POST')) {
     sent = JSON.parse(String(options?.body))
@@ -134,7 +164,7 @@ async function run() {
   for (const status of ['DRAFT', 'REVISION_REQUESTED', 'IN_PROGRESS', 'APPROVED', 'REJECTED', 'CANCELLED', 'VOIDED'] as RequestStatus[]) {
     const editable = status === 'DRAFT' || status === 'REVISION_REQUESTED'
     scenario = status === 'REVISION_REQUESTED' ? 'revision' : 'draft'
-    detailOverride = { status, formSnapshot: dividerSnapshot, formData: { control: 'hide', amount: 10 }, availableActions: { canEdit: editable, canDelete: false, canSubmit: false, canComment: false } }
+    detailOverride = { status, formSnapshot: dividerSnapshot, formData: { control: 'hide', amount: 10 }, availableActions: { ...inactiveRequestActions, canEdit: editable } }
     await act(async () => root.render(<RequestDetailPage key={`divider-${status}`} requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
     await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
     const first = document.querySelector<HTMLElement>('[data-dynamic-field="first"]')!
@@ -155,13 +185,13 @@ async function run() {
     results.push({ scenario: 'request-section-dividers', status, editable, passed: true })
   }
   for (const viewContext of ['approver', 'monitoring'] as const) {
-    detailOverride = { status: 'IN_PROGRESS', formSnapshot: dividerSnapshot, formData: { control: 'hide' }, availableActions: { canEdit: false, canDelete: false, canSubmit: false, canComment: false } }
+    detailOverride = { status: 'IN_PROGRESS', formSnapshot: dividerSnapshot, formData: { control: 'hide' }, availableActions: inactiveRequestActions }
     await act(async () => root.render(<RequestDetailPage key={`divider-${viewContext}`} requestId={id} currentUserId={actor} viewContext={viewContext} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
     await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="first"]')))
     check(getComputedStyle(document.querySelector('.request-sheet-header')!).borderBottomWidth === '0px' && [...document.querySelectorAll('.dynamic-form-section')].every(element => getComputedStyle(element).borderTopWidth === '1px'), 'Approval and monitoring views must use the same divider rule')
     results.push({ scenario: 'uniform-section-dividers', viewContext, passed: true })
   }
-  detailOverride = { status: 'APPROVED', availableActions: { canEdit: false, canDelete: false, canSubmit: false, canComment: false } }
+  detailOverride = { status: 'APPROVED', availableActions: inactiveRequestActions }
   await act(async () => root.render(<RequestDetailPage key="divider-no-sections" requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('[data-dynamic-field="reason"]')))
   check(!document.querySelector('.form-section-heading') && getComputedStyle(document.querySelector('.request-sheet-header')!).borderBottomWidth === '0px', 'Requests without sections must not have an automatic divider or heading')
@@ -177,7 +207,7 @@ async function run() {
   results.push({ scenario: 'compose-section-divider-after-title', passed: true })
   composeSnapshotOverride = undefined
   decisionTaskEnabled = true
-  detailOverride = { status: 'IN_PROGRESS', currentApprovalTaskId: 'decision-task', availableActions: { canEdit: false, canSubmit: false, canDelete: false, canComment: false, canApprove: true, canReject: true, canRequestRevision: true } }
+  detailOverride = { status: 'IN_PROGRESS', currentApprovalTaskId: 'decision-task', availableActions: { ...inactiveRequestActions, canApprove: true, canReject: true, canRequestRevision: true } }
   await act(async () => root.render(<RequestDetailPage key="decision-dialogs" requestId={id} currentUserId={actor} viewContext="approver" onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('.request-header-actions .primary-button')))
   for (const action of ['approve', 'reject', 'revision'] as const) {
@@ -254,6 +284,72 @@ async function run() {
     else check(!dirty, 'A successful save must clear the dirty flag for the saved values')
     results.push({ scenario, lockedDuringSave: true, submittedValue: sent?.formData.reason, dirtyAfterCompletion: dirty })
   }
+
+  const conditionalSnapshot: FormDefinitionSnapshot = { ...snapshot, fields: [
+    { key: 'reason', label: 'Review reason', type: 'TEXT', required: false, order: 1 },
+    { key: 'official', label: 'Ngày gửi', type: 'DATE', required: true, order: 2,
+      autoFill: { source: 'REQUEST_SUBMISSION_DATE', readOnly: true } },
+    { key: 'old_evidence', label: 'Bằng chứng ngày trước', type: 'TEXT', required: false, order: 3,
+      visibilityCondition: { fieldKey: 'official', operator: 'EQUALS', value: '2026-12-28' } },
+    { key: 'evidence', label: 'Bằng chứng', type: 'TEXT', required: true, order: 4,
+      visibilityCondition: { fieldKey: 'official', operator: 'EQUALS', value: '2026-12-29' } },
+  ] }
+  const evidence = () => document.querySelector<HTMLInputElement>('[data-dynamic-field="evidence"] input')
+  const submitButton = () => [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .find((button) => button.textContent?.trim() === 'Gửi phiếu')!
+  const actualNow = Date.now
+  try {
+    for (const dateCase of ['local', 'server', 'draft-midnight'] as const) {
+      const existingDraft = dateCase === 'draft-midnight'
+      scenario = 'draft'
+      submissionDateCase = dateCase
+      submissionAttempts = []
+      navigation = undefined
+      composeSnapshotOverride = conditionalSnapshot
+      detailOverride = { formSnapshot: conditionalSnapshot, formData: { reason: 'Initial', official: '2026-12-28' } }
+      Date.now = () => Date.parse(dateCase === 'local' ? '2026-12-28T17:00:00Z' : '2026-12-28T16:59:59Z')
+      await act(async () => root.render(<RequestDetailPage key={dateCase} composeFormId={existingDraft ? undefined : 'review-form'} requestId={existingDraft ? id : undefined} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={(target) => { navigation = target }} onNotify={noop} />))
+      await waitFor(() => Boolean(field()))
+      check(!evidence() && Boolean(document.querySelector('[data-dynamic-field="old_evidence"]')), 'Visibility in the untouched draft follows its stored date')
+      await edit('Keep existing input')
+      await act(async () => submitButton().click())
+      await waitFor(() => Boolean(evidence()))
+      await settle()
+      check(document.activeElement === evidence(), `${dateCase}: focus the revealed field`)
+      check(!document.querySelector('[data-dynamic-field="old_evidence"]'), 'Fields for the previous date must be hidden')
+      check(document.querySelector('[data-dynamic-field="evidence"] [role="alert"]')?.textContent?.includes('bắt buộc'), 'Show required validation on the revealed field')
+      check(field().value === 'Keep existing input' && !navigation, 'Validation preserves edits and keeps the user in the form')
+      check(submissionAttempts.length === (dateCase === 'local' ? 0 : 1), 'Only the midnight race reaches the API before the field is filled')
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(evidence(), 'Receipt')
+        evidence()!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => submitButton().click())
+      await waitFor(() => existingDraft ? record().status === 'IN_PROGRESS' : navigation === id)
+      const saved = submissionAttempts.at(-1)?.formData as Record<string, unknown>
+      check(saved.official === '2026-12-28' && saved.evidence === 'Receipt', 'Retry preserves actual draft data and lets the server set the official date')
+      results.push({ scenario: `first-submission-date-${dateCase}`, passed: true })
+    }
+    submissionDateCase = 'revision-date'
+    detailOverride = {
+      status: 'REVISION_REQUESTED', formSnapshot: conditionalSnapshot, formData: { reason: 'Initial', official: '2026-12-29' },
+      availableActions: { ...inactiveRequestActions, canEdit: true, canResubmit: true, canComment: true },
+    }
+    Date.now = () => Date.parse('2026-12-29T17:00:00Z')
+    await act(async () => root.render(<RequestDetailPage key="revision-date" requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))
+    await waitFor(() => Boolean(evidence()))
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Gửi lại phiếu')!.click())
+    await waitFor(() => document.activeElement === evidence())
+    check(document.querySelector('[data-dynamic-field="evidence"] [role="alert"]'), 'Resubmission validates against the stored first date even on a later day')
+    results.push({ scenario: 'resubmission-keeps-visibility-based-on-first-date', passed: true })
+  } finally {
+    Date.now = actualNow
+    submissionDateCase = undefined
+    composeSnapshotOverride = undefined
+    detailOverride = {}
+  }
+
   reviewComments = true
   scenario = 'revision'
   await act(async () => root.render(<RequestDetailPage key="comments-review" requestId={id} currentUserId={actor} onBack={noop} onDeleted={noop} onOpenRequest={noop} onNotify={noop} />))

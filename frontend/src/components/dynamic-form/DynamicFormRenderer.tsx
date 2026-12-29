@@ -63,7 +63,12 @@ export interface DynamicFormRendererHandle {
   getValues: () => Record<string, unknown>
   getPendingFiles: () => Readonly<Record<string, File>>
   hasPendingFileOperations: () => boolean
-  validate: (options?: { mode?: DynamicFormValidationMode; focus?: boolean; firstSubmission?: boolean }) => DynamicFormValidationResult
+  validate: (options?: {
+    mode?: DynamicFormValidationMode
+    focus?: boolean
+    firstSubmission?: boolean
+    serverPreview?: { at: Date; errors: DynamicFormValidationError[] }
+  }) => DynamicFormValidationResult
   focusFirstError: () => void
 }
 
@@ -75,6 +80,7 @@ export interface DynamicFormRendererProps {
   mode: DynamicFormMode
   requestId?: string
   allowFileDelete?: boolean
+  firstSubmissionPreview?: boolean
   isLoading?: boolean
   loadError?: string
   onRetry?: () => void
@@ -105,6 +111,22 @@ function mergeInputErrors(validation: DynamicFormValidationResult, inputErrors: 
   return { valid: false, errors }
 }
 
+function normalizePendingFiles(fields: readonly FormField[], values: Record<string, unknown>) {
+  const normalized = { ...values }
+  for (const field of fields) {
+    if (field.type !== 'FILE') continue
+    const current = normalized[field.key]
+    if (typeof current === 'string' && current.startsWith(PENDING_FILE_PREFIX)) {
+      normalized[field.key] = '000000000000000000000000'
+    } else if (Array.isArray(current)) {
+      normalized[field.key] = current.map((item) => (
+        typeof item === 'string' && item.startsWith(PENDING_FILE_PREFIX) ? '000000000000000000000000' : item
+      ))
+    }
+  }
+  return normalized
+}
+
 export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, DynamicFormRendererProps>(function DynamicFormRenderer({
   formDefinition,
   formSnapshot,
@@ -113,6 +135,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   mode,
   requestId,
   allowFileDelete = false,
+  firstSubmissionPreview = false,
   isLoading = false,
   loadError,
   onRetry,
@@ -138,7 +161,8 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     )
   }, [initialValues, legacySystemFieldKeys])
   const initialFingerprint = JSON.stringify(sanitizedInitialValues)
-  const sourceKey = `${requestId ?? 'compose'}:${source?.id ?? 'empty'}:${source?.version ?? 0}:${initialFingerprint}`
+  const formKey = `${requestId ?? 'compose'}:${source?.id ?? 'empty'}:${source?.version ?? 0}`
+  const sourceKey = `${formKey}:${initialFingerprint}`
   const seededValues = useMemo(
     () => initialDynamicFormValues(fields, sanitizedInitialValues),
     [fields, sanitizedInitialValues],
@@ -147,6 +171,13 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   const [touchedState, setTouchedState] = useState<TouchedState>(() => ({ sourceKey, fields: {} }))
   const [inputErrorState, setInputErrorState] = useState<{ sourceKey: string; errors: Record<string, string> }>(() => ({ sourceKey, errors: {} }))
   const [pendingFiles, setPendingFiles] = useState<Record<string, File>>({})
+  const [submissionPreview, setSubmissionPreview] = useState<{
+    formKey: string
+    at: Date
+    offsetMs: number
+    errors: DynamicFormValidationError[]
+  } | null>(null)
+  const preview = firstSubmissionPreview && submissionPreview?.formKey === formKey ? submissionPreview : null
   const values = valueState.sourceKey === sourceKey ? valueState.values : seededValues
   const fileOperations = useRef(new Map<symbol, { sourceKey: string; fieldKey: string }>())
   const [operationState, setOperationState] = useState<Array<{ sourceKey: string; fieldKey: string }>>([])
@@ -156,7 +187,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   useLayoutEffect(() => {
     latestValueState.current = { sourceKey, values }
   }, [sourceKey, values])
-  const displayValues = useMemo(() => {
+  const draftValues = useMemo(() => {
     const next = { ...values }
     for (const field of fields) {
       const source = field.autoFill?.source
@@ -165,41 +196,34 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     }
     return evaluateFormCalculations(fields, next)
   }, [fields, systemAutoFillValues, values])
+  const displayValues = useMemo(() => (
+    preview ? evaluateFormCalculations(fields, withFirstSubmissionDate(fields, draftValues, preview.at)) : draftValues
+  ), [draftValues, fields, preview])
   const touched = touchedState.sourceKey === sourceKey ? touchedState.fields : emptyTouched
   const visibility = useMemo(() => dynamicFieldVisibility(fields, displayValues), [displayValues, fields])
-  const normalizedValues = useMemo(() => {
-    const normalized: Record<string, unknown> = { ...displayValues }
-    for (const field of fields) {
-      if (field.type !== 'FILE') continue
-      const current = normalized[field.key]
-      if (typeof current === 'string' && current.startsWith(PENDING_FILE_PREFIX)) {
-        normalized[field.key] = '000000000000000000000000'
-      } else if (Array.isArray(current)) {
-        normalized[field.key] = current.map((item) => (
-          typeof item === 'string' && item.startsWith(PENDING_FILE_PREFIX)
-            ? '000000000000000000000000'
-            : item
-        ))
-      }
-    }
-    return normalized
-  }, [displayValues, fields])
   const inputErrors = useMemo<DynamicFormValidationError[]>(() => {
     if (inputErrorState.sourceKey !== sourceKey || mode === 'readonly') return []
     return Object.entries(inputErrorState.errors).flatMap(([fieldKey, message]) => {
       const [root, rowIndex, columnKey] = fieldKey.split('.')
       const field = fields.find((item) => item.key === root)
-      if (!field || visibility.get(root) === false) return []
+      if (!field) return []
       if (field.type !== 'DATE' && field.type !== 'DATETIME' && field.type !== 'TABLE') return []
-      if (field.type === 'TABLE' && (!tableRows(displayValues[root])[Number(rowIndex)] || !field.tableConfig?.columns.some((column) => column.key === columnKey && column.type === 'DATE'))) return []
+      if (field.type === 'TABLE' && (!tableRows(draftValues[root])[Number(rowIndex)] || !field.tableConfig?.columns.some((column) => column.key === columnKey && column.type === 'DATE'))) return []
       return [{ fieldKey, code: 'DATE_INPUT_INVALID', message }]
     })
-  }, [displayValues, fields, inputErrorState, mode, sourceKey, visibility])
-  const validation = useMemo(() => mergeInputErrors(validateDynamicFormData(fields, normalizedValues), inputErrors), [fields, inputErrors, normalizedValues])
-  const draftValidation = useMemo(
-    () => mergeInputErrors(validateDynamicFormData(fields, normalizedValues, { mode: 'draft' }), inputErrors),
-    [fields, inputErrors, normalizedValues],
-  )
+  }, [draftValues, fields, inputErrorState, mode, sourceKey])
+  const validateValues = useCallback((
+    values: Record<string, unknown>,
+    visibility: ReadonlyMap<string, boolean>,
+    mode: DynamicFormValidationMode,
+  ) => mergeInputErrors(
+    validateDynamicFormData(fields, normalizePendingFiles(fields, values), { mode }),
+    inputErrors.filter((error) => visibility.get(rootFieldKey(error.fieldKey)) !== false),
+  ), [fields, inputErrors])
+  const validation = useMemo(() => mergeInputErrors(
+    validateValues(displayValues, visibility, 'submit'),
+    preview?.errors.filter((error) => visibility.get(rootFieldKey(error.fieldKey)) !== false) ?? [],
+  ), [displayValues, preview, validateValues, visibility])
   const interactive = mode !== 'readonly'
 
   useEffect(() => {
@@ -232,6 +256,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     const nextState = { sourceKey, values: recalculated }
     latestValueState.current = nextState
     setValueState(nextState)
+    if (preview?.errors.length) setSubmissionPreview({ ...preview, errors: [] })
     onChange?.(recalculated)
   }
 
@@ -274,8 +299,8 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     })
   }
 
-  const focusError = useCallback((result: DynamicFormValidationResult) => {
-    const firstVisibleError = result.errors.find((error) => visibility.get(rootFieldKey(error.fieldKey)) !== false)
+  const focusError = useCallback((result: DynamicFormValidationResult, currentVisibility = visibility) => {
+    const firstVisibleError = result.errors.find((error) => currentVisibility.get(rootFieldKey(error.fieldKey)) !== false)
     if (!firstVisibleError) return
     window.requestAnimationFrame(() => {
       const field = document.querySelector<HTMLElement>(`[data-dynamic-field="${rootFieldKey(firstVisibleError.fieldKey)}"]`)
@@ -290,20 +315,29 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
     hasPendingFileOperations: () => [...fileOperations.current.values()].some((operation) => operation.sourceKey === sourceKey),
     validate: (options) => {
       const pending = [...fileOperations.current.values()].find((operation) => operation.sourceKey === sourceKey)
-      if (pending) {
+      if (pending && !options?.serverPreview) {
         const result = { valid: false, errors: [{ fieldKey: pending.fieldKey, code: 'FILE_OPERATION_PENDING', message: 'Vui lòng chờ tải lên hoặc xóa tệp hoàn tất trước khi lưu/gửi phiếu.' }] }
         if (options?.focus !== false) focusError(result)
         return result
       }
-      // Preview the next date only for validation. The API sets the official value.
-      const firstSubmission = options?.firstSubmission === true && options.mode !== 'draft'
-        && fields.some((field) => field.autoFill?.source === 'REQUEST_SUBMISSION_DATE')
-      const submissionValues = firstSubmission ? withFirstSubmissionDate(fields, normalizedValues, new Date()) : undefined
-      const submissionVisibility = submissionValues ? dynamicFieldVisibility(fields, submissionValues) : visibility
-      const result = submissionValues
-        ? mergeInputErrors(validateDynamicFormData(fields, submissionValues),
-          inputErrors.filter((error) => submissionVisibility.get(rootFieldKey(error.fieldKey)) !== false))
-        : options?.mode === 'draft' ? draftValidation : validation
+      const validationMode = options?.mode ?? 'submit'
+      const firstSubmission = firstSubmissionPreview && options?.firstSubmission === true && validationMode === 'submit'
+        && fields.some((field) => field.autoFill?.source === 'REQUEST_SUBMISSION_DATE' && field.autoFill.readOnly)
+      const serverPreview = options?.serverPreview
+      let validationValues = draftValues
+      if (firstSubmission) {
+        const now = Date.now()
+        const offsetMs = serverPreview ? serverPreview.at.getTime() - now : preview?.offsetMs ?? 0
+        const at = serverPreview?.at ?? new Date(now + offsetMs)
+        validationValues = evaluateFormCalculations(fields, withFirstSubmissionDate(fields, draftValues, at))
+        // This overlay is never returned by getValues or persisted as draft data.
+        setSubmissionPreview({ formKey, at, offsetMs, errors: serverPreview?.errors ?? [] })
+      }
+      const submissionVisibility = dynamicFieldVisibility(fields, validationValues)
+      const result = mergeInputErrors(
+        validateValues(validationValues, submissionVisibility, validationMode),
+        serverPreview?.errors ?? [],
+      )
       const nextTouchedEntries: Array<[string, boolean]> = []
       for (const error of result.errors) {
         const rootKey = rootFieldKey(error.fieldKey)
@@ -312,13 +346,19 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
         if (error.fieldKey !== rootKey) nextTouchedEntries.push([error.fieldKey, true])
       }
       if (nextTouchedEntries.length > 0) {
-        setTouchedState({ sourceKey, fields: { ...touched, ...Object.fromEntries(nextTouchedEntries) } })
-        if (options?.focus !== false) focusError(result)
+        setTouchedState((current) => ({
+          sourceKey,
+          fields: {
+            ...(current.sourceKey === sourceKey ? current.fields : {}),
+            ...Object.fromEntries(nextTouchedEntries),
+          },
+        }))
+        if (options?.focus !== false) focusError(result, submissionVisibility)
       }
       return result
     },
     focusFirstError: () => focusError(validation),
-  }), [draftValidation, fields, focusError, inputErrors, normalizedValues, pendingFiles, sourceKey, touched, validation, values, visibility])
+  }), [draftValues, fields, firstSubmissionPreview, focusError, formKey, pendingFiles, preview, sourceKey, validateValues, validation, values])
 
   if (isLoading) return <DynamicFormLoading />
   if (loadError) return <DynamicFormError message={loadError} onRetry={onRetry} />
@@ -337,9 +377,9 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
       )}
       <div className="dynamic-form-grid">
         {visibleFields.map((field) => {
-          const error = !interactive
-            ? undefined
-            : field.type === 'TABLE'
+          const serverError = preview?.errors.find((item) => rootFieldKey(item.fieldKey) === field.key)
+          const error = interactive
+            ? serverError ?? (field.type === 'TABLE'
               ? validation.errors.find((item) => (
                   item.fieldKey === field.key
                     ? touched[field.key]
@@ -347,7 +387,8 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
                 ))
               : touched[field.key]
                 ? dynamicFieldError(validation, field.key)
-                : undefined
+                : undefined)
+            : undefined
           const span = layoutSpan(field)
           const startsNewRow = field.layout?.newRow === true && span < 12
           const style = { gridColumn: startsNewRow ? `1 / span ${span}` : `span ${span}` } satisfies CSSProperties

@@ -22,6 +22,7 @@ import {
   type ApprovalHistory,
   type ApprovalTask,
   type DraftMigrationReviewItem,
+  type DynamicFormValidationError,
   type Request as RequestRecord,
   type RequestComposeContext,
 } from '../../types/workflow'
@@ -65,6 +66,7 @@ const REQUEST_TITLE_MAX_LENGTH = 150
 
 export function RequestDetailPage({ requestId, composeFormId, currentUserId, taskId, viewContext = 'requester', navigationAccess, onNavigationResolved, onReturnToOverview, initialChatterTab = 'HISTORY', onBack, onDeleted, onOpenRequest, onNotify }: RequestDetailPageProps) {
   const rendererRef = useRef<DynamicFormRendererHandle>(null)
+  const focusSubmissionError = useRef(false)
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [request, setRequest] = useState<RequestRecord | null>(null)
   const [composeContext, setComposeContext] = useState<RequestComposeContext | null>(null)
@@ -294,6 +296,31 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     onNotify(error instanceof Error ? error.message : fallback, 'error')
   }
 
+  function syncSubmissionDatePreview(error: unknown): boolean {
+    if (!(error instanceof ApiError) || error.status !== 400) return false
+    const details = error.details
+    if (!details || typeof details !== 'object' || !('submissionDatePreviewAt' in details)
+      || typeof details.submissionDatePreviewAt !== 'string') return false
+    const at = new Date(details.submissionDatePreviewAt)
+    const renderer = rendererRef.current
+    if (!renderer || !Number.isFinite(at.getTime())) return false
+    const errors = error.errors?.filter((item): item is DynamicFormValidationError => (
+      item !== null && typeof item === 'object'
+      && 'fieldKey' in item && typeof item.fieldKey === 'string'
+      && 'code' in item && typeof item.code === 'string'
+      && 'message' in item && typeof item.message === 'string'
+    )) ?? []
+    renderer.validate({ mode: 'submit', firstSubmission: true, focus: false, serverPreview: { at, errors } })
+    focusSubmissionError.current = true
+    return true
+  }
+
+  useEffect(() => {
+    if (mutation || !focusSubmissionError.current) return
+    focusSubmissionError.current = false
+    rendererRef.current?.focusFirstError()
+  }, [mutation])
+
   function validateEditableTitle(options?: { focus?: boolean; notify?: boolean }): string | null {
     const shouldFocus = options?.focus !== false
     const shouldNotify = options?.notify !== false
@@ -442,8 +469,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       onOpenRequest(targetRequestId, true)
       return true
     } catch (error) {
+      const previewSynced = submitAfterCreate && syncSubmissionDatePreview(error)
       showMutationError(error, submitAfterCreate ? 'Không thể gửi phiếu.' : 'Không thể lưu bản nháp.')
-      if (submitAfterCreate && targetRequestId && savedFilesReady) {
+      if (submitAfterCreate && targetRequestId && savedFilesReady && !previewSynced) {
         onOpenRequest(targetRequestId, true)
       }
       return false
@@ -539,6 +567,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       else await resubmitRequest(request.id, expectedVersion)
       await refreshAfterMutation(action === 'submit' ? 'Gửi phiếu thành công.' : 'Gửi lại phiếu thành công.')
     } catch (error) {
+      if (action === 'submit') syncSubmissionDatePreview(error)
       showMutationError(error, action === 'submit' ? 'Không thể gửi phiếu.' : 'Không thể gửi lại phiếu.')
     } finally {
       setMutation(null)
@@ -751,6 +780,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
             initialValues={composeContext.formData}
             systemAutoFillValues={composeContext.systemAutoFillValues}
             mode="edit"
+            firstSubmissionPreview
             allowFileDelete
             onChange={setFormData}
             onFileOperationChange={setIsFilesBusy}
@@ -985,6 +1015,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
             REQUEST_STATUS: workflowStatusLabel(request.status),
           }}
           mode={editable ? 'edit' : 'readonly'}
+          firstSubmissionPreview={editable && request.status === requestStatus.draft}
           requestId={request.id}
           allowFileDelete={editable}
           onChange={setFormData}

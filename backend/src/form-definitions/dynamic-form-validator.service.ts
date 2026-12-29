@@ -375,13 +375,17 @@ export class DynamicFormValidatorService {
   assertFormDataValid(
     source: DynamicFormSource,
     formData: Record<string, unknown>,
-    options: { mode?: DynamicFormValidationMode } = {},
+    options: { mode?: DynamicFormValidationMode; submissionDatePreviewAt?: Date } = {},
   ): void {
     const result = this.validateFormData(source, formData, options);
     if (result.valid) return;
     throw new BadRequestException({
       message: result.errors.map((error) => error.message).join(' '),
       field: result.errors[0]?.fieldKey,
+      ...(options.submissionDatePreviewAt && {
+        errors: result.errors,
+        details: { submissionDatePreviewAt: options.submissionDatePreviewAt.toISOString() },
+      }),
     });
   }
 

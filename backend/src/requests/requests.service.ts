@@ -522,7 +522,14 @@ export class RequestsService {
         )
       : evaluateFormCalculations(form.fields, request.formData);
     request.markModified('formData');
-    this.dynamicFormValidator.assertFormDataValid({ fields: form.fields }, request.formData);
+    const hasSubmissionDate = form.fields.some(
+      (field) => field.autoFill?.source === 'REQUEST_SUBMISSION_DATE' && field.autoFill.readOnly,
+    );
+    this.dynamicFormValidator.assertFormDataValid(
+      { fields: form.fields },
+      request.formData,
+      hasSubmissionDate ? { submissionDatePreviewAt: submittedAt } : undefined,
+    );
     await this.files.assertRequestFileReferencesValid(request._id, request.formData, { fields: form.fields }, session);
     this.assertLeaveBalanceSufficient(form.settings, workflow.steps, request.formData, actor.autoFillProfile, {
       requesterSnapshot: actor.requesterSnapshot,

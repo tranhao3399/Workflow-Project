@@ -165,6 +165,69 @@ describe('Workflow business integration', () => {
     }
   }
 
+  it('reports the official attempt time for a required field revealed at Vietnam midnight and rolls back the submit', async () => {
+    const fixture = await seedPublishedFixture();
+    await configureSubmissionDateForm(fixture, true);
+    await model<FormDefinition>(FormDefinition.name).updateOne({ _id: fixture.formId }, { $push: { fields: {
+      key: 'evidence',
+      label: 'Evidence',
+      type: 'TEXT',
+      order: 6,
+      required: true,
+      visibilityCondition: { fieldKey: 'official', operator: 'EQUALS', value: '2026-12-29' },
+    } } });
+    const user = fixture.requesterUserId;
+    const ctx = requestContext(fixture.requester, [], 'POST', '/requests');
+    const formData = { reason: 'Before midnight', manual: '2026-12-31' };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-28T16:59:59.000Z'));
+      const draft = await requestsService.create(ctx, user, { formDefinitionId: fixture.formId, formData });
+      expect(draft.formData.official).toBe('2026-12-28');
+
+      const attempt = '2026-12-28T17:00:00.000Z';
+      vi.setSystemTime(new Date(attempt));
+      const validationFailure = {
+        status: 400,
+        response: {
+          field: 'evidence',
+          errors: [expect.objectContaining({ fieldKey: 'evidence', code: 'REQUIRED' })],
+          details: { submissionDatePreviewAt: attempt },
+        },
+      };
+      await expect(requestsService.submit(ctx, user, draft.id)).rejects.toMatchObject(validationFailure);
+      const operationId = randomUUID();
+      await expect(requestsService.create(ctx, user, {
+        formDefinitionId: fixture.formId, formData, operationId, submit: true,
+      })).rejects.toMatchObject(validationFailure);
+      expect(await model<Request>(Request.name).exists({ operationId })).toBeNull();
+      const afterFailure = await model<Request>(Request.name).findById(draft.id).orFail();
+      expect(afterFailure.status).toBe('DRAFT');
+      expect(afterFailure.formData.official).toBe('2026-12-28');
+      expect(afterFailure.submittedAt).toBeUndefined();
+      expect(await model<ApprovalHistory>(ApprovalHistory.name).countDocuments({ requestId: draft.id, action: 'SUBMITTED' })).toBe(0);
+      expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ requestId: draft.id })).toBe(0);
+
+      const edited = await requestsService.update(ctx, user, draft.id, { formData: { ...formData, evidence: 'Receipt' } });
+      expect(edited.formData.official).toBe('2026-12-28');
+      const sent = await requestsService.submit(ctx, user, draft.id, [], edited.version);
+      expect(sent.status).toBe('IN_PROGRESS');
+      expect(sent.formData).toMatchObject({ official: '2026-12-29', evidence: 'Receipt' });
+      const task = await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: draft.id, status: 'PENDING' }).orFail();
+      await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'),
+        fixture.approverUserId, task.id, 'Bổ sung', APPROVAL_PERMISSIONS);
+      vi.setSystemTime(new Date('2026-12-30T03:00:00.000Z'));
+      await requestsService.update(ctx, user, draft.id, { formData });
+      await expect(requestsService.resubmit(ctx, user, draft.id)).rejects.toMatchObject({ status: 400, response: { field: 'evidence' } });
+      await requestsService.update(ctx, user, draft.id, { formData: { ...formData, evidence: 'Receipt updated' } });
+      const resent = await requestsService.resubmit(ctx, user, draft.id);
+      expect(resent.formData.official).toBe('2026-12-29');
+      expect(resent.submittedAt).toEqual(sent.submittedAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refreshes only configured submission dates after draft edits and preserves the stored values on revision', async () => {
     const fixture = await seedPublishedFixture();
     await configureSubmissionDateForm(fixture, true);
