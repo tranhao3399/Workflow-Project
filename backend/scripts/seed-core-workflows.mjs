@@ -163,7 +163,7 @@ async function main() {
       type: 'DATE',
       required: false,
       order: 70,
-      autoFill: { source: 'CURRENT_DATE', readOnly: true },
+      autoFill: { source: 'REQUEST_SUBMISSION_DATE', readOnly: true },
       layout: { columnSpan: 6 },
     },
     {
@@ -570,7 +570,7 @@ async function main() {
       type: 'DATE',
       required: false,
       order: 70,
-      autoFill: { source: 'CURRENT_DATE', readOnly: true },
+      autoFill: { source: 'REQUEST_SUBMISSION_DATE', readOnly: true },
       layout: { columnSpan: 4 },
     },
     {

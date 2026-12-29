@@ -147,7 +147,7 @@ export function FormFieldProperties({
       return
     }
     const source = nextSource as FormAutoFillSource
-    const readOnly = field.autoFill ? field.autoFill.readOnly : defaultAutoFillReadOnly(source)
+    const readOnly = source === 'REQUEST_SUBMISSION_DATE' || (field.autoFill?.readOnly ?? defaultAutoFillReadOnly(source))
     const next: FormField = {
       ...field,
       required: readOnly ? false : field.required,
@@ -494,7 +494,7 @@ export function FormFieldProperties({
           </PropertyField>
           <SettingSwitch
             checked={field.autoFill.readOnly}
-            disabled={disabled}
+            disabled={disabled || field.autoFill.source === 'REQUEST_SUBMISSION_DATE'}
             label="Khóa chỉnh sửa đối với người tạo"
             onChange={updateAutoFillReadOnly}
           />

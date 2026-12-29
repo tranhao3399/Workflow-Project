@@ -84,6 +84,7 @@ export function enforceLockedAutoFillFormData(
   existingFormData: Readonly<Record<string, unknown>>,
   profile: RequestActorAutoFillProfile | undefined,
   now = new Date(),
+  firstSubmission = false,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...incomingFormData };
   for (const field of fields) {
@@ -96,7 +97,11 @@ export function enforceLockedAutoFillFormData(
       delete next[field.key];
       continue;
     }
-    if (source === 'CURRENT_DATE') {
+    if (source === 'REQUEST_SUBMISSION_DATE' && firstSubmission) {
+      next[field.key] = formatCurrentDateForField(fieldType, now);
+      continue;
+    }
+    if (source === 'CURRENT_DATE' || source === 'REQUEST_SUBMISSION_DATE') {
       const existingValue = existingFormData[field.key];
       if (typeof existingValue === 'string' && existingValue.trim()) {
         next[field.key] = existingValue;
@@ -173,6 +178,7 @@ function resolveAutoFillValue(
       return profile?.availableAnnualLeaveDays;
     case 'REQUESTER_DIRECT_MANAGER_NAME':
       return profile?.directManagerName;
+    case 'REQUEST_SUBMISSION_DATE':
     case 'CURRENT_DATE':
       return formatCurrentDateForField(fieldType, now);
     default:

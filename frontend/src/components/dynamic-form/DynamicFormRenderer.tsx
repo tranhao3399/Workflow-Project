@@ -39,6 +39,7 @@ import {
   activeFieldOptions,
   dynamicFieldError,
   dynamicFieldVisibility,
+  withFirstSubmissionDate,
   dynamicFileIds,
   humanFileSize,
   initialDynamicFormValues,
@@ -62,7 +63,7 @@ export interface DynamicFormRendererHandle {
   getValues: () => Record<string, unknown>
   getPendingFiles: () => Readonly<Record<string, File>>
   hasPendingFileOperations: () => boolean
-  validate: (options?: { mode?: DynamicFormValidationMode; focus?: boolean }) => DynamicFormValidationResult
+  validate: (options?: { mode?: DynamicFormValidationMode; focus?: boolean; firstSubmission?: boolean }) => DynamicFormValidationResult
   focusFirstError: () => void
 }
 
@@ -294,11 +295,19 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
         if (options?.focus !== false) focusError(result)
         return result
       }
-      const result = options?.mode === 'draft' ? draftValidation : validation
+      // Preview the next date only for validation. The API sets the official value.
+      const firstSubmission = options?.firstSubmission === true && options.mode !== 'draft'
+        && fields.some((field) => field.autoFill?.source === 'REQUEST_SUBMISSION_DATE')
+      const submissionValues = firstSubmission ? withFirstSubmissionDate(fields, normalizedValues, new Date()) : undefined
+      const submissionVisibility = submissionValues ? dynamicFieldVisibility(fields, submissionValues) : visibility
+      const result = submissionValues
+        ? mergeInputErrors(validateDynamicFormData(fields, submissionValues),
+          inputErrors.filter((error) => submissionVisibility.get(rootFieldKey(error.fieldKey)) !== false))
+        : options?.mode === 'draft' ? draftValidation : validation
       const nextTouchedEntries: Array<[string, boolean]> = []
       for (const error of result.errors) {
         const rootKey = rootFieldKey(error.fieldKey)
-        if (visibility.get(rootKey) === false) continue
+        if (submissionVisibility.get(rootKey) === false) continue
         nextTouchedEntries.push([rootKey, true])
         if (error.fieldKey !== rootKey) nextTouchedEntries.push([error.fieldKey, true])
       }
@@ -309,7 +318,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
       return result
     },
     focusFirstError: () => focusError(validation),
-  }), [draftValidation, fields, focusError, pendingFiles, sourceKey, touched, validation, values, visibility])
+  }), [draftValidation, fields, focusError, inputErrors, normalizedValues, pendingFiles, sourceKey, touched, validation, values, visibility])
 
   if (isLoading) return <DynamicFormLoading />
   if (loadError) return <DynamicFormError message={loadError} onRetry={onRetry} />

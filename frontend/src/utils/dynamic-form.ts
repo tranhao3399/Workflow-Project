@@ -15,6 +15,32 @@ const numberTypes = new Set<FormFieldType>(['NUMBER', 'CURRENCY'])
 const objectIdPattern = /^[a-f\d]{24}$/i
 const maxPatternLength = 200
 
+const autoFillDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+export function formatAutoFillDate(type: FormFieldType, now: Date): string {
+  const parts = autoFillDateFormatter.formatToParts(now)
+  const part = (name: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === name)?.value
+  const date = `${part('year')}-${part('month')}-${part('day')}`
+  return type === 'DATETIME' ? `${date}T${part('hour')}:${part('minute')}` : date
+}
+
+export function withFirstSubmissionDate(
+  fields: readonly FormField[],
+  values: Readonly<Record<string, unknown>>,
+  now: Date,
+): Record<string, unknown> {
+  const next = { ...values }
+  for (const field of fields) {
+    if (field.autoFill?.source !== 'REQUEST_SUBMISSION_DATE' || !field.autoFill.readOnly) continue
+    next[field.key] = formatAutoFillDate(field.type, now)
+  }
+  return next
+}
+
 export function supportedFormFields(fields: readonly FormField[]): FormField[] {
   return fields
     .filter((field) => formFieldTypes.includes(field.type))

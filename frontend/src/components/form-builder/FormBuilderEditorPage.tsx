@@ -2681,6 +2681,8 @@ function canvasPreviewPlaceholder(field: FormField): string {
       return 'Cấp mã tự động';
     case 'REQUEST_STATUS':
       return 'Tự động cập nhật';
+    case 'REQUEST_SUBMISSION_DATE':
+      return 'Tự cập nhật ngày gửi lần đầu';
     case 'CURRENT_DATE':
       return 'Tự điền ngày hiện tại';
     default:

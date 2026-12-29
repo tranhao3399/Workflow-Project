@@ -27,7 +27,7 @@ const typeLabels: Record<string, string> = {
   FILE: 'Tệp đính kèm', SECTION: 'Tiêu đề phân đoạn', TABLE: 'Bảng dữ liệu',
 }
 const sourceLabels: Record<string, string> = {
-  CURRENT_DATE: 'Ngày hiện tại', REQUESTER_EMPLOYEE_CODE: 'Mã nhân viên người tạo',
+  CURRENT_DATE: 'Ngày hiện tại', REQUEST_SUBMISSION_DATE: 'Ngày gửi phiếu lần đầu', REQUESTER_EMPLOYEE_CODE: 'Mã nhân viên người tạo',
   REQUESTER_FULL_NAME: 'Họ tên người tạo', REQUESTER_DEPARTMENT_NAME: 'Phòng ban người tạo',
   REQUESTER_POSITION_NAME: 'Chức danh người tạo', REQUESTER_ANNUAL_LEAVE_DAYS: 'Quỹ phép năm người tạo',
 }

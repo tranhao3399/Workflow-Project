@@ -31,6 +31,7 @@ const AUTO_FILL_ALLOWED_FIELD_TYPES: Readonly<Record<FormAutoFillSource, Readonl
   REQUESTER_ANNUAL_LEAVE_DAYS: new Set(['NUMBER']),
   REQUESTER_DIRECT_MANAGER_NAME: new Set(['TEXT', 'TEXTAREA']),
   CURRENT_DATE: new Set(['DATE', 'DATETIME', 'TEXT']),
+  REQUEST_SUBMISSION_DATE: new Set(['DATE', 'DATETIME', 'TEXT']),
 };
 
 const OPTION_FIELD_TYPES = new Set<FormFieldType>(['SELECT', 'MULTI_SELECT', 'RADIO', 'CHECKBOX']);
@@ -523,6 +524,13 @@ export class DynamicFormValidatorService {
         path: `${path}.autoFill.source`,
         code: 'INCOMPATIBLE_AUTO_FILL_SOURCE',
         message: `Loại trường ${field.type} không hỗ trợ nguồn tự động điền ${source}.`,
+      });
+    }
+    if (source === 'REQUEST_SUBMISSION_DATE' && field.autoFill.readOnly === false) {
+      errors.push({
+        path: `${path}.autoFill.readOnly`,
+        code: 'SUBMISSION_DATE_READ_ONLY',
+        message: 'Ngày gửi phiếu lần đầu phải là trường chỉ đọc.',
       });
     }
     if (typeof field.autoFill.readOnly !== 'boolean') {

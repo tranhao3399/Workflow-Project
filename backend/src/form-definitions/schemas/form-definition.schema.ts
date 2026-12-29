@@ -54,6 +54,7 @@ export const formAutoFillSources = [
   'REQUESTER_ANNUAL_LEAVE_DAYS',
   'REQUESTER_DIRECT_MANAGER_NAME',
   'CURRENT_DATE',
+  'REQUEST_SUBMISSION_DATE',
 ] as const;
 export type FormAutoFillSource = (typeof formAutoFillSources)[number];
 

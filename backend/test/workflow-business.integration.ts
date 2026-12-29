@@ -142,6 +142,105 @@ describe('Workflow business integration', () => {
     return app;
   }
 
+  async function configureSubmissionDateForm(fixture: BusinessFixture, withBranch = false) {
+    const field = { key: 'official', label: 'Ngày đề nghị', type: 'DATE', required: true, order: 3,
+      autoFill: { source: 'REQUEST_SUBMISSION_DATE', readOnly: true } };
+    await model<FormDefinition>(FormDefinition.name).updateOne({ _id: fixture.formId }, { $set: { fields: [
+      { key: 'reason', label: 'Reason', type: 'TEXT', required: true, order: 1 },
+      { key: 'started', label: 'Ngày tạo', type: 'DATE', required: true, order: 2, autoFill: { source: 'CURRENT_DATE', readOnly: true } },
+      field,
+      { ...field, key: 'official_time', label: 'Giờ gửi', type: 'DATETIME', order: 4 },
+      { key: 'manual', label: 'Ngày nghiệp vụ', type: 'DATE', required: true, order: 5,
+        ...(withBranch ? { validation: { minDateFieldKey: 'official' } } : {}) },
+    ] } });
+    if (withBranch) {
+      await model<WorkflowDefinition>(WorkflowDefinition.name).updateOne({ _id: fixture.workflowId }, { $set: {
+        startStepKey: 'BY_DATE',
+        steps: [{
+          stepKey: 'BY_DATE', name: 'Ngày gửi', type: 'CONDITION',
+          condition: { source: 'FORM_FIELD', fieldKey: 'official', operator: 'EQUALS', value: '2026-12-29' },
+          onTrueStepKey: 'MANAGER_APPROVAL', onFalseStepKey: 'REJECTED_END',
+        }, ...runtimeSteps()],
+      } });
+    }
+  }
+
+  it('refreshes only configured submission dates after draft edits and preserves the stored values on revision', async () => {
+    const fixture = await seedPublishedFixture();
+    await configureSubmissionDateForm(fixture, true);
+    const user = fixture.requesterUserId;
+    const ctx = requestContext(fixture.requester, [], 'POST', '/requests');
+    const formData = { reason: 'Mua thiết bị', manual: '2026-12-31' };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-23T03:00:00.000Z'));
+      const draft = await requestsService.create(ctx, user, { formDefinitionId: fixture.formId, formData });
+      const storedDraft = await model<Request>(Request.name).findById(draft.id).orFail();
+      expect(draft.formData).toMatchObject({ started: '2026-12-23', official: '2026-12-23' });
+
+      vi.setSystemTime(new Date('2026-12-26T03:00:00.000Z'));
+      const edited = await requestsService.update(ctx, user, draft.id, { formData: { ...formData, official: '2026-12-25' } });
+      expect(edited.formData).toMatchObject({ started: '2026-12-23', official: '2026-12-23' });
+
+      vi.setSystemTime(new Date('2026-12-28T17:00:00.000Z'));
+      const sent = await requestsService.submit(ctx, user, draft.id, [], edited.version);
+      expect(sent.status).toBe('IN_PROGRESS');
+      expect(sent.formData).toMatchObject({
+        started: '2026-12-23', official: '2026-12-29', official_time: '2026-12-29T00:00', manual: '2026-12-31',
+      });
+      const after = await model<Request>(Request.name).findById(draft.id).orFail();
+      expect(after.createdAt).toEqual(storedDraft.createdAt);
+      expect(after.submittedAt?.toISOString()).toBe('2026-12-28T17:00:00.000Z');
+      await expect(requestsService.submit(ctx, user, draft.id)).rejects.toMatchObject({ status: 409 });
+
+      const task = await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: draft.id, status: 'PENDING' }).orFail();
+      await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'),
+        fixture.approverUserId, task.id, 'Bổ sung', APPROVAL_PERMISSIONS);
+      vi.setSystemTime(new Date('2026-12-30T03:00:00.000Z'));
+      await requestsService.update(ctx, user, draft.id, { formData: { ...formData, reason: 'Đã bổ sung', official: '2026-12-30' } });
+      const resent = await requestsService.resubmit(ctx, user, draft.id);
+      expect(resent.formData).toMatchObject({ official: '2026-12-29', official_time: '2026-12-29T00:00', started: '2026-12-23' });
+      expect(resent.submittedAt).toEqual(sent.submittedAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rolls back a failed first submit and preserves a successful create-and-submit replay across midnight', async () => {
+    const fixture = await seedPublishedFixture();
+    await configureSubmissionDateForm(fixture, true);
+    const ctx = requestContext(fixture.requester, [], 'POST', '/requests');
+    const user = fixture.requesterUserId;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-23T09:00:00.000Z'));
+      const draft = await requestsService.create(ctx, user, {
+        formDefinitionId: fixture.formId, formData: { reason: 'Test ràng buộc', manual: '2026-12-28' },
+      });
+      vi.setSystemTime(new Date('2026-12-28T17:00:00.000Z'));
+      await expect(requestsService.submit(ctx, user, draft.id)).rejects.toMatchObject({ status: 400 });
+      const afterFailure = await model<Request>(Request.name).findById(draft.id).orFail();
+      expect(afterFailure.status).toBe('DRAFT');
+      expect(afterFailure.formData.official).toBe('2026-12-23');
+      expect(afterFailure.submittedAt).toBeUndefined();
+      await requestsService.update(ctx, user, draft.id, { formData: { reason: 'Đã chỉnh', manual: '2026-12-31' } });
+      expect((await requestsService.submit(ctx, user, draft.id)).formData.official).toBe('2026-12-29');
+
+      vi.setSystemTime(new Date('2026-12-29T16:59:59.000Z'));
+      const input = { formDefinitionId: fixture.formId, operationId: randomUUID(), submit: true,
+        formData: { reason: 'Gửi ngay', manual: '2026-12-31', official: '2099-01-01' } };
+      const send = () => requestsService.create(ctx, user, input);
+      const first = await send();
+      expect(first.formData).toMatchObject({ started: '2026-12-29', official: '2026-12-29', official_time: '2026-12-29T23:59' });
+      vi.setSystemTime(new Date('2026-12-29T17:00:00.000Z'));
+      const replay = await send();
+      expect(replay).toMatchObject({ id: first.id, submittedAt: first.submittedAt, formData: first.formData });
+      expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ requestId: first.id })).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('replays a retried creation only once and rejects reuse with different content', async () => {
     const fixture = await seedPublishedFixture();
     const context = requestContext(fixture.requester, [], 'POST', '/requests');

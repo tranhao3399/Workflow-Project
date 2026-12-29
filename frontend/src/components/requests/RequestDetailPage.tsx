@@ -332,6 +332,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     const validatedTitle = validateEditableTitle({ focus: false, notify: false })
     const validation = rendererRef.current?.validate({
       mode: submitAfterCreate ? 'submit' : 'draft',
+      firstSubmission: submitAfterCreate,
       focus: Boolean(validatedTitle),
     })
     const formInvalid = Boolean(validation && !validation.valid)
@@ -508,7 +509,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       return
     }
     const validatedTitle = validateEditableTitle({ focus: false, notify: false })
-    const validation = rendererRef.current?.validate({ mode: 'submit', focus: Boolean(validatedTitle) })
+    const validation = rendererRef.current?.validate({ mode: 'submit', firstSubmission: action === 'submit', focus: Boolean(validatedTitle) })
     const formInvalid = Boolean(validation && !validation.valid)
     if (!validatedTitle || formInvalid) {
       if (!validatedTitle) {

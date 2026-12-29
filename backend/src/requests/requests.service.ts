@@ -510,12 +510,15 @@ export class RequestsService {
     session: ClientSession,
     createdOnSubmit = false,
   ): Promise<void> {
+    const submittedAt = new Date();
     request.formData = hasLockedAutoFillFields(form.fields)
       ? enforceLockedAutoFillFormData(
           form.fields,
           request.formData,
           request.formData,
           actor.autoFillProfile,
+          submittedAt,
+          true,
         )
       : evaluateFormCalculations(form.fields, request.formData);
     request.markModified('formData');
@@ -530,7 +533,7 @@ export class RequestsService {
     request.requesterSnapshot = actor.requesterSnapshot;
     request.formSnapshot = this.snapshots.createFormSnapshot(form);
     request.workflowSnapshot = this.snapshots.createWorkflowSnapshot(workflow);
-    request.submittedAt = new Date();
+    request.submittedAt = submittedAt;
     request.updatedBy = actor.userId;
     await this.workflowHistory.record(request, {
       actorUserId: actor.userId,

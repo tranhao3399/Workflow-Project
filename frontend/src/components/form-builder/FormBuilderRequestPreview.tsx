@@ -1,3 +1,4 @@
+import { formatAutoFillDate } from '../../utils/dynamic-form'
 import { RequestContentHeader } from '../requests/RequestContentHeader'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { MessageSquareText } from 'lucide-react'
@@ -32,7 +33,6 @@ const fallbackSampleAutoFill: Partial<Record<FormAutoFillSource, unknown>> = {
 
 function resolvePreviewAutoFill(
   user: AuthUser | undefined,
-  createdAt: string,
 ): {
   hasEmployeeProfile: boolean
   values: Partial<Record<FormAutoFillSource, unknown>>
@@ -41,7 +41,6 @@ function resolvePreviewAutoFill(
   const baseValues: Partial<Record<FormAutoFillSource, unknown>> = {
     REQUEST_CODE: '#PHIẾU-MỚI',
     REQUEST_STATUS: 'Nháp',
-    CURRENT_DATE: createdAt.slice(0, 10),
   }
 
   if (!hasEmployeeProfile || !user) {
@@ -117,8 +116,16 @@ export function FormBuilderRequestPreview({
   )
 
   const previewAutoFill = useMemo(
-    () => resolvePreviewAutoFill(effectiveUser, createdAt),
-    [effectiveUser, createdAt],
+    () => resolvePreviewAutoFill(effectiveUser),
+    [effectiveUser],
+  )
+  const previewDates = useMemo(
+    () => Object.fromEntries(formDefinition.fields.flatMap((field) =>
+      field.autoFill?.source === 'CURRENT_DATE' || field.autoFill?.source === 'REQUEST_SUBMISSION_DATE'
+        ? [[field.key, formatAutoFillDate(field.type, new Date(createdAt))]]
+        : [],
+    )),
+    [formDefinition.fields, createdAt],
   )
 
   useLayoutEffect(() => {
@@ -139,6 +146,7 @@ export function FormBuilderRequestPreview({
           <DynamicFormRenderer
             formDefinition={dynamicDefinition}
             mode="preview"
+            initialValues={previewDates}
             systemAutoFillValues={previewAutoFill.values}
           />
         </section>

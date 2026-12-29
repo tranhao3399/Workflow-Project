@@ -55,6 +55,7 @@ export const autoFillSourceLabels: Record<FormAutoFillSource, string> = {
   REQUESTER_EMAIL: 'Email người tạo',
   REQUESTER_PHONE: 'Số điện thoại người tạo',
   CURRENT_DATE: 'Ngày tạo phiếu (hôm nay)',
+  REQUEST_SUBMISSION_DATE: 'Ngày gửi phiếu lần đầu',
 }
 
 const autoFillAllowedFieldTypes: Readonly<Record<FormAutoFillSource, ReadonlySet<FormFieldType>>> = {
@@ -70,6 +71,7 @@ const autoFillAllowedFieldTypes: Readonly<Record<FormAutoFillSource, ReadonlySet
   REQUESTER_ANNUAL_LEAVE_DAYS: new Set(['NUMBER']),
   REQUESTER_DIRECT_MANAGER_NAME: new Set(['TEXT', 'TEXTAREA']),
   CURRENT_DATE: new Set(['DATE', 'DATETIME', 'TEXT']),
+  REQUEST_SUBMISSION_DATE: new Set(['DATE', 'DATETIME', 'TEXT']),
 }
 
 const requestSystemFieldSources = new Set<FormAutoFillSource>([
