@@ -474,7 +474,7 @@ describe('NotificationsService request email dispatch', () => {
   it('given full workflow request codes, when formatting notification summaries, then preserves the full request code without shortening', async () => {
     const {
       formatRequestNotificationSummary,
-    } = await import('./notification-request-format.helper');
+    } = await import('./notification-request-format.helper.js');
 
     expect(formatRequestNotificationSummary('Đề xuất mua sắm thiết bị', 'DE_XUAT_MUA_SAM-000004')).toBe(
       'Đề xuất mua sắm thiết bị (DE_XUAT_MUA_SAM-000004)',

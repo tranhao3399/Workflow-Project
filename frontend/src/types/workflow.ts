@@ -453,6 +453,7 @@ export interface RequestSummary {
 }
 
 export interface Request extends RequestSummary {
+  version?: number
   workflowDefinitionId: string
   workflowVersion: number
   formData: Record<string, unknown>

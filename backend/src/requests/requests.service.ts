@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -187,7 +188,24 @@ export class RequestsService {
     input: CreateRequestDto,
     permissionKeys: readonly string[] = [],
   ) {
-    const requestId = await this.inTransaction(async (session) => {
+    const operationId = input.operationId?.toLowerCase();
+    const digest = operationId ? this.creationDigest(input) : undefined;
+    const findReplay = async (session?: ClientSession) => {
+      if (!operationId) return undefined;
+      const existing = await this.requests.findOne({ requesterUserId: userId, operationId })
+        .select('+operationDigest').session(session ?? null).lean().exec();
+      if (!existing) return undefined;
+      if (existing.operationDigest !== digest) {
+        throw new ConflictException({
+          code: 'REQUEST_OPERATION_MISMATCH',
+          message: 'Lần tạo phiếu này đã được ghi nhận với nội dung khác. Vui lòng kiểm tra Phiếu của tôi.',
+        });
+      }
+      return existing._id.toString();
+    };
+    const createOnce = () => this.inTransaction(async (session) => {
+      const existing = await findReplay(session);
+      if (existing) return existing;
       const moduleEnabled = await this.queryService.isMyRequestsModuleEnabled(session);
       if (!moduleEnabled) {
         throw new ConflictException({ code: 'REQUESTS_MODULE_DISABLED', message: 'Module Phiếu của tôi đang tắt.' });
@@ -220,6 +238,7 @@ export class RequestsService {
       }
       const [request] = await this.requests.create([{
         requestNo,
+        ...(operationId ? { operationId, operationDigest: digest } : {}),
         title: input.title ?? form.name,
         formDefinitionId: form._id,
         workflowDefinitionId: workflow._id,
@@ -260,6 +279,15 @@ export class RequestsService {
       }
       return request._id.toString();
     });
+    let requestId: string;
+    try {
+      requestId = await createOnce();
+    } catch (error) {
+      if (!operationId || !isRecord(error) || error.code !== 11000) throw error;
+      const existing = await findReplay();
+      if (!existing) throw error;
+      requestId = existing;
+    }
     return this.findOne(userId, requestId, permissionKeys);
   }
 
@@ -275,6 +303,7 @@ export class RequestsService {
     }
     await this.inTransaction(async (session) => {
       const request = await this.accessPolicy.ownedRequest(id, userId, session);
+      this.requireRequestVersion(request, input.expectedVersion);
       if (request.status !== 'DRAFT' && request.status !== 'REVISION_REQUESTED') {
         throw new ConflictException({
           code: 'REQUEST_NOT_EDITABLE',
@@ -282,6 +311,7 @@ export class RequestsService {
         });
       }
       if (request.status === 'DRAFT') await this.publishedPackage(request, session);
+      else await this.resolveRevisionActor(request, userId, session);
       const before = { title: request.title, status: request.status };
       if (input.title !== undefined) request.title = input.title;
       if (input.formData !== undefined) {
@@ -453,9 +483,11 @@ export class RequestsService {
     userId: string,
     id: string,
     permissionKeys: readonly string[] = [],
+    expectedVersion?: number,
   ) {
     await this.inTransaction(async (session) => {
       const request = await this.accessPolicy.ownedRequest(id, userId, session);
+      this.requireRequestVersion(request, expectedVersion);
       if (request.status !== 'DRAFT') {
         throw new ConflictException({ code: 'REQUEST_NOT_DRAFT', message: 'Chỉ phiếu DRAFT mới có thể gửi.' });
       }
@@ -530,9 +562,11 @@ export class RequestsService {
     userId: string,
     id: string,
     permissionKeys: readonly string[] = [],
+    expectedVersion?: number,
   ) {
     await this.inTransaction(async (session) => {
       const request = await this.accessPolicy.ownedRequest(id, userId, session);
+      this.requireRequestVersion(request, expectedVersion);
       if (request.status !== 'REVISION_REQUESTED') {
         throw new ConflictException({
           code: 'REQUEST_NOT_REVISION_REQUESTED',
@@ -550,10 +584,7 @@ export class RequestsService {
         requesterSnapshot: request.requesterSnapshot,
         startStepKey: workflowSnapshot?.startStepKey,
       });
-      const needsActor = hasLockedAutoFillFields(fields) || Boolean(leaveConfig?.enabled);
-      const actor = needsActor
-        ? await this.actorContext.resolve(userId, session, { excludeRequestId: request._id })
-        : undefined;
+      const actor = await this.resolveRevisionActor(request, userId, session);
       request.formData = actor && hasLockedAutoFillFields(fields)
         ? enforceLockedAutoFillFormData(
             fields,
@@ -676,6 +707,7 @@ export class RequestsService {
         revisionActorUserIds: new Set(revisionActors),
         resubmittedAt,
         revisionRound: request.revisionRound,
+        directManagerEmployeeId: actor.requesterSnapshot.managerEmployeeId?.toString() ?? null,
       });
       const notificationStepKey = runtimeResult.currentStepKey ?? resumeStepKey;
       const notificationStepRunNo = runtimeResult.stepRunNo ?? nextStepRunNo;
@@ -806,7 +838,7 @@ export class RequestsService {
   ): Promise<void> {
     const formResult = await this.forms.updateOne(
       { _id: form._id, version: form.version, status: 'PUBLISHED' },
-      { $set: { status: 'PUBLISHED' } },
+      { $inc: { packageUsageVersion: 1 } },
       { session, timestamps: false },
     ).exec();
     const workflowResult = await this.workflows.updateOne(
@@ -816,7 +848,7 @@ export class RequestsService {
         formDefinitionId: form._id,
         status: 'PUBLISHED',
       },
-      { $set: { status: 'PUBLISHED' } },
+      { $inc: { packageUsageVersion: 1 } },
       { session, timestamps: false },
     ).exec();
     if (formResult.matchedCount !== 1 || workflowResult.matchedCount !== 1) {
@@ -955,6 +987,33 @@ export class RequestsService {
     action: string,
   ): string {
     return `REQUEST:${requestId.toString()}:STEP:${stepKey}:RUN:${stepRunNo}:${action}`;
+  }
+
+  private requireRequestVersion(request: RequestDocument, expectedVersion?: number): void {
+    if (expectedVersion != null && expectedVersion !== (request.__v ?? 0)) {
+      throw this.concurrentModification();
+    }
+  }
+
+  private async resolveRevisionActor(request: RequestDocument, userId: string, session: ClientSession) {
+    const actor = await this.actorContext.resolve(userId, session, { excludeRequestId: request._id, lockIdentity: true });
+    if (!actor.employeeId.equals(request.requesterEmployeeId)) {
+      throw new ConflictException({
+        code: 'REQUEST_EMPLOYEE_CHANGED',
+        message: 'Hồ sơ nhân viên hiện tại khác hồ sơ đã gửi phiếu. Vui lòng liên hệ quản trị viên.',
+      });
+    }
+    return actor;
+  }
+
+  private creationDigest(input: CreateRequestDto): string {
+    const canonical = JSON.stringify([
+      input.formDefinitionId.toLowerCase(), input.title ?? null, input.formData ?? null, input.submit === true,
+    ], (_key, value: unknown) => {
+      if (!isRecord(value) || Array.isArray(value)) return value;
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+    });
+    return createHash('sha256').update(canonical).digest('hex');
   }
 
   private async inTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {

@@ -73,6 +73,7 @@ function createServiceHarness(options: {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
 
   return {
@@ -369,6 +370,7 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     await expect(
@@ -534,6 +536,7 @@ describe('ApprovalsService inbox request grouping', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const result = await service.inbox(userId.toString(), {
@@ -589,6 +592,7 @@ describe('ApprovalsService inbox request grouping', () => {
       { aggregate } as never,
       {} as never,
       { find: vi.fn() } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

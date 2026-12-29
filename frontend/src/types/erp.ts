@@ -1,6 +1,6 @@
-import type { RequestStatus } from './workflow'
-export { requestStatuses } from './workflow'
-export type { RequestStatus } from './workflow'
+import type { RequestStatus } from './workflow.js'
+export { requestStatuses } from './workflow.js'
+export type { RequestStatus } from './workflow.js'
 
 export type DashboardView = 'MY_WORK' | 'HR' | 'SYSTEM'
 export type DashboardRequestStatus = 'ALL' | 'REVISION_REQUESTED' | 'IN_PROGRESS' | 'DRAFT' | 'APPROVED'

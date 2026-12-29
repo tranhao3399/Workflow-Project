@@ -63,7 +63,11 @@ export function buildWorkflowProgressSteps(
   history: readonly ApprovalHistory[],
   currentApproverLabel?: string,
 ): ProgressStepItem[] {
-  const entries = orderedRequestHistory(history)
+  const orderedHistory = orderedRequestHistory(history)
+  const lastRestart = orderedHistory.findLastIndex((entry) =>
+    entry.action === 'RESUBMITTED' && entry.metadata?.routingRestarted === true,
+  )
+  const entries = orderedHistory.slice(lastRestart + 1)
   const workflowSteps = request.workflowSnapshot?.steps ?? []
   const stepByKey = new Map(workflowSteps.map((step) => [step.stepKey, step]))
   const evaluated = new Map<string, boolean>()

@@ -307,6 +307,16 @@ describe('AuthService password reset eligibility', () => {
     expect(mail.sendPasswordResetOtp).toHaveBeenCalledOnce();
   });
 
+  it.each([false, new Error('mail offline')])('reports mail failure and disables OTP verification for that send', async (result) => {
+    const { service, mail } = createService();
+    if (result instanceof Error) mail.sendPasswordResetOtp.mockRejectedValueOnce(result);
+    else mail.sendPasswordResetOtp.mockResolvedValueOnce(result);
+    await expect(service.requestPasswordReset(request as never, { email: user.email })).resolves.toMatchObject({
+      canVerifyOtp: false,
+      message: expect.stringContaining('Không gửi được'),
+    });
+  });
+
   it('given an unregistered email, when password reset is requested, then OTP verification is blocked without dispatching an email', async () => {
     const { service, rateLimit, mail } = createService({ userFindByEmail: vi.fn().mockResolvedValue(null) });
 

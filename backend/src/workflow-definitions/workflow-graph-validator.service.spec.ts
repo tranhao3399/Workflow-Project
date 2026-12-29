@@ -16,6 +16,23 @@ function makeFormField(overrides: Partial<FormField> & Pick<FormField, 'key' | '
 }
 
 describe('WorkflowGraphValidatorService', () => {
+  it('rejects a published route that reads an approval outcome before any approval', () => {
+    const validator = new WorkflowGraphValidatorService();
+    const outcome = {
+      stepKey: 'BRANCH', name: 'Decision', type: 'CONDITION' as const,
+      condition: { source: 'APPROVAL_OUTCOME' as const, fieldKey: 'decision', operator: 'EQUALS' as const, value: 'APPROVED', caseSensitive: false },
+      onTrueStepKey: 'ACCEPT', onFalseStepKey: 'REJECT',
+    };
+    const ends = [
+      { stepKey: 'ACCEPT', name: 'Done', type: 'END' as const, endResult: 'APPROVED' as const },
+      { stepKey: 'REJECT', name: 'Rejected', type: 'END' as const, endResult: 'REJECTED' as const },
+    ];
+    const steps = [outcome, ...ends];
+    expect(validator.validate('BRANCH', steps, []).errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'APPROVAL_OUTCOME_UNAVAILABLE', stepKey: 'BRANCH' }),
+    ]));
+  });
+
   const validator = new WorkflowGraphValidatorService();
 
   it('allows onRevisionStepKey to loop back to an earlier approval step or self', () => {
@@ -436,8 +453,8 @@ describe('WorkflowGraphValidatorService', () => {
   </bpmn:process>
 </bpmn:definitions>`;
     const fields = [
-      { key: 'amount', label: 'Số tiền', type: 'CURRENCY' },
-      { key: 'reason', label: 'Lý do', type: 'TEXT' },
+      { key: 'amount', label: 'Số tiền', type: 'CURRENCY' as const, required: false, order: 1 },
+      { key: 'reason', label: 'Lý do', type: 'TEXT' as const, required: false, order: 2 },
     ];
 
     const gteValid = compiler.compile(buildXml('GREATER_THAN_OR_EQUALS', 'amount'), fields);

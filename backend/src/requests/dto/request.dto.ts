@@ -9,6 +9,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -33,6 +34,11 @@ export class ComposeRequestParamDto {
 }
 
 export class CreateRequestDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4')
+  operationId?: string;
+
   @ApiProperty({ description: 'MongoDB ObjectId của Form Definition đang PUBLISHED.' })
   @IsMongoId()
   formDefinitionId: string;
@@ -56,7 +62,15 @@ export class CreateRequestDto {
   submit?: boolean;
 }
 
-export class UpdateRequestDto {
+export class RequestVersionDto {
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedVersion?: number;
+}
+
+export class UpdateRequestDto extends RequestVersionDto {
   @ApiPropertyOptional({ maxLength: 150 })
   @IsOptional()
   @Transform(trim)

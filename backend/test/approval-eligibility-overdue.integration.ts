@@ -193,7 +193,7 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
       ? service.unlinkManagedEmployee({} as never, linkedId.toString())
       : service.updateManagedAccount({} as never, linkedId.toString(), { employeeId: null });
     await expect(operation).rejects.toMatchObject({ status: 409, response: { code: 'USER_HAS_PENDING_APPROVALS' } });
-    expect((await users.findById(linkedId).lean()).employeeId?.toString()).toBe(linkedEmployeeId.toString());
+    expect((await users.findById(linkedId).lean())?.employeeId?.toString()).toBe(linkedEmployeeId.toString());
     expect(audit.record).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import type { PublicSystemSettings } from '../types/settings'
+import type { PublicSystemSettings } from '../types/settings.js'
 
 let policy: PublicSystemSettings['security'] | undefined
 

@@ -75,6 +75,12 @@ export class Request {
     maxlength: 100,
   })
   requestNo: string;
+
+  @Prop({ type: String, maxlength: 36 })
+  operationId?: string;
+
+  @Prop({ type: String, maxlength: 64, select: false })
+  operationDigest?: string;
   @Prop({ required: true, trim: true, maxlength: 300 }) title: string;
   @Prop({
     type: MongooseSchema.Types.ObjectId,
@@ -212,3 +218,8 @@ RequestSchema.index({ 'requesterSnapshot.workUnitId': 1, createdAt: -1 });
 RequestSchema.index({ status: 1, currentStepKey: 1, updatedAt: -1 });
 RequestSchema.index({ formDefinitionId: 1, status: 1 });
 RequestSchema.index({ workflowDefinitionId: 1, status: 1 });
+
+RequestSchema.index({ requesterUserId: 1, operationId: 1 }, {
+  unique: true,
+  partialFilterExpression: { operationId: { $type: 'string' } },
+});

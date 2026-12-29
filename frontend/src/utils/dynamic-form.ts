@@ -254,7 +254,8 @@ function validateFieldValue(
   } else if (field.type === 'DATE') {
     validType = validDate(value)
   } else if (field.type === 'DATETIME') {
-    validType = typeof value === 'string' && value.includes('T') && !Number.isNaN(Date.parse(value))
+    const match = typeof value === 'string' ? /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/.exec(value) : null
+    validType = Boolean(match && validDate(match[1]) && Number.isFinite(Date.parse(value as string)))
   } else if (field.type === 'SELECT' || field.type === 'RADIO') {
     validType = typeof value === 'string' && optionValueSet(field).has(value)
   } else if (field.type === 'MULTI_SELECT' || field.type === 'CHECKBOX') {

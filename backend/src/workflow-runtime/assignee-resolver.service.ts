@@ -38,7 +38,7 @@ export class AssigneeResolverService {
     request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
     rule: RuntimeAssigneeRule,
     session: ClientSession,
-    options?: { allowSelfApproval?: boolean },
+    options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
   ): Promise<ResolvedAssignee[]> {
     const { snapshots, approverRoles } = await this.eligibleAssignees(request, rule, session, options);
     if (!snapshots.length) {
@@ -87,9 +87,13 @@ export class AssigneeResolverService {
     request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
-    options?: { allowSelfApproval?: boolean },
+    options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
   ) {
-    const initialUsers = await this.resolveRuleUsers(request, rule, session);
+    const directManagerId = options?.directManagerEmployeeId;
+    const routingRequest = directManagerId !== undefined && rule.type === 'REQUESTER_DIRECT_MANAGER'
+      ? { ...request, requesterSnapshot: { ...request.requesterSnapshot, managerEmployeeId: directManagerId ? new Types.ObjectId(directManagerId) : undefined } }
+      : request;
+    const initialUsers = await this.resolveRuleUsers(routingRequest, rule, session);
     const uniqueUsers = new Map(
       initialUsers.map((user) => [user._id.toString(), user]),
     );

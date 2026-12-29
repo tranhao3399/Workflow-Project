@@ -48,7 +48,7 @@ export class RequestActorContextService {
   async resolve(
     userId: string,
     session?: ClientSession,
-    options?: { excludeRequestId?: Types.ObjectId | string },
+    options?: { excludeRequestId?: Types.ObjectId | string; lockIdentity?: boolean },
   ): Promise<RequestActorContext> {
     const querySession = session ?? null;
     const user = await this.users
@@ -76,6 +76,21 @@ export class RequestActorContextService {
       .lean()
       .exec();
     if (!employee) throw this.activeEmployeeRequired();
+
+    if (options?.lockIdentity && session) {
+      // Serialize against account relinking and employee deactivation or manager changes.
+      const userLock = await this.users.updateOne(
+        { _id: user._id, isActive: true, employeeId: employee._id },
+        { $inc: { approvalAssignmentVersion: 1 } },
+        { session, timestamps: false },
+      ).exec();
+      const employeeLock = await this.employees.updateOne(
+        { _id: employee._id, isActive: true },
+        { $inc: { __v: 1 } },
+        { session, timestamps: false },
+      ).exec();
+      if (userLock.matchedCount !== 1 || employeeLock.matchedCount !== 1) throw this.activeEmployeeRequired();
+    }
 
     const excludeId = options?.excludeRequestId
       ? new Types.ObjectId(options.excludeRequestId.toString())

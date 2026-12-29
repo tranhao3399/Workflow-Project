@@ -103,6 +103,7 @@ export class FilesService {
     fieldKey: string,
     upload: Express.Multer.File | undefined,
     user: SafeUser,
+    uploadId?: string,
   ): Promise<StoredFileResponseDto> {
     if (!upload) throw new BadRequestException('Vui lòng chọn tệp cần tải lên.');
     const request = await this.access.requireEditableRequest(requestId, user.id);
@@ -143,7 +144,26 @@ export class FilesService {
       throw new BadRequestException('Phần mở rộng của tệp không khớp với nội dung thực tế.');
     }
 
-    await this.assertUploadSlot(fullRequest, fieldKey, policy.maxFiles);
+    const sha256 = createHash('sha256').update(upload.buffer).digest('hex');
+    const findUploaded = async (session?: ClientSession) => {
+      if (!uploadId) return null;
+      const existing = await this.files.findOne({
+        ownerType: 'REQUEST', ownerId: request._id, uploadedByUserId: user.id,
+        uploadId: uploadId.toLowerCase(), fieldKey,
+        $or: [
+          { status: 'ATTACHED' },
+          { status: 'TEMPORARY', expiresAt: { $gt: new Date() } },
+        ],
+      }).session(session ?? null).exec();
+      if (existing && (existing.sha256 !== sha256 || existing.originalName !== originalName)) {
+        throw new ConflictException('Tệp tải lại không khớp với tệp đã tải trước đó.');
+      }
+      return existing;
+    };
+    const replay = await findUploaded();
+    if (replay) return this.toResponse(replay);
+    // Keyed uploads check quota after taking the request lock so a concurrent retry can find its first upload.
+    if (!uploadId) await this.assertUploadSlot(fullRequest, fieldKey, policy.maxFiles);
 
     const stored = await this.storage.store({ buffer: upload.buffer, extension: detectedType.ext });
     try {
@@ -166,6 +186,8 @@ export class FilesService {
         if (upload.buffer.length > latestPolicy.maxFileSizeBytes || !latestPolicy.allowedMimeTypes.includes(detectedMimeType)) {
           throw new BadRequestException('Tệp không đáp ứng cấu hình hiện tại của trường đính kèm.');
         }
+        const replay = await findUploaded(session);
+        if (replay) return replay;
         await this.assertUploadSlot(current, fieldKey, latestPolicy.maxFiles, session);
         const [created] = await this.files.create([{
           storageProvider: stored.storageProvider,
@@ -175,7 +197,8 @@ export class FilesService {
           detectedMimeType,
           extension: `.${detectedType.ext}`,
           sizeBytes: stored.sizeBytes,
-          sha256: createHash('sha256').update(upload.buffer).digest('hex'),
+          sha256,
+          ...(uploadId ? { uploadId: uploadId.toLowerCase() } : {}),
           uploadedByUserId: new Types.ObjectId(user.id),
           ownerType: 'REQUEST',
           ownerId: request._id,
@@ -209,6 +232,7 @@ export class FilesService {
         }, session);
         return created;
       });
+      if (item.storageKey !== stored.storageKey) await this.storage.remove(stored.storageKey).catch(() => undefined);
       return this.toResponse(item);
     } catch (error) {
       try {
@@ -254,7 +278,7 @@ export class FilesService {
     context: RequestWithContext,
     id: string,
     user: SafeUser,
-  ): Promise<{ id: string }> {
+  ): Promise<{ id: string; previousVersion: number; version: number }> {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('File id không hợp lệ.');
     const userId = new Types.ObjectId(user.id);
     const result = await this.inTransaction(async (session) => {
@@ -275,6 +299,7 @@ export class FilesService {
         throw new ForbiddenException('Phiếu yêu cầu hiện không cho phép thay đổi tệp đính kèm.');
       }
 
+      const previousVersion = request.__v ?? 0;
       const previousStatus = file.status;
       const reference = this.removeFileReference(request.formData, file.fieldKey, file._id.toString());
       if (reference.changed) {
@@ -334,11 +359,11 @@ export class FilesService {
           historicalFilePreserved: preserveHistoricalFile,
         },
       }, session);
-      return { claimed };
+      return { claimed, previousVersion, version: request.__v ?? 0 };
     });
 
     if (result.claimed) await this.finalizeClaimedDeletions([result.claimed]);
-    return { id };
+    return { id, previousVersion: result.previousVersion, version: result.version };
   }
 
   async attachRequestFileReferences(

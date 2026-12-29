@@ -110,6 +110,7 @@ describe('RequestsService leave balance guard and void refund', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     return { service, employees, workflowHistory, session: session as unknown as ClientSession };
   }
@@ -139,7 +140,7 @@ describe('RequestsService leave balance guard and void refund', () => {
         availableAnnualLeaveDays: 4,
       },
     });
-    vi.spyOn(service as never, 'publishedPackage' as never).mockResolvedValue({
+    vi.spyOn(service as unknown as { publishedPackage(): Promise<unknown> }, 'publishedPackage').mockResolvedValue({
       form: formDoc,
       workflow: { _id: requestDoc.workflowDefinitionId, status: 'PUBLISHED', version: 1 },
     } as never);
@@ -174,7 +175,7 @@ describe('RequestsService leave balance guard and void refund', () => {
         availableAnnualLeaveDays: 3,
       },
     });
-    vi.spyOn(service as never, 'publishedPackage' as never).mockResolvedValue({
+    vi.spyOn(service as unknown as { publishedPackage(): Promise<unknown> }, 'publishedPackage').mockResolvedValue({
       form: formDoc,
       workflow: {
         _id: requestDoc.workflowDefinitionId,
@@ -259,8 +260,9 @@ describe('RequestsService leave balance guard and void refund', () => {
       { createFormSnapshot: vi.fn().mockReturnValue({ fields: [] }), createWorkflowSnapshot: vi.fn().mockReturnValue({ steps: [] }) } as never,
       {} as never,
       { next: vi.fn().mockResolvedValue('LEAVE-0009') } as never,
+      {} as never,
     );
-    vi.spyOn(service as never, 'lockPublishedPackage' as never).mockResolvedValue(undefined as never);
+    vi.spyOn(service as unknown as { lockPublishedPackage(): Promise<unknown> }, 'lockPublishedPackage').mockResolvedValue(undefined as never);
 
     const result = await service.create(
       {} as never,
@@ -385,8 +387,9 @@ describe('RequestsService leave balance guard and void refund', () => {
       } as never,
       {} as never,
       {} as never,
+      {} as never,
     );
-    vi.spyOn(service as never, 'publishedPackage' as never).mockResolvedValue({
+    vi.spyOn(service as unknown as { publishedPackage(): Promise<unknown> }, 'publishedPackage').mockResolvedValue({
       form: formDoc,
       workflow,
     } as never);

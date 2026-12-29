@@ -24,10 +24,12 @@ export async function uploadRequestFile(
   file: File,
   fieldKey: string,
   onProgress?: (progress: number) => void,
+  uploadId?: string,
 ): Promise<FileMetadata> {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('fieldKey', fieldKey)
+  if (uploadId) formData.append('uploadId', uploadId)
   return fileOperation(async () => (await apiUploadClient<ApiDataResponse<FileMetadata>>(
     `/requests/${encodeURIComponent(requestId)}/files`,
     formData,
@@ -67,8 +69,10 @@ export async function downloadFile(id: string, filename: string): Promise<void> 
   }
 }
 
-export async function deleteFile(id: string): Promise<{ id: string }> {
-  return fileOperation(async () => (await apiClient<ApiDataResponse<{ id: string }>>(`/files/${encodeURIComponent(id)}`, {
+interface FileRemovalResult { id: string; previousVersion?: number; version?: number }
+
+export async function deleteFile(id: string): Promise<FileRemovalResult> {
+  return fileOperation(async () => (await apiClient<ApiDataResponse<FileRemovalResult>>(`/files/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })).data)
 }

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createConnection, Types, type Connection } from 'mongoose';
 import { AuditLogService } from '../src/audit-logs/audit-log.service.js';
 import { AuditReferenceService } from '../src/audit-logs/audit-reference.service.js';
-import { AuditLogSchema } from '../src/audit-logs/schemas/audit-log.schema.js';
+import { AuditLog, AuditLogSchema } from '../src/audit-logs/schemas/audit-log.schema.js';
 import { AuditOutcome } from '../src/audit-logs/enums/audit-outcome.enum.js';
 import type { RequestWithContext } from '../src/common/http/request-context.interface.js';
 
@@ -16,7 +16,7 @@ describe('immutable audit identity snapshots', () => {
     connection = await createConnection(process.env.MONGODB_TEST_URI ?? 'mongodb://127.0.0.1:27017/?replicaSet=rs0', {
       dbName, serverSelectionTimeoutMS: 5000,
     }).asPromise();
-    service = new AuditLogService(connection.model('AuditLog', AuditLogSchema), undefined, new AuditReferenceService(connection));
+    service = new AuditLogService(connection.model<AuditLog>('AuditLog', AuditLogSchema), undefined, new AuditReferenceService(connection));
   });
   afterAll(async () => {
     if (connection) {
@@ -46,15 +46,15 @@ describe('immutable audit identity snapshots', () => {
         citizenId: '123456789012', passwordHash: 'do-not-log',
       } },
     });
-    const model = connection.model('AuditLog');
-    const original = await model.findOne({ requestId: context.requestId }).lean().exec();
-    expect(original.changes.after.departmentId).toBe(departmentId.toString());
-    expect(original.changes.references.after.departmentId).toEqual({ id: departmentId.toString(), type: 'departments', code: 'IT', name: 'Information Technology' });
-    expect(original.changes.references.after.managerId.code).toBe('NV-001');
-    expect(original.changes.references.after.positionId.code).toBe('LEAD');
-    expect(original.changes.references.after.roleIds[0]).toMatchObject({ code: 'CUSTOM', name: 'Custom role' });
-    expect(original.changes.references.after.groupId.code).toBe('HR');
-    expect(original.changes.references.after.userId).toMatchObject({ code: 'NV-001', name: 'Manager' });
+    const model = connection.model<AuditLog>('AuditLog');
+    const original = await model.findOne({ requestId: context.requestId }).lean().orFail().exec();
+    expect(original.changes?.after?.departmentId).toBe(departmentId.toString());
+    expect(original.changes!.references!.after!.departmentId).toEqual({ id: departmentId.toString(), type: 'departments', code: 'IT', name: 'Information Technology' });
+    expect((original.changes!.references!.after!.managerId as { code?: string }).code).toBe('NV-001');
+    expect((original.changes!.references!.after!.positionId as { code?: string }).code).toBe('LEAD');
+    expect((original.changes!.references!.after!.roleIds as unknown[])[0]).toMatchObject({ code: 'CUSTOM', name: 'Custom role' });
+    expect((original.changes!.references!.after!.groupId as { code?: string }).code).toBe('HR');
+    expect(original.changes!.references!.after!.userId).toMatchObject({ code: 'NV-001', name: 'Manager' });
     expect(JSON.stringify(original)).not.toContain('123456789012');
     expect(JSON.stringify(original)).not.toContain('do-not-log');
     await connection.collection('departments').updateOne({ _id: departmentId }, { $set: { name: 'Renamed' } });
@@ -66,30 +66,30 @@ describe('immutable audit identity snapshots', () => {
     const departmentId = new Types.ObjectId();
     await expect(connection.transaction(async (session) => {
       await connection.collection('departments').insertOne({ _id: departmentId, code: 'TX', name: 'Uncommitted department' }, { session });
-      await service.record({ ...context, requestId: 'rollback-test' }, {
+      await service.record(Object.assign(Object.create(context) as RequestWithContext, { requestId: 'rollback-test' }), {
         action: 'EMPLOYEE.UPDATED', outcome: AuditOutcome.SUCCESS, resource: { type: 'EMPLOYEE' },
         changes: { before: { departmentId: null }, after: { departmentId } },
       }, session);
-      const log = await connection.model('AuditLog').findOne({ requestId: 'rollback-test' }).session(session).lean().exec();
-      expect(log.changes.references.after.departmentId.name).toBe('Uncommitted department');
+      const log = await connection.model<AuditLog>('AuditLog').findOne({ requestId: 'rollback-test' }).session(session).lean().orFail().exec();
+      expect((log.changes!.references!.after!.departmentId as { name?: string }).name).toBe('Uncommitted department');
       throw new Error('rollback');
     })).rejects.toThrow('rollback');
-    expect(await connection.model('AuditLog').countDocuments({ requestId: 'rollback-test' })).toBe(0);
+    expect(await connection.model<AuditLog>('AuditLog').countDocuments({ requestId: 'rollback-test' })).toBe(0);
   });
 
   it('captures nested workflow references and configuration before/after without raw XML or credentials', async () => {
     const role = await connection.collection('roles').findOne({ key: 'CUSTOM' });
-    await service.record({ ...context, requestId: 'nested-test' }, {
+    await service.record(Object.assign(Object.create(context) as RequestWithContext, { requestId: 'nested-test' }), {
       action: 'WORKFLOW.UPDATED', outcome: AuditOutcome.SUCCESS, resource: { type: 'WORKFLOW_DEFINITION' },
       changes: { before: { steps: [{ name: 'Old step' }], description: 'Old description' }, after: {
         description: '', steps: [{ name: 'New step', assigneeRule: { roleIds: [role!._id] }, apiKey: 'do-not-log' }],
         bpmnXml: '<secret/>',
       } },
     });
-    const log = await connection.model('AuditLog').findOne({ requestId: 'nested-test' }).lean().exec();
-    expect(log.changes.before.description).toBe('Old description');
-    expect(log.changes.after.description).toBe('');
-    expect(log.changes.references.after['steps.0.assigneeRule.roleIds'][0].name).toBe('Custom role');
+    const log = await connection.model<AuditLog>('AuditLog').findOne({ requestId: 'nested-test' }).lean().orFail().exec();
+    expect(log.changes?.before?.description).toBe('Old description');
+    expect(log.changes?.after?.description).toBe('');
+    expect((log.changes!.references!.after!['steps.0.assigneeRule.roleIds'] as { name?: string }[])[0].name).toBe('Custom role');
     expect(JSON.stringify(log)).not.toMatch(/do-not-log|<secret/);
   });
 });

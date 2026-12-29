@@ -22,7 +22,7 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
       formCode: 'DE_XUAT_MUA_SAM',
       formName: 'Đề xuất mua sắm thiết bị',
       description:
-        'Quản lý trực tiếp / Quản lý khu vực duyệt cấp 1; tổng giá trị trên 20.000.000 VNĐ trình Giám đốc duyệt cấp 2; sau đó thông báo Kế toán / Mua hàng.',
+        'Quản lý trực tiếp / Quản lý khu vực duyệt cấp 1; tổng giá trị từ 20.000.000 VNĐ trình Giám đốc duyệt cấp 2; sau đó thông báo Kế toán / Mua hàng.',
       bpmnXml: `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:wf="https://workflow-erp.local/schema/bpmn/1.0" id="Definitions_Workflow" targetNamespace="http://bpmn.io/schema/bpmn">
   <bpmn:process id="Process_Workflow" isExecutable="false">
@@ -38,7 +38,7 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:userTask>
     <bpmn:exclusiveGateway id="Gateway_Budget" name="Tổng tiền vượt 20 triệu?">
       <bpmn:extensionElements>
-        <wf:condition stepKey="CONDITION_BUDGET" source="FORM_FIELD" fieldKey="tong_tien" operator="GREATER_THAN" valueJson="20000000" trueFlow="Flow_Over_20M" falseFlow="Flow_UpTo_20M" />
+        <wf:condition stepKey="CONDITION_BUDGET" source="FORM_FIELD" fieldKey="tong_tien" operator="GREATER_THAN_OR_EQUALS" valueJson="20000000" trueFlow="Flow_Over_20M" falseFlow="Flow_UpTo_20M" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_To_Gateway</bpmn:incoming>
       <bpmn:outgoing>Flow_Over_20M</bpmn:outgoing>

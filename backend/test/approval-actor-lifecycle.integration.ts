@@ -41,7 +41,7 @@ describe('Approval actor lifecycle HTTP regression', () => {
     const module = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MailService).useValue({
         sendRequestNotification: vi.fn().mockResolvedValue(false),
-        sendPasswordResetOtp: vi.fn(async (email: string, code: string) => { deliveredCodes.set(email, code); }),
+        sendPasswordResetOtp: vi.fn(async (email: string, code: string) => { deliveredCodes.set(email, code); return true; }),
       })
       .overrideProvider(ApprovalSlaReminderService).useValue({})
       .overrideProvider(TemporaryFileCleanupService).useValue({})
@@ -243,7 +243,7 @@ describe('Approval actor lifecycle HTTP regression', () => {
     expect((await http.patch(`/api/departments/${ids.department}`).auth(adminToken, { type: 'bearer' }).send({ managerEmployeeId: ids.employeeC.toString() })).status).toBe(200);
     expect((await http.patch(`/api/employees/${ids.employeeA}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false })).status).toBe(200);
     const owner = (await records('employees').findOne({ _id: ids.ownerEmployee }))!;
-    const candidates = await app.get(AssigneeResolverService).resolveCandidates({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner', managerEmployeeId: owner.managerId } } as never, { type: 'REQUESTER_DIRECT_MANAGER' });
+    const candidates = await app.get(AssigneeResolverService).resolveCandidates({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner', managerEmployeeId: owner.managerId } } as never, { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false });
     expect(candidates.map(candidate => candidate.userId.toString())).toEqual([ids.other.toString()]);
   });
 

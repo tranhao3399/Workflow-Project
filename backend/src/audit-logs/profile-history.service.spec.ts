@@ -88,7 +88,7 @@ describe('Profile history object authorization', () => {
     }
     const controller = new ProfileHistoryController(fixture().service);
     const request = { user: { id: userId, employeeId: otherId, permissionKeys: [] } };
-    await expect(controller.ownEmployee(request as Parameters<typeof controller.ownEmployee>[0], query)).resolves.toMatchObject({ data: [] });
+    await expect(controller.ownEmployee(request as unknown as Parameters<typeof controller.ownEmployee>[0], query)).resolves.toMatchObject({ data: [] });
     expect(new Reflector().get(REQUIRED_PERMISSIONS_KEY, AuditLogController.prototype.findAll)).toEqual(['AUDIT_LOG.VIEW']);
   });
 });
@@ -98,7 +98,7 @@ describe('Profile history business response allowlist', () => {
     _id: 'audit', occurredAt: new Date('2026-12-24T01:00:00Z'), action: 'EMPLOYEE.UPDATED', resource: { type: 'EMPLOYEE', id: employeeId },
     actor: { userId: otherId, fullName: 'Quản lý', employeeCode: 'NV-001', email: 'private@example.test', rolesAtTime: ['ADMIN'] },
     requestId: 'trace-private', context: { path: '/private', userAgent: 'secret-agent' }, metadata: { reason: 'internal', token: 'secret-token' },
-    changes: { before: { fullName: 'Cũ', annualLeaveDays: 12 }, after: { fullName: 'Mới', annualLeaveDays: 13, managerId: otherId, password: 'secret-password', token: 'secret-token', otp: 'secret-otp', cookie: 'secret-cookie', nested: { secret: true }, rolesAtTime: ['ADMIN'] }, references: { after: { managerId: { id: otherId, type: 'EMPLOYEE', name: 'Quản lý cũ', code: 'NV-001', token: 'reference-secret' }, token: { name: 'hidden-reference' } } } },
+    changes: { before: { fullName: 'Cũ', annualLeaveDays: 12 }, after: { fullName: 'Mới', annualLeaveDays: 13, managerId: otherId, password: 'secret-password', token: 'secret-token', otp: 'secret-otp', cookie: 'secret-cookie', nested: { secret: true }, rolesAtTime: ['ADMIN'] }, references: { after: { managerId: { id: otherId, type: 'EMPLOYEE', name: 'Quản lý cũ', code: 'NV-001', token: 'reference-secret' }, token: { id: otherId, type: 'EMPLOYEE', name: 'hidden-reference' } } } },
   };
 
   it('returns permitted before/after and immutable identity snapshots, without credentials or internal metadata', () => {

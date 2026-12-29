@@ -42,6 +42,7 @@ import {
   RequestIdParamDto,
   RequestResponseDto,
   UpdateRequestDto,
+  RequestVersionDto,
   requestStatusGroups,
 } from './dto/request.dto.js';
 import { RequestsService } from './requests.service.js';
@@ -221,6 +222,7 @@ export class RequestsController {
   }
 
   @Post(':id/submit')
+  @ApiBody({ type: RequestVersionDto, required: false })
   @HttpCode(200)
   @ApiOperation({ summary: 'Gửi phiếu DRAFT vào Workflow' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
@@ -228,16 +230,18 @@ export class RequestsController {
   @ApiResourceConflict()
   @ApiResourceNotFound()
   @ApiValidationError()
-  async submit(@Req() request: RequestWithContext, @Param() params: RequestIdParamDto) {
+  async submit(@Req() request: RequestWithContext, @Param() params: RequestIdParamDto, @Body() input?: RequestVersionDto) {
     return dataResponse(await this.service.submit(
       request,
       this.userId(request),
       params.id,
       this.permissions(request),
+      input?.expectedVersion,
     ));
   }
 
   @Post(':id/resubmit')
+  @ApiBody({ type: RequestVersionDto, required: false })
   @HttpCode(200)
   @ApiOperation({ summary: 'Gửi lại phiếu đã được yêu cầu chỉnh sửa' })
   @ApiParam({ name: 'id', description: 'MongoDB ObjectId của phiếu.' })
@@ -245,12 +249,13 @@ export class RequestsController {
   @ApiResourceConflict()
   @ApiResourceNotFound()
   @ApiValidationError()
-  async resubmit(@Req() request: RequestWithContext, @Param() params: RequestIdParamDto) {
+  async resubmit(@Req() request: RequestWithContext, @Param() params: RequestIdParamDto, @Body() input?: RequestVersionDto) {
     return dataResponse(await this.service.resubmit(
       request,
       this.userId(request),
       params.id,
       this.permissions(request),
+      input?.expectedVersion,
     ));
   }
 

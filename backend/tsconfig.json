@@ -11,6 +11,8 @@
     "experimentalDecorators": true,
     "allowSyntheticDefaultImports": true,
     "target": "ES2023",
+    "lib": ["ES2024"],
+    "rootDir": "..",
     "sourceMap": true,
     "outDir": "./dist",
     "incremental": true,

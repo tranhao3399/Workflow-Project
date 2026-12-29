@@ -89,7 +89,7 @@ export class WorkflowRuntimeService {
       request,
       step.assigneeRule,
       session,
-      { allowSelfApproval: step.allowSelfApproval },
+      { allowSelfApproval: step.allowSelfApproval, directManagerEmployeeId: resubmission?.directManagerEmployeeId },
     );
     const requiredApprovals = this.requiredApprovals(step.approvalMode, assignees.length);
     const stepRunNo = (request.currentStepRunNo ?? 0) + 1;

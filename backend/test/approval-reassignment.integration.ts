@@ -36,9 +36,9 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     const roles = connection.model(Role.name, RoleSchema);
     const departments = connection.model(Department.name, DepartmentSchema);
     const positions = connection.model(Position.name, PositionSchema);
-    const tasks = connection.model(ApprovalTask.name, ApprovalTaskSchema);
-    const requests = connection.model(Request.name, RequestSchema);
-    const histories = connection.model(ApprovalHistory.name, ApprovalHistorySchema);
+    const tasks = connection.model<ApprovalTask>(ApprovalTask.name, ApprovalTaskSchema);
+    const requests = connection.model<Request>(Request.name, RequestSchema);
+    const histories = connection.model<ApprovalHistory>(ApprovalHistory.name, ApprovalHistorySchema);
     await Promise.all([users.init(), employees.init(), roles.init(), departments.init(), positions.init(), tasks.init(), requests.init()]);
     resolver = new AssigneeResolverService(users, employees, roles, departments, positions);
     const runtime = Object.create(WorkflowRuntimeService.prototype) as WorkflowRuntimeService;
@@ -70,13 +70,13 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     ];
     await connection.model(Employee.name).collection.insertMany(employees.map((employee, index) => ({ ...employee, employeeCode: `NV-${index}`, fullName: employee.key, workEmail: `${employee.key}@example.test`, departmentId: employee.key === 'unrelated' ? ids.otherDepartment : ids.department, workUnitId: employee.key === 'foreignPeer' ? ids.otherStore : ids.store, positionId: employee.key === 'unrelated' ? ids.otherPosition : ids.position, isActive: employee.key !== 'inactive' })));
     await connection.model(User.name).collection.insertMany(employees.map(employee => ({ _id: ids[employee.key], email: `${employee.key}@example.test`, employeeId: employee._id, roleIds: [employee.key === 'noPermission' ? ids.otherRole : ids.role], isActive: true })));
-    await connection.model(Request.name).collection.insertOne({
+    await connection.model<Request>(Request.name).collection.insertOne({
       _id: ids.request, requestNo: 'REASSIGN-0001', title: 'Scoped reassignment', status: 'IN_PROGRESS', currentStepKey: 'CURRENT', currentStepRunNo: 1,
       requesterUserId: ids.requester, requesterEmployeeId: ids.requesterEmployee,
       requesterSnapshot: { fullName: 'Requester', departmentId: ids.department, workUnitId: ids.store, managerEmployeeId: ids.actorEmployee },
       formData: { amount: 100 }, workflowSnapshot: { startStepKey: 'CURRENT', steps: [step('CURRENT', rule('REQUESTER_DIRECT_MANAGER')), end] },
     });
-    await connection.model(ApprovalTask.name).create({ _id: ids.task, requestId: ids.request, stepKey: 'CURRENT', stepNameSnapshot: 'Current', stepRunNo: 1, assigneeUserId: ids.actor, assigneeEmployeeId: ids.actorEmployee, assigneeSnapshot: { fullName: 'Actor' }, assigneeRuleSnapshot: { type: 'REQUESTER_DIRECT_MANAGER' }, approvalMode: 'ANY', requiredApprovals: 1, revisionRound: 0, status: 'PENDING' });
+    await connection.model<ApprovalTask>(ApprovalTask.name).create({ _id: ids.task, requestId: ids.request, stepKey: 'CURRENT', stepNameSnapshot: 'Current', stepRunNo: 1, assigneeUserId: ids.actor, assigneeEmployeeId: ids.actorEmployee, assigneeSnapshot: { fullName: 'Actor' }, assigneeRuleSnapshot: { type: 'REQUESTER_DIRECT_MANAGER' }, approvalMode: 'ANY', requiredApprovals: 1, revisionRound: 0, status: 'PENDING' });
   });
   afterAll(async () => {
     if (connection) {
@@ -85,7 +85,7 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     }
   });
   async function configure(current: RuntimeAssigneeRule, following: unknown[] = [], next = 'END') {
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $set: { workflowSnapshot: { startStepKey: 'CURRENT', steps: [step('CURRENT', current, next), ...following, end] } } });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $set: { workflowSnapshot: { startStepKey: 'CURRENT', steps: [step('CURRENT', current, next), ...following, end] } } });
   }
   async function candidates() {
     const request = await connection.model<Request>(Request.name).findById(ids.request).lean().orFail().exec();
@@ -99,9 +99,9 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     expect(await candidates()).toEqual([ids.head.toString()]);
     await service.listReassignCandidates(ids.actor.toString(), ids.task.toString(), ['APPROVALS.HANDLE']);
     expect(await connection.model(User.name).find().lean().exec()).toEqual(before);
-    expect(await connection.model(ApprovalTask.name).countDocuments()).toBe(1);
-    expect(await connection.model(ApprovalHistory.name).countDocuments()).toBe(0);
-    expect((await connection.model(Request.name).findById(ids.request).lean().exec())?.notifiedUserIds ?? []).toEqual([]);
+    expect(await connection.model<ApprovalTask>(ApprovalTask.name).countDocuments()).toBe(1);
+    expect(await connection.model<ApprovalHistory>(ApprovalHistory.name).countDocuments()).toBe(0);
+    expect((await connection.model<Request>(Request.name).findById(ids.request).lean().exec())?.notifiedUserIds ?? []).toEqual([]);
     expect(afterCommit).not.toHaveBeenCalled();
   });
 
@@ -140,7 +140,7 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     await configure(rule('SPECIFIC_USER', { userIds: [ids.future, ids.otherFuture, ids.localPeer] }), following, 'GATE');
     expect(await candidates()).not.toContain(ids.future.toString());
     expect(await candidates()).toContain(ids.otherFuture.toString());
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $set: { 'formData.amount': 10 } });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $set: { 'formData.amount': 10 } });
     expect(await candidates()).toContain(ids.future.toString());
     expect(await candidates()).not.toContain(ids.otherFuture.toString());
     // A later definition is never consulted by the policy.
@@ -160,8 +160,8 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
 
   it('excludes creator, already approved people and every assignee in the current run, regardless of task status', async () => {
     await configure(rule('ROLE', { roleIds: [ids.role] }));
-    const template = (await connection.model(ApprovalTask.name).findById(ids.task).lean().orFail().exec());
-    await connection.model(ApprovalTask.name).collection.insertMany([
+    const template = (await connection.model<ApprovalTask>(ApprovalTask.name).findById(ids.task).lean().orFail().exec());
+    await connection.model<ApprovalTask>(ApprovalTask.name).collection.insertMany([
       { ...template, _id: new Types.ObjectId(), assigneeUserId: ids.prior, stepKey: 'BEFORE', status: 'APPROVED', actedAt: new Date() },
       { ...template, _id: new Types.ObjectId(), assigneeUserId: ids.localPeer, status: 'CANCELLED', cancelReason: 'Earlier reassignment' },
     ]);
@@ -180,12 +180,12 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     await connection.model(Role.name).updateOne({ _id: ids.role }, { $set: { isActive: true } });
     await configure(rule('SPECIFIC_USER', { userIds: [ids.localPeer] }), [], 'MISSING');
     expect(await candidates()).toEqual([]);
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $set: { workflowSnapshot: {} } });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $set: { workflowSnapshot: {} } });
     expect(await candidates()).toEqual([]);
   });
 
   it('fails closed when a department-scoped current or future rule lacks the request department', async () => {
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $unset: { 'requesterSnapshot.departmentId': 1 } });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $unset: { 'requesterSnapshot.departmentId': 1 } });
     for (const type of ['ROLE_IN_REQUESTER_DEPARTMENT', 'POSITION_IN_REQUESTER_DEPARTMENT'] as const) {
       await configure(rule(type, { roleIds: [ids.role], positionIds: [ids.position] }));
       expect(await candidates()).toEqual([]);
@@ -196,9 +196,9 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
 
   it('preserves segregation by employee identity when account links change after creation or an earlier approval', async () => {
     await configure(rule('ROLE', { roleIds: [ids.role] }));
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $set: { requesterUserId: new Types.ObjectId() } });
-    const template = await connection.model(ApprovalTask.name).findById(ids.task).lean().orFail().exec();
-    await connection.model(ApprovalTask.name).collection.insertOne({ ...template, _id: new Types.ObjectId(), stepKey: 'BEFORE', assigneeUserId: new Types.ObjectId(), assigneeEmployeeId: ids.prior, status: 'APPROVED', actedAt: new Date() });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $set: { requesterUserId: new Types.ObjectId() } });
+    const template = await connection.model<ApprovalTask>(ApprovalTask.name).findById(ids.task).lean().orFail().exec();
+    await connection.model<ApprovalTask>(ApprovalTask.name).collection.insertOne({ ...template, _id: new Types.ObjectId(), stepKey: 'BEFORE', assigneeUserId: new Types.ObjectId(), assigneeEmployeeId: ids.prior, status: 'APPROVED', actedAt: new Date() });
     const found = await candidates();
     expect(found).not.toContain(ids.requester.toString());
     expect(found).not.toContain(ids.prior.toString());
@@ -212,8 +212,8 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     for (const id of [ids.localPeer, ids.unrelated]) {
       await expect(service.reassign(context, ids.actor.toString(), ids.task.toString(), id.toString(), 'Business reason', ['APPROVALS.HANDLE'])).rejects.toMatchObject({ response: { code: 'ASSIGNEE_OUTSIDE_REASSIGNMENT_AUTHORITY' } });
     }
-    expect((await connection.model(ApprovalTask.name).findById(ids.task).lean().exec())?.status).toBe('PENDING');
-    expect(await connection.model(ApprovalTask.name).countDocuments()).toBe(1);
+    expect((await connection.model<ApprovalTask>(ApprovalTask.name).findById(ids.task).lean().exec())?.status).toBe('PENDING');
+    expect(await connection.model<ApprovalTask>(ApprovalTask.name).countDocuments()).toBe(1);
     expect(afterCommit).not.toHaveBeenCalled();
   });
 
@@ -222,11 +222,11 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     const listed = await service.listReassignCandidates(ids.actor.toString(), ids.task.toString(), ['APPROVALS.HANDLE']);
     expect(listed.map(candidate => candidate.userId)).toEqual([ids.localPeer.toString()]);
     const result = await service.reassign({ method: 'POST', headers: {} } as RequestWithContext, ids.actor.toString(), ids.task.toString(), ids.localPeer.toString(), 'Business reason', ['APPROVALS.HANDLE']);
-    expect((await connection.model(ApprovalTask.name).findById(ids.task).lean().exec())?.status).toBe('CANCELLED');
-    const replacement = await connection.model(ApprovalTask.name).findById(result.newTaskId).lean().orFail().exec();
+    expect((await connection.model<ApprovalTask>(ApprovalTask.name).findById(ids.task).lean().exec())?.status).toBe('CANCELLED');
+    const replacement = await connection.model<ApprovalTask>(ApprovalTask.name).findById(result.newTaskId).lean().orFail().exec();
     expect(replacement.assigneeUserId.toString()).toBe(ids.localPeer.toString());
     expect(replacement).toMatchObject({ stepKey: 'CURRENT', stepRunNo: 1, status: 'PENDING' });
-    expect((await connection.model(Request.name).findById(ids.request).lean().exec())?.status).toBe('IN_PROGRESS');
+    expect((await connection.model<Request>(Request.name).findById(ids.request).lean().exec())?.status).toBe('IN_PROGRESS');
   });
 
   it('rechecks future routing at confirmation when a form value changed after the dropdown was loaded', async () => {
@@ -235,8 +235,8 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
       step('HIGH', rule('SPECIFIC_USER', { userIds: [ids.future] })), step('LOW', rule('SPECIFIC_USER', { userIds: [ids.otherFuture] })),
     ], 'GATE');
     expect(await candidates()).toEqual([ids.otherFuture.toString()]);
-    await connection.model(Request.name).updateOne({ _id: ids.request }, { $set: { 'formData.amount': 10 } });
+    await connection.model<Request>(Request.name).updateOne({ _id: ids.request }, { $set: { 'formData.amount': 10 } });
     await expect(service.reassign({ method: 'POST', headers: {} } as RequestWithContext, ids.actor.toString(), ids.task.toString(), ids.otherFuture.toString(), 'Business reason', ['APPROVALS.HANDLE'])).rejects.toMatchObject({ response: { code: 'ASSIGNEE_OUTSIDE_REASSIGNMENT_AUTHORITY' } });
-    expect(await connection.model(ApprovalTask.name).countDocuments()).toBe(1);
+    expect(await connection.model<ApprovalTask>(ApprovalTask.name).countDocuments()).toBe(1);
   });
 });

@@ -86,3 +86,10 @@ Lệnh trên khởi chạy đồng thời Frontend và Backend.
 | API | http://localhost:3000/api |
 | Tài liệu API trong môi trường phát triển | http://localhost:3000/api/docs |
 
+
+## Chuẩn bị dữ liệu bảo vệ
+
+- Dùng môi trường và tài khoản demo riêng. Kiểm tra Form và Workflow liên kết đã phát hành, mẫu hiện trong Phiếu của tôi và tài khoản phụ trách từng bước có quyền xử lý.
+- Mẫu Đề nghị mua sắm chuyển Giám đốc duyệt từ 20.000.000 VNĐ. Kiểm tra cả ba mốc 19.999.999, 20.000.000 và 20.000.001 VNĐ. Với mẫu đã có trước, chỉnh toán tử **Lớn hơn hoặc bằng** trên bản nháp bằng Workflow Builder rồi phát hành theo quy trình quản trị.
+- Chọn phiếu nghỉ phép mới với người duyệt đang hoạt động. Mở bằng tài khoản người duyệt để xác nhận phiếu có trong tab Chờ tôi duyệt trước khi diễn tập.
+- **Tạo phiếu mới từ nháp cũ** đưa dữ liệu tương thích sang phiên bản hiện hành. Theo dõi phiếu hiển thị theo phạm vi được cấp và các phiếu nhận từ Workflow để tiếp nhận nghiệp vụ. Trong trang phê duyệt, thao tác đổi người xử lý có tên **Chuyển giao phê duyệt**.

@@ -184,6 +184,9 @@ export type FormDefinitionDocument = HydratedDocument<FormDefinition>;
 
 @Schema({ timestamps: true, collection: 'form_definitions' })
 export class FormDefinition {
+  @Prop({ type: Number, default: 0, select: false })
+  packageUsageVersion?: number;
+
   // Internal write point shared by workflow binding and deletion of this version.
   @Prop({ required: true, default: 0, min: 0, select: false }) referenceRevision: number;
   @Prop({ required: true, trim: true, uppercase: true, maxlength: 80, match: /^[A-Z][A-Z0-9_]*$/ }) code: string;

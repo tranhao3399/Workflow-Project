@@ -54,6 +54,19 @@ describe('ApprovalSlaReminderService', () => {
     await expect(f.session.withTransaction.mock.results[0].value).rejects.toThrow('Simulated failure');
     expect(f.session.endSession).toHaveBeenCalledOnce();
   });
+  it('continues past a full batch of obsolete candidates on the next scan', async () => {
+    const f = fixture();
+    const stale = Array.from({ length: 100 }, () => ({ ...f.task, _id: new Types.ObjectId() }));
+    f.candidates.exec.mockResolvedValueOnce(stale).mockResolvedValueOnce([f.task]);
+    f.requests.findOne.mockReturnValueOnce(query(null));
+    for (let index = 0; index < 99; index += 1) f.requests.findOne.mockReturnValueOnce(query(null));
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(0);
+    await expect(f.service.notifyOverdueTasks()).resolves.toBe(1);
+    expect(f.tasks.find).toHaveBeenLastCalledWith(expect.objectContaining({
+      $or: expect.arrayContaining([expect.objectContaining({ _id: { $gt: stale[99]._id } })]),
+    }));
+  });
+
   it('given every in-app reminder already exists, when scanning after restart, then still process pending email', async () => {
     const f = fixture();
     f.candidates.exec.mockResolvedValue([]);

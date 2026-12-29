@@ -699,6 +699,13 @@ describe('DynamicFormValidatorService TABLE fields', () => {
     expect(validator.validateDefinition(hydratedSubdocLike)).toEqual([]);
   });
 
+  it('rejects rollover dates in DATETIME and allows real leap days', () => {
+    const validator = new DynamicFormValidatorService();
+    const form = { fields: [{ key: 'when', label: 'When', type: 'DATETIME' as const, required: true, order: 1 }] };
+    expect(validator.validateFormData(form, { when: '2026-02-30T09:00' }).valid).toBe(false);
+    expect(validator.validateFormData(form, { when: '2024-02-29T09:00:00.000Z' }).valid).toBe(true);
+  });
+
   it('given DATETIME fields with strict minDateFieldKey comparison, when validating definition and form data, then rejects equal or earlier timestamps and accepts strictly later timestamps', () => {
     const fields = [
       { key: 'ngay_nhan', label: 'Ngày nhận', type: 'DATETIME', required: true, order: 10 },

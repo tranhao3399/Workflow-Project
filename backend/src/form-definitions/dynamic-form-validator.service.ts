@@ -1098,7 +1098,9 @@ export class DynamicFormValidatorService {
   }
 
   private isDateTime(value: unknown): value is string {
-    return typeof value === 'string' && value.includes('T') && !Number.isNaN(Date.parse(value));
+    if (typeof value !== 'string') return false;
+    const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/.exec(value);
+    return Boolean(match && this.isDate(match[1]) && Number.isFinite(Date.parse(value)));
   }
 
   private parseTemporalTimestamp(value: unknown, fieldType: unknown): number | undefined {

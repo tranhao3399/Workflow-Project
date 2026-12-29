@@ -408,9 +408,7 @@ export class EmployeesService {
       ...(input.managerId !== undefined ? ['EMPLOYEE_HIERARCHY'] : []),
       ...(input.departmentId !== undefined || input.positionId !== undefined ? ['POSITION_REFERENCES'] : []),
     ];
-    const updated = locks.length
-      ? await withSerializedTransaction(this.connection, locks, work)
-      : await work();
+    const updated = await withSerializedTransaction(this.connection, locks, work);
     return (await this.toDisplayMany([updated]))[0];
   }
 

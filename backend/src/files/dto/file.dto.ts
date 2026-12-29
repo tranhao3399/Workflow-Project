@@ -1,6 +1,6 @@
 import { Transform } from 'class-transformer';
-import { IsMongoId, IsString, Matches, MaxLength } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsMongoId, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { FileScanStatus, FileStatus } from '../schemas/stored-file.schema.js';
 
 export class RequestFileParamDto {
@@ -16,6 +16,11 @@ export class StoredFileIdParamDto {
 }
 
 export class UploadRequestFileDto {
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID('4')
+  uploadId?: string;
+
   @ApiProperty({ example: 'supportingDocument', maxLength: 80, pattern: '^[A-Za-z][A-Za-z0-9_]*$' })
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString()

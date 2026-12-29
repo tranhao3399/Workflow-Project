@@ -53,7 +53,7 @@ export class FilesController {
   @Post('requests/:requestId/files')
   @UseInterceptors(FileInterceptor('file', {
     storage: memoryStorage(),
-    limits: { files: 1, fields: 1, fileSize: ABSOLUTE_MAX_FILE_SIZE_BYTES },
+    limits: { files: 1, fields: 2, fileSize: ABSOLUTE_MAX_FILE_SIZE_BYTES },
   }))
   @ApiOperation({
     summary: 'Tải tệp lên phiếu yêu cầu',
@@ -68,6 +68,7 @@ export class FilesController {
       properties: {
         file: { type: 'string', format: 'binary' },
         fieldKey: { type: 'string', example: 'supportingDocument' },
+        uploadId: { type: 'string', format: 'uuid' },
       },
     },
   })
@@ -87,6 +88,7 @@ export class FilesController {
       input.fieldKey,
       file,
       user,
+      input.uploadId,
     ));
   }
 

@@ -95,6 +95,29 @@ export class WorkflowGraphValidatorService {
       this.validateStep(step, index, stepsByKey, formFieldsByKey, mode, errors);
     });
     if (stepsByKey.has(startStepKey)) this.validateTraversal(startStepKey, stepsByKey, errors);
+    if (mode === 'publish') {
+      const pending = [startStepKey, ...steps.flatMap((step) =>
+        step.type === 'APPROVAL' && step.allowRevision !== false && step.onRevisionStepKey
+          ? [step.onRevisionStepKey]
+          : [],
+      )];
+      const visited = new Set<string>();
+      for (let index = 0; index < pending.length; index += 1) {
+        const key = pending[index];
+        if (visited.has(key)) continue;
+        visited.add(key);
+        const step = stepsByKey.get(key);
+        if (!step || step.type === 'APPROVAL' || step.type === 'END') continue;
+        if (step.condition?.source === 'APPROVAL_OUTCOME') {
+          this.add(errors, 'APPROVAL_OUTCOME_UNAVAILABLE', 'steps', key,
+            'Có đường đi đến điều kiện kết quả phê duyệt trước khi có quyết định.');
+        }
+        for (const field of forwardTransitionFields) {
+          const target = step[field];
+          if (target) pending.push(target);
+        }
+      }
+    }
     if (!steps.some((step) => step.type === 'END')) this.add(errors, 'END_STEP_REQUIRED', 'steps', undefined, 'Quy trình cần ít nhất một bước kết thúc.');
     return { valid: errors.length === 0, errors };
   }

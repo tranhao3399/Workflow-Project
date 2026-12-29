@@ -14,7 +14,7 @@ import {
   submitRequest,
   updateRequest,
 } from '../../services/requests.service'
-import { uploadRequestFile } from '../../services/files.service'
+import { deleteFile, uploadRequestFile } from '../../services/files.service'
 import { approveTask, getApprovalTask, reassignApprovalTask, rejectTask, requestTaskRevision } from '../../services/approvals.service'
 import { ApiError } from '../../services/api-client'
 import {
@@ -92,6 +92,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
   const actionMenuRef = useRef<HTMLDivElement | null>(null)
   const commentInputRef = useRef<HTMLTextAreaElement | null>(null)
   const composedDraftIdRef = useRef<string | null>(null)
+  const composeOperationId = useRef<string | null>(null)
+  const composeUploads = useRef(new Map<string, { operationId: string; fileId?: string }>())
+  const composeVersion = useRef<number | undefined>(undefined)
   const [migrationReview] = useState<DraftMigrationReviewItem[]>(() => (requestId ? readMigrationReview(requestId) : []))
 
   const isComposeMode = Boolean(!requestId && composeFormId)
@@ -136,6 +139,9 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     const nextTitle = nextContext.defaultTitle || nextContext.formSnapshot.name || ''
     const nextData = nextContext.formData ?? {}
     composedDraftIdRef.current = null
+    composeOperationId.current = null
+    composeUploads.current.clear()
+    composeVersion.current = undefined
     setRequest(null)
     setHistory([])
     setApprovalTask(null)
@@ -353,11 +359,13 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       const latestFormData = rendererRef.current?.getValues() ?? formData
       const pendingFiles = rendererRef.current?.getPendingFiles() ?? {}
       const { cleanData, pendingKeys } = stripPendingFiles(latestFormData)
+      const operationId = composeOperationId.current ??= crypto.randomUUID()
 
       if (submitAfterCreate && pendingKeys.length === 0 && !targetRequestId) {
         const createdAndSubmitted = await createRequest(composeFormId, {
           title: title.trim(),
           formData: cleanData,
+          operationId,
           submit: true,
         })
         notifyRequestMutation(createdAndSubmitted.id)
@@ -366,44 +374,64 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
         return true
       }
 
+      const hasExistingDraft = Boolean(targetRequestId)
       if (!targetRequestId) {
         const created = await createRequest(composeFormId, {
           title: title.trim(),
           formData: cleanData,
+          operationId,
         })
+        composeVersion.current = created.version
         targetRequestId = created.id
         composedDraftIdRef.current = created.id
         notifyRequestMutation(created.id)
-      } else {
-        await updateRequest(targetRequestId, {
-          title: title.trim(),
-          formData: cleanData,
-        })
       }
 
-      if (pendingKeys.length > 0) {
-        const resolvedData: Record<string, unknown> = { ...cleanData }
-        for (const { fieldKey, multiple, entries } of pendingKeys) {
-          const uploadedIds: string[] = Array.isArray(resolvedData[fieldKey])
-            ? [...(resolvedData[fieldKey] as unknown[]).filter((item): item is string => typeof item === 'string')]
-            : typeof resolvedData[fieldKey] === 'string' && resolvedData[fieldKey]
-              ? [resolvedData[fieldKey] as string]
-              : []
-          for (const tempId of entries) {
-            const file = pendingFiles[tempId]
-            if (!file) continue
-            const metadata = await uploadRequestFile(targetRequestId, file, fieldKey)
-            uploadedIds.push(metadata.id)
+      const activeUploads = new Set(pendingKeys.flatMap(({ entries }) => entries))
+      for (const [tempId, uploaded] of composeUploads.current) {
+        if (activeUploads.has(tempId) || !uploaded.fileId) continue
+        try {
+          const removed = await deleteFile(uploaded.fileId)
+          if (removed.previousVersion === composeVersion.current && removed.version !== undefined) {
+            composeVersion.current = removed.version
           }
-          if (uploadedIds.length > 0) {
-            resolvedData[fieldKey] = multiple ? uploadedIds : uploadedIds[0]
-          }
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error
         }
-        await updateRequest(targetRequestId, { formData: resolvedData })
+        composeUploads.current.delete(tempId)
+      }
+
+      const resolvedData: Record<string, unknown> = { ...cleanData }
+      for (const { fieldKey, multiple, entries } of pendingKeys) {
+        const uploadedIds: string[] = Array.isArray(resolvedData[fieldKey])
+          ? [...(resolvedData[fieldKey] as unknown[]).filter((item): item is string => typeof item === 'string')]
+          : typeof resolvedData[fieldKey] === 'string' && resolvedData[fieldKey]
+            ? [resolvedData[fieldKey] as string]
+            : []
+        for (const tempId of entries) {
+          const file = pendingFiles[tempId]
+          if (!file) continue
+          const upload = composeUploads.current.get(tempId) ?? { operationId: crypto.randomUUID() }
+          composeUploads.current.set(tempId, upload)
+          const metadata = await uploadRequestFile(targetRequestId, file, fieldKey, undefined, upload.operationId)
+          upload.fileId = metadata.id
+          uploadedIds.push(metadata.id)
+        }
+        if (uploadedIds.length > 0) {
+          resolvedData[fieldKey] = multiple ? uploadedIds : uploadedIds[0]
+        }
+      }
+      if (hasExistingDraft || pendingKeys.length) {
+        const updated = await updateRequest(targetRequestId, {
+          title: title.trim(),
+          formData: resolvedData,
+          expectedVersion: composeVersion.current,
+        })
+        composeVersion.current = updated.version
       }
       savedFilesReady = true
 
-      if (submitAfterCreate) await submitRequest(targetRequestId)
+      if (submitAfterCreate) await submitRequest(targetRequestId, composeVersion.current)
       notifyRequestMutation(targetRequestId)
       onNotify(
         submitAfterCreate
@@ -450,7 +478,7 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     }
     setMutation('save')
     try {
-      const updated = await updateRequest(request.id, { title: validatedTitle, formData })
+      const updated = await updateRequest(request.id, { title: validatedTitle, formData, expectedVersion: request.version })
       applyRequest(updated)
       notifyRequestMutation(request.id)
       if (showSuccess) {
@@ -499,13 +527,15 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
     }
     setMutation(action)
     try {
+      let expectedVersion = request.version
       if (isDirty) {
-        const updated = await updateRequest(request.id, { title: validatedTitle, formData })
+        const updated = await updateRequest(request.id, { title: validatedTitle, formData, expectedVersion: request.version })
+        expectedVersion = updated.version
         applyRequest(updated)
         notifyRequestMutation(request.id)
       }
-      if (action === 'submit') await submitRequest(request.id)
-      else await resubmitRequest(request.id)
+      if (action === 'submit') await submitRequest(request.id, expectedVersion)
+      else await resubmitRequest(request.id, expectedVersion)
       await refreshAfterMutation(action === 'submit' ? 'Gửi phiếu thành công.' : 'Gửi lại phiếu thành công.')
     } catch (error) {
       showMutationError(error, action === 'submit' ? 'Không thể gửi phiếu.' : 'Không thể gửi lại phiếu.')
@@ -958,6 +988,11 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
           allowFileDelete={editable}
           onChange={setFormData}
           onFileOperationChange={setIsFilesBusy}
+          onFileRemoved={(previous, version) => {
+            setRequest((current) => current?.id === request.id && current.version === previous
+              ? { ...current, version }
+              : current)
+          }}
         />
       </div>
     </SurfaceCard>

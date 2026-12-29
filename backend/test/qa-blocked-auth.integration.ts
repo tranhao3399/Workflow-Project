@@ -72,7 +72,7 @@ describe('Previously blocked authentication and account cases', () => {
     const config = new ConfigService({ JWT_ACCESS_SECRET: testSecret });
     jwt = new JwtService({ secret: testSecret });
     auth = new AuthService(usersService, jwt, audit, {
-      sendPasswordResetOtp: async (email: string, code: string) => { deliveredCodes.set(email, code); },
+      sendPasswordResetOtp: async (email: string, code: string) => { deliveredCodes.set(email, code); return true; },
     } as never, config, sessions, rates, resets);
     strategy = new JwtStrategy(config, usersService, sessions);
     const role = await roles.create({ key: 'QA_ACCOUNT', name: 'QA account', nameNormalized: 'qa account', isActive: true, permissionKeys: [] });

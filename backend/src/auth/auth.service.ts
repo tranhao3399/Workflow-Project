@@ -87,7 +87,13 @@ export class AuthService {
           failureReason: 'Yêu cầu gửi mã OTP quá nhanh (đang trong thời gian chờ).',
         },
       });
-      return this.passwordResetRequestResponse(sendClaim, Boolean(user?.isActive));
+      const pending = user?.isActive && await this.passwordResetRequestModel.findOne({
+        userId: user._id, passwordVersion: user.passwordVersion ?? 0, status: 'PENDING', expiresAt: { $gt: now },
+      }).select('_id').lean().exec();
+      return {
+        ...this.passwordResetRequestResponse(sendClaim, Boolean(pending)),
+        message: 'Vui lòng chờ trước khi yêu cầu gửi mã xác minh mới.',
+      };
     }
 
     const otp = this.createPasswordResetOtp();
@@ -132,11 +138,28 @@ export class AuthService {
       },
       { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     ).exec();
-    this.dispatchPasswordResetOtp(email, otp);
+    const delivered = await this.mailService.sendPasswordResetOtp(email, otp).catch(() => false);
+    if (!delivered) {
+      await this.passwordResetRequestModel.updateOne(
+        { userId: user._id, otpHash, status: 'PENDING' },
+        { $set: { status: 'INVALIDATED', invalidatedAt: new Date() } },
+      ).exec();
+      await this.auditLogService.recordForResolvedActor(request, undefined, {
+        action: 'AUTH.PASSWORD_RESET_OTP_REQUEST_FAILED',
+        outcome: AuditOutcome.FAILED,
+        description: 'Dịch vụ email không tiếp nhận yêu cầu gửi mã xác minh.',
+        resource: this.passwordResetUserResource(safeUser, email),
+        metadata: { failureReason: 'Không gửi được qua kênh email đã cấu hình.' },
+      });
+      return {
+        ...this.passwordResetRequestResponse(sendClaim, false),
+        message: 'Không gửi được mã xác minh. Vui lòng thử lại sau thời gian chờ.',
+      };
+    }
     await this.auditLogService.recordForResolvedActor(request, undefined, {
       action: 'AUTH.PASSWORD_RESET_OTP_REQUESTED',
       outcome: AuditOutcome.SUCCESS,
-      description: 'Đã yêu cầu và gửi mã OTP đặt lại mật khẩu qua email.',
+      description: 'Dịch vụ email đã tiếp nhận yêu cầu gửi mã xác minh đặt lại mật khẩu.',
       resource: this.passwordResetUserResource(safeUser, email),
       metadata: {
         recipientEmail: email,
@@ -733,12 +756,6 @@ export class AuthService {
 
   private createPasswordResetOtp(): string {
     return randomInt(0, 1_000_000).toString().padStart(6, '0');
-  }
-
-  private dispatchPasswordResetOtp(email: string, otp: string): void {
-    // SMTP delivery is external I/O. The reset request is already persisted, so
-    // the API can respond without making the user wait for the mail server.
-    void this.mailService.sendPasswordResetOtp(email, otp).catch(() => undefined);
   }
 
   private createResetToken(): string { return randomBytes(48).toString('base64url'); }

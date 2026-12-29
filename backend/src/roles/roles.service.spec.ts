@@ -172,13 +172,13 @@ describe('RolesService system-role permission migration', () => {
     expect(keys.has('APPROVALS.REASSIGN')).toBe(false);
     expect(keys.has('DASHBOARD.VIEW')).toBe(false);
     expect(keys.has('APPROVALS.HANDLE')).toBe(true);
-    expect(PERMISSION_REGISTRY.some((item) => item.module === 'DASHBOARD')).toBe(false);
+    expect(PERMISSION_REGISTRY.some((item) => String(item.module) === 'DASHBOARD')).toBe(false);
 
     const requestPermissions = PERMISSION_REGISTRY.filter((item) => item.module === 'REQUESTS');
     expect(requestPermissions.map((item) => item.key)).toEqual([
       'APPROVALS.HANDLE',
       'REQUESTS.VIEW_ALL',
     ]);
-    expect(PERMISSION_REGISTRY.some((item) => item.module === 'APPROVALS')).toBe(false);
+    expect(PERMISSION_REGISTRY.some((item) => String(item.module) === 'APPROVALS')).toBe(false);
   });
 });

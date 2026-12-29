@@ -83,6 +83,7 @@ export interface ApprovalDecisionContext {
 
 /** Notification copy only; never used to choose workflow transitions or assignees. */
 export interface ResubmissionNotificationContext {
+  directManagerEmployeeId?: string | null;
   revisionActorUserIds: ReadonlySet<string>;
   resubmittedAt: Date;
   revisionRound: number;

@@ -80,6 +80,7 @@ export interface DynamicFormRendererProps {
   onChange?: (values: Record<string, unknown>) => void
   onValidationChange?: (validation: DynamicFormValidationResult) => void
   onFileOperationChange?: (busy: boolean) => void
+  onFileRemoved?: (previousVersion: number, version: number) => void
 }
 
 interface TouchedState {
@@ -117,6 +118,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
   onChange,
   onValidationChange,
   onFileOperationChange,
+  onFileRemoved,
 }, ref) {
   const source = formDefinition ?? formSnapshot
   const rawSupportedFields = useMemo(() => supportedFormFields(source?.fields ?? []), [source])
@@ -421,6 +423,7 @@ export const DynamicFormRenderer = forwardRef<DynamicFormRendererHandle, Dynamic
                     onRemoveTableRow={() => clearTouchedPrefix(field.key)}
                     onStagePendingFile={stagePendingFile}
                     onUnstagePendingFile={unstagePendingFile}
+                    onFileRemoved={onFileRemoved}
                     onBeginFileOperation={() => beginFileOperation(field.key)}
                   />}
               {error && <small className="dynamic-form-error" id={`${field.key}-error`} role="alert">{error.message}</small>}
@@ -451,6 +454,7 @@ interface EditableFieldProps {
   onRemoveTableRow: () => void
   onStagePendingFile: (tempId: string, file: File) => void
   onUnstagePendingFile: (tempId: string) => void
+  onFileRemoved?: (previousVersion: number, version: number) => void
   onBeginFileOperation: () => () => void
 }
 
@@ -473,6 +477,7 @@ function EditableField({
   onRemoveTableRow,
   onStagePendingFile,
   onUnstagePendingFile,
+  onFileRemoved,
   onBeginFileOperation,
 }: EditableFieldProps) {
   const effectivePlaceholder = field.autoFill
@@ -563,6 +568,7 @@ function EditableField({
       requestId={requestId}
       pendingFiles={pendingFiles}
       allowDelete={allowFileDelete}
+      onFileRemoved={onFileRemoved}
       onBeginFileOperation={onBeginFileOperation}
       errorId={errorId}
       onChange={onChange}
@@ -1040,6 +1046,7 @@ interface DynamicFileFieldProps {
   requestId?: string
   pendingFiles: Readonly<Record<string, File>>
   allowDelete: boolean
+  onFileRemoved?: (previousVersion: number, version: number) => void
   onBeginFileOperation?: () => () => void
   errorId?: string
   onChange: (value: unknown) => void
@@ -1055,6 +1062,7 @@ function DynamicFileField({
   requestId,
   pendingFiles,
   allowDelete,
+  onFileRemoved,
   onBeginFileOperation,
   errorId,
   onChange,
@@ -1246,6 +1254,7 @@ function DynamicFileField({
           onMetadataLoaded={(metadata) => registerMetadata(fileId, metadata)}
           onPreview={(metadata) => void openPreviewForId(fileId, metadata)}
           onDeleted={() => removeValue(fileId)}
+          onFileRemoved={onFileRemoved}
           onBeginFileOperation={onBeginFileOperation}
         />
       ))}</div>}
@@ -1290,6 +1299,7 @@ function DynamicFileItem({
   onMetadataLoaded,
   onPreview,
   onDeleted,
+  onFileRemoved,
   onBeginFileOperation,
 }: {
   fileId: string
@@ -1299,6 +1309,7 @@ function DynamicFileItem({
   onMetadataLoaded: (metadata: FileMetadata) => void
   onPreview: (metadata?: FileMetadata) => void
   onDeleted: () => void
+  onFileRemoved?: (previousVersion: number, version: number) => void
   onBeginFileOperation?: () => () => void
 }) {
   const [state, setState] = useState<{ metadata?: FileMetadata; error?: string }>(() => initialMetadata ? { metadata: initialMetadata } : {})
@@ -1367,7 +1378,10 @@ function DynamicFileItem({
       if (action === 'download') {
         await downloadFile(fileId, metadata.originalName)
       } else {
-        await deleteFile(fileId)
+        const result = await deleteFile(fileId)
+        if (result.previousVersion !== undefined && result.version !== undefined) {
+          onFileRemoved?.(result.previousVersion, result.version)
+        }
         onDeleted()
       }
     } catch (error) {

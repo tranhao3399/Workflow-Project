@@ -12,7 +12,7 @@ function setup(status: 'DRAFT' | 'IN_PROGRESS' = 'DRAFT') {
 }
 
 describe('FileAccessService draft privacy', () => {
-  it.each([[], ['REQUESTS.VIEW_ALL']])('given a manager or global reader %j, when reading another employee draft attachment, then return 403', async (permissions) => {
+  it.each<[string[]]>([[[]], [['REQUESTS.VIEW_ALL']]])('given a manager or global reader %j, when reading another employee draft attachment, then return 403', async (permissions) => {
     const { service, file, tasks, scope } = setup();
     await expect(service.requireFileReadAccess(file, new Types.ObjectId().toString(), permissions)).rejects.toMatchObject({ status: 403 });
     expect(tasks.exists).not.toHaveBeenCalled();

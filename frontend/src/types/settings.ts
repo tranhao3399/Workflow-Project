@@ -1,4 +1,4 @@
-import type { DashboardView } from './erp'
+import type { DashboardView } from './erp.js'
 
 export interface GeneralSystemSettings {
   companyName: string

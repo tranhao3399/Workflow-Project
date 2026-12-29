@@ -26,7 +26,7 @@ describe('Definition activity access', () => {
         getHandler: () => controller.prototype.activity,
         getClass: () => controller,
         switchToHttp: () => ({ getRequest: () => request }),
-      } as ExecutionContext;
+      } as unknown as ExecutionContext;
       return new PermissionGuard(new Reflector(), connection).canActivate(context);
     };
 

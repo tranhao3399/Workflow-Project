@@ -14,12 +14,14 @@ import type { ApiDataResponse } from './api-client'
 import { withQuery } from './query-params'
 
 export interface CreateRequestInput {
+  operationId?: string
   title?: string
   formData?: Record<string, unknown>
   submit?: boolean
 }
 
 export interface UpdateRequestInput {
+  expectedVersion?: number
   title?: string
   formData?: Record<string, unknown>
 }
@@ -96,14 +98,15 @@ export async function recreateRequestFromDraft(id: string): Promise<RecreateDraf
   })).data
 }
 
-async function transitionRequest(id: string, action: 'submit' | 'resubmit'): Promise<RequestRecord> {
+async function transitionRequest(id: string, action: 'submit' | 'resubmit', expectedVersion?: number): Promise<RequestRecord> {
   return (await apiClient<ApiDataResponse<RequestRecord>>(`/requests/${encodeURIComponent(id)}/${action}`, {
     method: 'POST',
+    ...(expectedVersion == null ? {} : { body: JSON.stringify({ expectedVersion }) }),
   })).data
 }
 
-export const submitRequest = (id: string) => transitionRequest(id, 'submit')
-export const resubmitRequest = (id: string) => transitionRequest(id, 'resubmit')
+export const submitRequest = (id: string, version?: number) => transitionRequest(id, 'submit', version)
+export const resubmitRequest = (id: string, version?: number) => transitionRequest(id, 'resubmit', version)
 
 export async function deleteRequest(id: string): Promise<{ id: string }> {
   return (await apiClient<ApiDataResponse<{ id: string }>>(`/requests/${encodeURIComponent(id)}`, {

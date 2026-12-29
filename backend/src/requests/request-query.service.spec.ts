@@ -22,7 +22,7 @@ describe('RequestQueryService draft history privacy', () => {
     return { service, owner, record, histories, scope, history };
   }
 
-  it.each([[], ['REQUESTS.VIEW_ALL']])('given a manager/global reader %j, when reading another user draft history, then return 403 before reading history', async (permissions) => {
+  it.each<[string[]]>([[[]], [['REQUESTS.VIEW_ALL']]])('given a manager/global reader %j, when reading another user draft history, then return 403 before reading history', async (permissions) => {
     const { service, record, histories, scope } = setup();
     await expect(service.history(new Types.ObjectId().toString(), record._id.toString(), permissions)).rejects.toMatchObject({ status: 403 });
     expect(histories.find).not.toHaveBeenCalled();

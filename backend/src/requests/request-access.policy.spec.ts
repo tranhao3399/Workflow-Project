@@ -39,7 +39,7 @@ describe('RequestAccessPolicy organization scope', () => {
     expect(actions.canReject).toBe(false);
     expect(actions.canReassign).toBe(false);
   });
-  it.each([[], ['REQUESTS.VIEW_ALL']])('given a non-owner with managed scope or global permissions %j, when reading a draft, then return 403 before any scope/task lookup', async (permissions) => {
+  it.each<[string[]]>([[[]], [['REQUESTS.VIEW_ALL']]])('given a non-owner with managed scope or global permissions %j, when reading a draft, then return 403 before any scope/task lookup', async (permissions) => {
     const { policy, tasks, scope } = createPolicy(true, true);
     const userId = new Types.ObjectId();
     await expect(policy.requireReadAccess(

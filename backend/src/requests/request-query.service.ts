@@ -710,6 +710,7 @@ export class RequestQueryService {
     const statusLabel = REQUEST_STATUS_LABELS[request.status];
     return {
       ...summary,
+      version: request.__v ?? 0,
       workflowDefinitionId: request.workflowDefinitionId.toString(),
       workflowVersion: request.workflowVersion,
       formData: request.formData,

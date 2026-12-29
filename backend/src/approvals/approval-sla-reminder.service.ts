@@ -15,6 +15,7 @@ export class ApprovalSlaReminderService implements OnModuleInit, OnModuleDestroy
   private readonly logger = new Logger(ApprovalSlaReminderService.name);
   private scanTimer?: NodeJS.Timeout;
   private scanRunning = false;
+  private scanCursor?: { dueAt: Date; id: Types.ObjectId };
 
   constructor(
     @InjectModel(ApprovalTask.name) private readonly approvalTasks: Model<ApprovalTask>,
@@ -45,11 +46,20 @@ export class ApprovalSlaReminderService implements OnModuleInit, OnModuleDestroy
     this.scanRunning = true;
     try {
       const now = new Date();
+      const cursor = this.scanCursor;
       const tasks = await this.approvalTasks.find({
+        ...(cursor ? { $or: [
+          { dueAt: { $gt: cursor.dueAt, $lte: now } },
+          { dueAt: cursor.dueAt, _id: { $gt: cursor.id } },
+        ] } : {}),
         status: 'PENDING',
         dueAt: { $lte: now },
         slaReminderSentAt: { $exists: false },
       }).sort({ dueAt: 1, _id: 1 }).limit(SLA_SCAN_BATCH_SIZE).lean().exec();
+      const last = tasks.at(-1);
+      this.scanCursor = tasks.length === SLA_SCAN_BATCH_SIZE && last?.dueAt
+        ? { dueAt: last.dueAt, id: last._id }
+        : undefined;
       let notifiedCount = 0;
       for (const task of tasks) {
         try {

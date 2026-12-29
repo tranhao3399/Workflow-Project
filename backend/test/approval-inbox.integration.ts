@@ -22,7 +22,7 @@ describe('Approval inbox query integration', () => {
     const histories = connection.model(ApprovalHistory.name, ApprovalHistorySchema);
     const requests = connection.model(Request.name, RequestSchema);
     await Promise.all([tasks.init(), histories.init(), requests.init()]);
-    service = new ApprovalsService(connection, tasks, histories, requests, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    service = new ApprovalsService(connection, tasks, histories, requests, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   });
   beforeEach(async () => { await Promise.all(Object.values(connection.collections).map(collection => collection.deleteMany({}))); });
   afterAll(async () => { if (connection) { await connection.dropDatabase(); await connection.close(); } });

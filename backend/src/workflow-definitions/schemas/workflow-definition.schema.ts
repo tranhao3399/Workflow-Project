@@ -133,6 +133,9 @@ export type WorkflowDefinitionDocument = HydratedDocument<WorkflowDefinition>;
 
 @Schema({ timestamps: true, collection: 'workflow_definitions' })
 export class WorkflowDefinition {
+  @Prop({ type: Number, default: 0, select: false })
+  packageUsageVersion?: number;
+
   @Prop({ required: true, trim: true, uppercase: true, maxlength: 80, match: /^[A-Z][A-Z0-9_]*$/ }) code: string;
   @Prop({ required: true, min: 1 }) version: number;
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'WorkflowDefinition', required: false }) previousVersionId?: Types.ObjectId;

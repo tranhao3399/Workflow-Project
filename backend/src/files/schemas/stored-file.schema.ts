@@ -14,6 +14,8 @@ export type StoredFileDocument = HydratedDocument<StoredFile>;
 
 @Schema({ timestamps: true, collection: 'files' })
 export class StoredFile {
+  @Prop({ type: String, maxlength: 36 }) uploadId?: string;
+
   @Prop({ required: true, type: String, enum: storageProviders }) storageProvider: StorageProvider;
   @Prop({ required: false, trim: true, maxlength: 160 }) bucket?: string;
   @Prop({ required: true, trim: true, maxlength: 1000 }) storageKey: string;
@@ -58,3 +60,5 @@ StoredFileSchema.index({ uploadedByUserId: 1, status: 1, createdAt: -1 });
 StoredFileSchema.index({ status: 1, expiresAt: 1 });
 StoredFileSchema.index({ status: 1, deletionClaimedAt: 1 });
 StoredFileSchema.index({ sha256: 1 });
+
+StoredFileSchema.index({ ownerId: 1, uploadedByUserId: 1, uploadId: 1 });

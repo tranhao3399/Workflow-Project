@@ -646,6 +646,7 @@ export class MailService {
     const secret = this.configService.get<string>('MAIL_WEBHOOK_SECRET')?.trim() || undefined;
     const response = await fetch(webhookUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(12_000),
       headers: {
         'content-type': 'application/json',
         accept: 'application/json',
@@ -685,6 +686,7 @@ export class MailService {
   ): Promise<void> {
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
+      signal: AbortSignal.timeout(12_000),
       headers: {
         'api-key': apiKey,
         'content-type': 'application/json',
@@ -727,7 +729,7 @@ export class MailService {
     if (this.transporter && this.transporterKey === nextKey) {
       return this.transporter;
     }
-    this.transporter = nodemailer.createTransport({ host, port, secure, auth: { user, pass: password } });
+    this.transporter = nodemailer.createTransport({ host, port, secure, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 12_000, auth: { user, pass: password } });
     this.transporterKey = nextKey;
     return this.transporter;
   }

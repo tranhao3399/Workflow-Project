@@ -231,7 +231,7 @@ describe('comment notifications with real replica-set transactions', () => {
     const find = notifications.find.bind(notifications);
     vi.spyOn(notifications, 'find').mockImplementation((filter) => {
       const query = find(filter);
-      if (filter?.type === 'COMMENT') {
+      if ((filter as { type?: string } | undefined)?.type === 'COMMENT') {
         const exec = query.exec.bind(query);
         vi.spyOn(query, 'exec').mockImplementation(async () => { const rows = await exec(); captured.resolve(); await release.promise; return rows; });
       }

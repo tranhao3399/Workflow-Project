@@ -49,8 +49,9 @@ function setup(kind: string, oldDays: number, nextDays: number, balance: number)
     { record: vi.fn() } as never, { record: vi.fn() } as never, notifications as never,
     { findOne: vi.fn().mockResolvedValue({ id: request._id.toString(), status: 'IN_PROGRESS' }) } as never,
     { ownedRequest: vi.fn().mockResolvedValue(request) } as never,
-    { resolve: vi.fn().mockResolvedValue({ requesterSnapshot: request.requesterSnapshot, autoFillProfile: { annualLeaveDays: balance, availableAnnualLeaveDays: balance } }) } as never,
+    { resolve: vi.fn().mockResolvedValue({ employeeId: request.requesterEmployeeId, requesterSnapshot: request.requesterSnapshot, autoFillProfile: { annualLeaveDays: balance, availableAnnualLeaveDays: balance } }) } as never,
     new RequestSnapshotFactory(validator), {} as never, {} as never,
+    {} as never,
   );
   return { service, request, userId, employees, runtime, session, tasks, notifications };
 }

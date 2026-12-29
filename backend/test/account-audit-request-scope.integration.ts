@@ -1,3 +1,4 @@
+import { WorkspaceModuleGroup } from '../src/workspace-modules/enums/workspace-module-group.enum.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { getConnectionToken } from '@nestjs/mongoose';
@@ -60,7 +61,7 @@ describe('Account audit identity and request ownership integration', () => {
       await connection.collection('employees').insertOne({ _id: employeeId, employeeCode: `NV-${key.toUpperCase()}`, fullName: key === 'actor' ? 'Tên người quản trị '.repeat(7).trim() : `Nhân viên ${key}`, departmentId: key === 'viewer' ? ids.otherDepartment : ids.department, positionId: ids.position, isActive: true, workEmail: `${key}@example.invalid` });
       await model<User>(User.name).create({ _id: ids[key], email: `${key}@example.invalid`, displayName: key, passwordHash: 'unused-fixture-hash', employeeId, roleIds: [ids.role], isActive: true });
     }
-    await model<WorkspaceModule>(WorkspaceModule.name).create({ moduleKey: 'REQUEST_MONITORING', name: 'Theo dõi phiếu', path: '/request-monitoring', icon: 'clipboard-list', groupKey: 'WORKSPACE', sortOrder: 35, isEnabled: true, isCore: false });
+    await model<WorkspaceModule>(WorkspaceModule.name).create({ moduleKey: 'REQUEST_MONITORING', name: 'Theo dõi phiếu', path: '/request-monitoring', icon: 'clipboard-list', groupKey: WorkspaceModuleGroup.WORKSPACE, sortOrder: 35, isEnabled: true, isCore: false });
   });
   afterAll(async () => { vi.restoreAllMocks(); if (connection) await connection.dropDatabase(); if (module) await module.close(); });
 

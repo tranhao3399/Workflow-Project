@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { AuditOutcome } from '../src/audit-logs/enums/audit-outcome.enum.js';
 import { Reflector } from '@nestjs/core';
 import type { ExecutionContext } from '@nestjs/common';
 import { RolesController } from '../src/roles/roles.controller.js';
@@ -11,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Readable } from 'node:stream';
-import type { Connection, Model, ClientSession } from 'mongoose';
+import { Types, type Connection, type Model, type ClientSession } from 'mongoose';
 import { AuditLogService } from '../src/audit-logs/audit-log.service.js';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard.js';
 import { AuthService } from '../src/auth/auth.service.js';
@@ -123,8 +125,8 @@ describe('Workflow business integration', () => {
     await moduleRef.close();
   });
 
-  async function reviewPermissions(userId: string, permissions: string[]) {
-    const role = await model<Role>(Role.name).create({ key: `REVIEW_${Date.now()}`, name: 'Review permissions', nameNormalized: 'review permissions', permissionKeys: permissions });
+  async function reviewPermissions(userId: string, permissions: readonly string[]) {
+    const role = await model<Role>(Role.name).create({ key: `REVIEW_${Date.now()}`, name: 'Review permissions', nameNormalized: 'review permissions', permissionKeys: [...permissions] });
     await model<User>(User.name).updateOne({ _id: userId }, { $addToSet: { roleIds: role._id } });
   }
 
@@ -139,6 +141,79 @@ describe('Workflow business integration', () => {
     await app.init();
     return app;
   }
+
+  it('replays a retried creation only once and rejects reuse with different content', async () => {
+    const fixture = await seedPublishedFixture();
+    const context = requestContext(fixture.requester, [], 'POST', '/requests');
+    const input = { formDefinitionId: fixture.formId, operationId: randomUUID(), formData: { reason: 'One submission' }, submit: true };
+    const send = () => requestsService.create(context, fixture.requesterUserId, input);
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(first.id).toBe(second.id);
+    expect(await model<Request>(Request.name).countDocuments({ requesterUserId: fixture.requesterUserId })).toBe(1);
+    expect(await model<ApprovalTask>(ApprovalTask.name).countDocuments({ requestId: first.id, status: 'PENDING' })).toBe(1);
+    await expect(requestsService.create(context, fixture.requesterUserId, { ...input, formData: { reason: 'Different' } }))
+      .rejects.toMatchObject({ status: 409, response: { code: 'REQUEST_OPERATION_MISMATCH' } });
+  });
+
+  it('rejects stale draft edits and submission when a different tab saves a new version', async () => {
+    const fixture = await seedPublishedFixture();
+    const context = requestContext(fixture.requester, [], 'POST', '/requests');
+    const userId = fixture.requesterUserId;
+    const draft = await requestsService.create(context, userId, { formDefinitionId: fixture.formId, formData: { reason: 'First' } });
+    const updated = await requestsService.update(context, userId, draft.id, { expectedVersion: draft.version, formData: { reason: 'New' } });
+    expect(updated.version).toBeGreaterThan(draft.version);
+    await expect(requestsService.update(context, userId, draft.id, { expectedVersion: draft.version, formData: { reason: 'Stale' } }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(requestsService.submit(context, userId, draft.id, [], draft.version)).rejects.toMatchObject({ status: 409 });
+    expect(await requestsService.submit(context, userId, draft.id, [], updated.version)).toMatchObject({ status: 'IN_PROGRESS', formData: { reason: 'New' } });
+  });
+
+  it.each([false, true])('rejects resubmission after requester relinking or unlinking (relink=%s)', async (relink) => {
+    const fixture = await seedPublishedFixture();
+    const { requestId, taskId } = await createSubmittedRequest(fixture);
+    const owner = requestContext(fixture.requester, [], 'POST', '/requests');
+    await approvalsService.requestRevision(
+      requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'),
+      fixture.approverUserId, taskId, 'More details', APPROVAL_PERMISSIONS,
+    );
+    const users = model<User>(User.name);
+    const current = await users.findById(fixture.requesterUserId).orFail();
+    const replacement = await model<Employee>(Employee.name).findById(current.employeeId).lean().orFail();
+    const replacementId = new Types.ObjectId();
+    if (relink) {
+      await model<Employee>(Employee.name).create({
+        ...replacement, _id: replacementId, employeeCode: 'EMP-REPLACEMENT',
+        fullName: 'Replacement Employee', fullNameNormalized: 'replacement employee',
+        workEmail: 'replacement@example.test',
+      });
+      await users.updateOne({ _id: current._id }, { $set: { employeeId: replacementId } });
+    } else {
+      await users.updateOne({ _id: current._id }, { $unset: { employeeId: 1 } });
+    }
+    await expect(requestsService.resubmit(owner, current.id, requestId)).rejects.toMatchObject({
+      status: 409, response: { code: relink ? 'REQUEST_EMPLOYEE_CHANGED' : 'ACTIVE_EMPLOYEE_REQUIRED' },
+    });
+    expect((await model<Request>(Request.name).findById(requestId).orFail()).status).toBe('REVISION_REQUESTED');
+  });
+
+  it('assigns the active direct manager on resubmission while preserving the submitted snapshot', async () => {
+    const fixture = await seedPublishedFixture();
+    await reviewPermissions(fixture.outsiderUserId, APPROVAL_PERMISSIONS);
+    const { requestId, taskId } = await createSubmittedRequest(fixture);
+    const owner = requestContext(fixture.requester, [], 'POST', '/requests');
+    await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'),
+      fixture.approverUserId, taskId, 'More details', APPROVAL_PERMISSIONS);
+    const requests = model<Request>(Request.name);
+    const before = await requests.findById(requestId).orFail();
+    const employees = model<Employee>(Employee.name);
+    await employees.updateOne({ _id: before.requesterEmployeeId }, { $set: { managerId: fixture.outsider.employeeId } });
+    await model<User>(User.name).updateOne({ _id: fixture.approverUserId }, { $set: { isActive: false } });
+    await requestsService.resubmit(owner, fixture.requesterUserId, requestId);
+    const task = await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId, status: 'PENDING' }).orFail();
+    expect(task.assigneeUserId.toString()).toBe(fixture.outsiderUserId);
+    const after = await requests.findById(requestId).orFail();
+    expect(after.requesterSnapshot.managerEmployeeId?.toString()).toBe(before.requesterSnapshot.managerEmployeeId?.toString());
+  });
 
   it('keeps future approvers out, retains previous participants and preserves automatic handoff access through a real multi-step workflow', async () => {
     const fixture = await seedPublishedFixture();
@@ -165,7 +240,7 @@ describe('Workflow business integration', () => {
     await comment(fixture.requesterUserId, fixture.requester);
     expect(await model<Notification>(Notification.name).countDocuments({ recipientUserId: fixture.outsiderUserId, type: 'COMMENT' })).toBe(1);
     const second = (await model<ApprovalTask>(ApprovalTask.name).findOne({ requestId: submitted.requestId, status: 'PENDING' }))!;
-    await approvalsService.approve(requestContext(fixture.outsider, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.outsiderUserId, second.id, undefined, APPROVAL_PERMISSIONS);
+    await approvalsService.approve(requestContext(fixture.outsider, [...APPROVAL_PERMISSIONS], 'POST', '/approve'), fixture.outsiderUserId, second.id, undefined, APPROVAL_PERMISSIONS);
     const received = await requestsService.findOne(handoff.id, submitted.requestId, []);
     expect(received.status).toBe('APPROVED');
     expect(received.availableActions).toMatchObject({ canComment: true, canApprove: false });
@@ -576,6 +651,24 @@ describe('Workflow business integration', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('accepts a retry of an upload even after its first response was lost and its field is full', async () => {
+    const fixture = await seedPublishedFixture();
+    const context = requestContext(fixture.requester, [], 'POST', '/files');
+    const draft = await requestsService.create(context, fixture.requesterUserId, { formDefinitionId: fixture.formId });
+    await model<Request>(Request.name).updateOne({ _id: draft.id }, { $set: { 'formSnapshot.fields.$[field].fileConfig.maxFiles': 1 } },
+      { arrayFilters: [{ 'field.key': 'attachment' }] });
+    const operationId = randomUUID();
+    const upload = { originalname: 'test.pdf', mimetype: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nProof\n%%EOF') } as Express.Multer.File;
+    const send = () => filesService.uploadToRequest(context, draft.id, 'attachment', upload, fixture.requester, operationId);
+    const [stored, retry] = await Promise.all([send(), send()]);
+    expect(retry.id).toBe(stored.id);
+    expect(await model<StoredFile>(StoredFile.name).countDocuments({ ownerId: draft.id })).toBe(1);
+    const file = await model<StoredFile>(StoredFile.name).findById(stored.id).orFail();
+    storedKeys.push(file.storageKey);
+    await expect(filesService.uploadToRequest(context, draft.id, 'attachment', { ...upload, originalname: 'different.pdf' }, fixture.requester, operationId))
+      .rejects.toMatchObject({ status: 409 });
+  });
+
   it('given two uploads to a field allowing one file, when both blobs finish together, then accept one and remove the rejected blob', async () => {
     const fixture = await seedPublishedFixture();
     const context = requestContext(fixture.requester, [], 'POST', '/files');
@@ -891,7 +984,7 @@ describe('Workflow business integration', () => {
     await groupService.create(context, { code: 'HISTORY_B', name: 'History B' });
     const position = await model<Position>(Position.name).findOne({ code: 'STAFF' }).lean().exec();
     await model<AuditLog>(AuditLog.name).create({
-      occurredAt: new Date(), action: 'POSITION.UPDATED', description: 'Update position', outcome: 'SUCCESS', requestId: 'scoped-history',
+      occurredAt: new Date(), action: 'POSITION.UPDATED', description: 'Update position', outcome: AuditOutcome.SUCCESS, requestId: 'scoped-history',
       actor: { userId: fixture.requesterUserId, fullName: 'Actor', email: 'private@example.test', rolesAtTime: ['REQUESTER'] },
       resource: { type: 'POSITION', id: position!._id.toString() }, context: { ipAddress: '127.0.0.1' }, metadata: { privateValue: 'hidden' },
     });
@@ -1266,7 +1359,7 @@ describe('Workflow business integration', () => {
     await moduleRef.get(EmployeesService, { strict: false }).update(context, ownerEmployee!._id.toString(), { managerId: backup!.employeeId!.toString() });
     await users.updateManagedAccount(context, fixture.approverUserId, { isActive: false });
     expect((await model<User>(User.name).findById(fixture.approverUserId))!.isActive).toBe(false);
-    await approvalsService.approve(requestContext(fixture.outsider, APPROVAL_PERMISSIONS, 'POST', '/approve'), fixture.outsiderUserId, replacement.newTaskId, undefined, APPROVAL_PERMISSIONS);
+    await approvalsService.approve(requestContext(fixture.outsider, [...APPROVAL_PERMISSIONS], 'POST', '/approve'), fixture.outsiderUserId, replacement.newTaskId, undefined, APPROVAL_PERMISSIONS);
     expect((await model<Request>(Request.name).findById(submitted.requestId))!.status).toBe('APPROVED');
   });
 
@@ -1373,11 +1466,11 @@ describe('Workflow business integration', () => {
     const stored = await audits.create(events.map((event, index) => ({
       ...event, occurredAt: new Date(1_790_000_000_000 + index * 1000),
       actor: { userId: fixture.requesterUserId, fullName: 'Người thiết kế', email: 'designer@example.test', rolesAtTime: ['ADMIN'] },
-      description: 'Đã cập nhật', requestId: `definition-history-${index}`, outcome: 'SUCCESS',
+      description: 'Đã cập nhật', requestId: `definition-history-${index}`, outcome: AuditOutcome.SUCCESS,
       context: { ipAddress: '127.0.0.1', userAgent: 'integration-test' },
     })));
     await audits.create({
-      resource: resource('FORM_DEFINITION', fixture.formId), action: 'FORM.UPDATED', outcome: 'FAILED',
+      resource: resource('FORM_DEFINITION', fixture.formId), action: 'FORM.UPDATED', outcome: AuditOutcome.FAILED,
       actor: { rolesAtTime: [] }, requestId: 'failed-change', description: 'Thao tác không thành công',
     });
     const formService = moduleRef.get(FormDefinitionsService, { strict: false });
@@ -1501,12 +1594,12 @@ describe('Workflow business integration', () => {
       const first = await catalog.create(`${catalog.prefix}_A`, 'Tên dùng chung');
       const second = await catalog.create(`${catalog.prefix}_B`, 'Tên dùng chung');
       expect(second.name).toBe(first.name);
-      const renamed = await catalog.update(second.id, `${catalog.prefix}_B`, '  TÊN DÙNG CHUNG  ');
+      const renamed = await catalog.update(String(second.id), `${catalog.prefix}_B`, '  TÊN DÙNG CHUNG  ');
       expect(renamed.name).toBe('TÊN DÙNG CHUNG');
       await expect(catalog.create(`${catalog.prefix}_A`, 'Tên khác')).rejects.toMatchObject({
         status: 409, response: expect.objectContaining({ field: catalog.field }),
       });
-      await expect(catalog.update(second.id, `${catalog.prefix}_A`, 'Tên khác')).rejects.toMatchObject({
+      await expect(catalog.update(String(second.id), `${catalog.prefix}_A`, 'Tên khác')).rejects.toMatchObject({
         status: 409, response: expect.objectContaining({ field: catalog.field }),
       });
     }
@@ -1525,13 +1618,13 @@ describe('Workflow business integration', () => {
     await audits.deleteMany({});
     const baseTime = Date.now() - 60_000;
     const important = [
-      { action: 'ROLE.PERMISSIONS_UPDATED', outcome: 'SUCCESS' },
-      { action: 'USER.ROLES_ADDED', outcome: 'SUCCESS' },
-      { action: 'DEFINITION_PACKAGE.PUBLISHED', outcome: 'SUCCESS' },
-      { action: 'USER.LOGIN_LOCKED', outcome: 'FAILED' },
-      { action: 'USER.STATUS_CHANGED', outcome: 'SUCCESS', changes: { before: { isActive: true }, after: { isActive: false } } },
-      { action: 'USER.LOGIN_FAILED', outcome: 'FAILED' },
-      { action: 'USER.UPDATED', outcome: 'SUCCESS', changes: { before: { roleIds: ['old-role'] }, after: { roleIds: ['new-role'] } } },
+      { action: 'ROLE.PERMISSIONS_UPDATED', outcome: AuditOutcome.SUCCESS },
+      { action: 'USER.ROLES_ADDED', outcome: AuditOutcome.SUCCESS },
+      { action: 'DEFINITION_PACKAGE.PUBLISHED', outcome: AuditOutcome.SUCCESS },
+      { action: 'USER.LOGIN_LOCKED', outcome: AuditOutcome.FAILED },
+      { action: 'USER.STATUS_CHANGED', outcome: AuditOutcome.SUCCESS, changes: { before: { isActive: true }, after: { isActive: false } } },
+      { action: 'USER.LOGIN_FAILED', outcome: AuditOutcome.FAILED },
+      { action: 'USER.UPDATED', outcome: AuditOutcome.SUCCESS, changes: { before: { roleIds: ['old-role'] }, after: { roleIds: ['new-role'] } } },
     ];
     const addEvent = (event: Record<string, unknown>, index: number) => audits.create({
       ...event, occurredAt: new Date(baseTime + index * 1000),
@@ -1542,9 +1635,9 @@ describe('Workflow business integration', () => {
     const stored = [];
     for (const [index, event] of important.entries()) stored.push(await addEvent(event, index));
     for (let index = 0; index < 8; index++) {
-      await addEvent({ action: index % 2 ? 'USER.LOGOUT' : 'USER.LOGIN_SUCCEEDED', outcome: 'SUCCESS' }, index + 10);
+      await addEvent({ action: index % 2 ? 'USER.LOGOUT' : 'USER.LOGIN_SUCCEEDED', outcome: AuditOutcome.SUCCESS }, index + 10);
     }
-    await addEvent({ action: 'USER.UPDATED', outcome: 'SUCCESS', changes: { before: { fullName: 'Tên cũ', roleIds: ['same-role'] }, after: { fullName: 'Tên mới', roleIds: ['same-role'] } } }, 20);
+    await addEvent({ action: 'USER.UPDATED', outcome: AuditOutcome.SUCCESS, changes: { before: { fullName: 'Tên cũ', roleIds: ['same-role'] }, after: { fullName: 'Tên mới', roleIds: ['same-role'] } } }, 20);
     const dashboard = moduleRef.get(DashboardService, { strict: false });
     const result = await dashboard.getDashboard(fixture.approver, ['AUDIT_LOG.VIEW']);
     expect(result.recentAuditEvents.map((event) => event.id)).toEqual(stored.slice(-5).reverse().map((event) => event._id.toString()));
@@ -1566,7 +1659,7 @@ describe('Workflow business integration', () => {
     const list = await employees.findAll(fixture.approverUserId, Object.assign(new ListEmployeesDto(), { isActive: true }));
     expect(list.pagination.total).toBe(overview.hrSummary?.activeEmployees);
     expect(list.pagination.total).toBeGreaterThan(0);
-    expect(list.data.map((employee) => employee._id.toString())).not.toContain(fixture.outsider.employeeId);
+    expect(list.data.map((employee) => String(employee._id))).not.toContain(fixture.outsider.employeeId);
   });
 
   async function seedPublishedFixture(): Promise<BusinessFixture> {

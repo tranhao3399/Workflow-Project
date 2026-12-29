@@ -71,7 +71,7 @@ describe('RequestDraftMigrationService dữ liệu tương thích giữa các ph
     expect(result.reviewItems).toEqual([expect.objectContaining({ fieldKey: 'days', reason: 'VALUE_INVALID' })]);
   });
   it('UT-MIG-011 Bỏ qua những giá trị chưa được nhập trong phiếu cũ', () => {
-    const fields = [field('empty'), field('missing'), field('null_value'), field('choices', 'MULTI_SELECT', { options: [{ value: 'A', label: 'A', order: 1 }] })];
+    const fields = [field('empty'), field('missing'), field('null_value'), field('choices', 'MULTI_SELECT', { options: [{ value: 'A', label: 'A', order: 1, isActive: true }] })];
     expect(migration.migrate(source(fields, { empty: '', missing: undefined, null_value: null, choices: [] }), fields).formData).toEqual({});
   });
   it('UT-MIG-012 Không suy đoán kiểu dữ liệu khi thiếu định nghĩa trường gốc', () => {
