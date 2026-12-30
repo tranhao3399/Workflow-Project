@@ -206,6 +206,19 @@ describe('WorkflowGraphValidatorService', () => {
 
     expect(compiledResult.valid).toBe(true);
     expect(compiledResult.compiled?.steps).toHaveLength(3);
+    const departmentId = '507f1f77bcf86cd799439011';
+    const positionId = '507f1f77bcf86cd799439012';
+    const numberFields = [makeFormField({ key: 'so_ngay_nghi', type: 'NUMBER' })];
+    const scopedXml = xml.replace('assigneeRuleType="REQUESTER_DIRECT_MANAGER"',
+      `assigneeRuleType="POSITION_IN_DEPARTMENT" departmentId="${departmentId}" positionIds="${positionId}"`);
+    const scopedResult = compiler.compile(scopedXml, numberFields);
+    expect(scopedResult.compiled?.steps[1].actionConfig?.assigneeRule).toMatchObject({
+      type: 'POSITION_IN_DEPARTMENT',
+      departmentId: expect.objectContaining({ toHexString: expect.any(Function) }),
+    });
+    expect(scopedResult.compiled?.steps[1].actionConfig?.assigneeRule?.positionIds?.map(String)).toEqual([positionId]);
+    expect(compiler.compile(scopedXml.replace(`departmentId="${departmentId}"`, ''), numberFields).errors)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ code: 'NOTIFICATION_DEPARTMENT_REQUIRED' })]));
     expect(compiledResult.compiled?.steps[0]).toEqual(
       expect.objectContaining({
         stepKey: 'ACTION_DEDUCT',

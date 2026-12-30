@@ -1,0 +1,62 @@
+[
+  {
+    "code": "WF_DE_NGHI_MUA_SAM",
+    "version": 1,
+    "stepKey": "APPROVAL_2",
+    "positionCodes": ["CEO"],
+    "reason": "Tổng Giám đốc duyệt đề nghị mua sắm khi vượt hạn mức."
+  },
+  {
+    "code": "WF_DE_NGHI_MUA_SAM",
+    "version": 1,
+    "stepKey": "ACTION_1",
+    "departmentCode": "ACCOUNTING_FINANCE",
+    "positionCodes": ["PAYMENT_ACCOUNTANT"],
+    "reason": "Kế toán thanh toán tiếp nhận đề nghị mua sắm đã duyệt."
+  },
+  {
+    "code": "WF_DE_NGHI_MUA_SAM",
+    "version": 2,
+    "stepKey": "APPROVAL_2",
+    "positionCodes": ["CEO"],
+    "reason": "Tổng Giám đốc duyệt đề nghị mua sắm khi vượt hạn mức."
+  },
+  {
+    "code": "WF_DE_NGHI_MUA_SAM",
+    "version": 2,
+    "stepKey": "ACTION_1",
+    "departmentCode": "ACCOUNTING_FINANCE",
+    "positionCodes": ["PAYMENT_ACCOUNTANT"],
+    "reason": "Kế toán thanh toán tiếp nhận đề nghị mua sắm đã duyệt."
+  },
+  {
+    "code": "WF_DE_XUAT_THANH_TOAN",
+    "version": 1,
+    "stepKey": "APPROVAL_3",
+    "positionCodes": ["PAYMENT_ACCOUNTANT"],
+    "reason": "Kế toán thanh toán kiểm tra chứng từ."
+  },
+  {
+    "code": "WF_DE_XUAT_THANH_TOAN",
+    "version": 1,
+    "stepKey": "APPROVAL_2",
+    "positionCodes": ["CEO"],
+    "reason": "Tổng Giám đốc duyệt thanh toán khi vượt hạn mức."
+  },
+  {
+    "code": "WF_DE_XUAT_THANH_TOAN",
+    "version": 1,
+    "stepKey": "ACTION_NOTIFY_ACCOUNTANT",
+    "departmentCode": "ACCOUNTING_FINANCE",
+    "positionCodes": ["PAYMENT_ACCOUNTANT"],
+    "reason": "Kế toán thanh toán nhận thông báo để thực hiện chi tiền."
+  },
+  {
+    "code": "WF_MUONTHIETBI",
+    "version": 1,
+    "stepKey": "ACTION_NOTIFY_IT",
+    "departmentCode": "IT_SUPPORT",
+    "positionCodes": ["IT_SUPPORT_SPECIALIST"],
+    "reason": "Chuyên viên Hỗ trợ hệ thống và POS tiếp nhận việc bàn giao thiết bị."
+  }
+]

@@ -32,6 +32,7 @@ import { Role } from '../roles/schemas/role.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
 import { User } from '../users/schemas/user.schema.js';
 import { Department } from '../departments/schemas/department.schema.js';
+import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { UserRole } from '../users/enums/user-role.enum.js';
 import { BpmnWorkflowCompilerService } from './bpmn-workflow-compiler.service.js';
@@ -55,6 +56,7 @@ export class WorkflowDefinitionsService {
     private readonly bpmnCompiler: BpmnWorkflowCompilerService,
     private readonly auditLogs: AuditLogService,
     @Optional() @InjectConnection() private readonly connection?: Connection,
+    @InjectModel(DepartmentPosition.name) private readonly departmentPositions?: Model<DepartmentPosition>,
   ) {}
 
   async findAll(query: ListWorkflowDefinitionsDto) {
@@ -102,7 +104,7 @@ export class WorkflowDefinitionsService {
   }
 
   async referenceData() {
-    const [roles, positions, users, departments, activeEmployees, approverRoleIds, approverUserIds] = await Promise.all([
+    const [roles, positions, users, departments, activeEmployees, approverRoleIds, approverUserIds, departmentPositions] = await Promise.all([
       this.roles.find({ isActive: true, key: { $ne: UserRole.ADMIN } }).select({ key: 1, name: 1, permissionKeys: 1 }).sort({ name: 1 }).lean().exec(),
       this.positions.find({ isActive: true }).select({ code: 1, name: 1 }).sort({ name: 1 }).lean().exec(),
       this.users.find({ isActive: true }).select({ displayName: 1, email: 1, employeeId: 1 }).sort({ email: 1 }).lean().exec(),
@@ -110,10 +112,21 @@ export class WorkflowDefinitionsService {
       this.employees.find({ isActive: true }).select({ fullName: 1, employeeCode: 1 }).sort({ employeeCode: 1, fullName: 1 }).lean().exec(),
       findApproverEligibleRoleIds(this.roles),
       findApproverEligibleUserIds(this.roles, this.users, this.employees),
+      this.departmentPositions?.find({}).select({ departmentId: 1, positionId: 1 }).lean().exec() ?? [],
     ]);
     const employeeMap = new Map(activeEmployees.map((employee) => [employee._id.toString(), employee]));
     const approverRoleIdSet = new Set(approverRoleIds.map((id) => id.toString()));
     const approverUserIdSet = new Set(approverUserIds.map((id) => id.toString()));
+    const activePositionIds = new Set(positions.map((position) => position._id.toString()));
+    const positionIdsByDepartment = new Map<string, Set<string>>();
+    for (const mapping of departmentPositions) {
+      const departmentId = mapping.departmentId?.toString();
+      const positionId = mapping.positionId?.toString();
+      if (!departmentId || !positionId || !activePositionIds.has(positionId)) continue;
+      const assignedPositions = positionIdsByDepartment.get(departmentId) ?? new Set<string>();
+      assignedPositions.add(positionId);
+      positionIdsByDepartment.set(departmentId, assignedPositions);
+    }
     const mappedRoles = roles.map((role) => ({ id: role._id.toString(), key: role.key, name: role.name }));
     const mappedUsers = users.flatMap((user) => {
       const employee = user.employeeId ? employeeMap.get(user.employeeId.toString()) : undefined;
@@ -129,6 +142,7 @@ export class WorkflowDefinitionsService {
         code: department.code,
         name: department.name,
         unitType: department.unitType,
+        notificationPositionIds: [...(positionIdsByDepartment.get(department._id.toString()) ?? [])],
       })),
       employees: activeEmployees.map((employee) => ({
         id: employee._id.toString(),
@@ -152,22 +166,82 @@ export class WorkflowDefinitionsService {
     });
   }
 
+  async assertNotificationRecipientsValid(steps: readonly WorkflowStep[], session?: ClientSession): Promise<void> {
+    const errors = await this.validateNotificationRecipients(steps, session);
+    if (errors.length === 0) return;
+    const [first] = errors;
+    throw new BadRequestException({ code: first.code, message: first.message, field: first.path, errors });
+  }
+
+  private async validateNotificationRecipients(steps: readonly WorkflowStep[], session?: ClientSession): Promise<WorkflowGraphValidationError[]> {
+    const targets = steps.flatMap((step) => {
+      const rule = step.actionConfig?.assigneeRule;
+      return step.actionConfig?.actionType === 'SEND_NOTIFICATION' && rule?.type === 'POSITION_IN_DEPARTMENT'
+        && rule.departmentId && rule.positionIds?.length
+        ? [{ step, departmentId: rule.departmentId, positionIds: rule.positionIds }]
+        : [];
+    });
+    if (!targets.length) return [];
+
+    const departments = await queryWithSession(this.departments.find({
+      _id: { $in: targets.map((target) => target.departmentId) }, isActive: true,
+    }), session).select({ _id: 1 }).lean().exec();
+    const positions = await queryWithSession(this.positions.find({
+      _id: { $in: targets.flatMap((target) => target.positionIds) }, isActive: true,
+    }), session).select({ _id: 1 }).lean().exec();
+    const assignments = await queryWithSession(this.departmentPositions!.find({
+      $or: targets.map(({ departmentId, positionIds }) => ({ departmentId, positionId: { $in: positionIds } })),
+    }), session).select({ departmentId: 1, positionId: 1 }).lean().exec();
+    const departmentIds = new Set(departments.map((department) => department._id.toString()));
+    const positionIds = new Set(positions.map((position) => position._id.toString()));
+    const assigned = new Set(assignments.map((mapping) => `${mapping.departmentId}:${mapping.positionId}`));
+    return targets.flatMap(({ step, departmentId, positionIds: selected }) => {
+      const path = `steps.${step.stepKey}.actionConfig.assigneeRule`;
+      if (!departmentIds.has(departmentId.toString())) {
+        return [{ code: 'NOTIFICATION_DEPARTMENT_INVALID', path: `${path}.departmentId`, stepKey: step.stepKey,
+          message: `Phòng ban nhận thông báo ở bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` }];
+      }
+      if (selected.some((id) => !positionIds.has(id.toString()) || !assigned.has(`${departmentId}:${id}`))) {
+        return [{ code: 'NOTIFICATION_POSITION_INVALID', path: `${path}.positionIds`, stepKey: step.stepKey,
+          message: `Hãy chọn chức danh đang hoạt động và được gán cho phòng ban nhận thông báo ở bước "${step.name}".` }];
+      }
+      return [];
+    });
+  }
+
   async validateApprovalStepAssigneesAuthorized(steps: readonly WorkflowStep[], session?: ClientSession): Promise<WorkflowGraphValidationError[]> {
     const approvalSteps = steps.filter((step) => step.type === 'APPROVAL' && step.assigneeRule);
     if (!approvalSteps.length) return [];
 
     const roleIdsToCheck = new Set<string>();
+    const positionIdsToCheck = new Set<Types.ObjectId>();
     const userIdsToCheck = new Set<string>();
     for (const step of approvalSteps) {
       const rule = step.assigneeRule!;
       if (rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT') {
         for (const id of rule.roleIds ?? []) roleIdsToCheck.add(id.toString());
+      } else if (rule.type === 'POSITION' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT') {
+        for (const id of rule.positionIds ?? []) positionIdsToCheck.add(id);
       } else if (rule.type === 'SPECIFIC_USER') {
         for (const id of rule.userIds ?? []) userIdsToCheck.add(id.toString());
       }
     }
 
     const errors: WorkflowGraphValidationError[] = [];
+    if (positionIdsToCheck.size) {
+      const positions = await queryWithSession(this.positions.find({
+        _id: { $in: [...positionIdsToCheck] }, isActive: true,
+      }), session).select({ _id: 1 }).lean().exec();
+      const activePositionIds = new Set(positions.map((position) => position._id.toString()));
+      for (const step of approvalSteps) {
+        const rule = step.assigneeRule!;
+        if ((rule.type === 'POSITION' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT')
+          && rule.positionIds?.some((id) => !activePositionIds.has(id.toString()))) {
+          errors.push({ code: 'APPROVER_POSITION_INVALID', path: `steps.${step.stepKey}.assigneeRule.positionIds`,
+            stepKey: step.stepKey, message: `Chức danh phê duyệt tại bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` });
+        }
+      }
+    }
     if (roleIdsToCheck.size > 0 && typeof this.roles?.find === 'function') {
       const eligibleRoles = await queryWithSession(this.roles
         .find({
@@ -227,6 +301,7 @@ export class WorkflowDefinitionsService {
       }
       const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
       await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
+      await this.assertNotificationRecipientsValid(compiled.steps, session);
       try {
         const item = await createWithSession<WorkflowDefinition>(this.workflows, {
           code,
@@ -316,9 +391,12 @@ export class WorkflowDefinitionsService {
         if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
         const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, { mode: 'draft' });
         await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
+        await this.assertNotificationRecipientsValid(compiled.steps, session);
         if (input.bpmnXml !== undefined) update.bpmnXml = input.bpmnXml;
         update.startStepKey = compiled.startStepKey;
         update.steps = compiled.steps;
+      } else {
+        await this.assertNotificationRecipientsValid(current.steps, session);
       }
       const item = await this.workflows.findOneAndUpdate(
         { _id: current._id, status: 'DRAFT', __v: input.expectedRevision },
@@ -466,6 +544,7 @@ export class WorkflowDefinitionsService {
       }
       const latest = await queryWithSession(this.workflows.findOne({ code: source.code }), session).sort({ version: -1 }).select({ version: 1 }).lean().exec();
       const compiled = this.bpmnCompiler.compileOrThrow(source.bpmnXml ?? '', targetForm.fields, { mode: 'draft' });
+      await this.assertNotificationRecipientsValid(compiled.steps, session);
       try {
         const cloned = await createWithSession<WorkflowDefinition>(this.workflows, {
           code: source.code,
@@ -503,7 +582,10 @@ export class WorkflowDefinitionsService {
     const validatesPersistedXml = input.bpmnXml === undefined;
     const result = this.bpmnCompiler.compile(input.bpmnXml ?? item.bpmnXml ?? '', form.fields);
     if (!result.valid || !result.compiled) return result;
-    const assigneePermissionErrors = await this.validateApprovalStepAssigneesAuthorized(result.compiled.steps);
+    const assigneePermissionErrors = [
+      ...await this.validateApprovalStepAssigneesAuthorized(result.compiled.steps),
+      ...await this.validateNotificationRecipients(result.compiled.steps),
+    ];
     if (assigneePermissionErrors.length) {
       return {
         valid: false,

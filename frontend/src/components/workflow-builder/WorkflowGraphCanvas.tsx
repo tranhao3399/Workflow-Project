@@ -3,8 +3,9 @@ import Modeler from 'bpmn-js/lib/Modeler'
 import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer'
 import 'bpmn-js/dist/assets/diagram-js.css'
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css'
-import type { WorkflowAssigneeRule } from '../../types/workflow'
+import type { WorkflowAssigneeRule, WorkflowGraphValidationError } from '../../types/workflow'
 import {
+  normalizeBpmnStepKey,
   selectionKindTitle,
   workflowModdleDescriptor,
   type BpmnFlowOption,
@@ -165,15 +166,17 @@ const flowLabelMarker = 'workflow-flow-label'
 
 export interface WorkflowGraphCanvasHandle {
   exportXml: () => Promise<string>
-  focusElement: (elementId: string) => void
   updateSelected: (patch: BpmnNodePatch) => void
   deleteSelected: () => void
 }
 
+type ValidationTarget = Pick<WorkflowGraphValidationError, 'elementId' | 'stepKey'>
+
 interface WorkflowGraphCanvasProps {
   xml: string
   editable: boolean
-  errorElementIds: readonly string[]
+  validationIssues: readonly ValidationTarget[]
+  focusedIssue: { issue: ValidationTarget } | null
   onSelectionChange: (selection: BpmnNodeSelection | null) => void
   onChanged: () => void
   onNotice?: (message: string) => void
@@ -181,15 +184,15 @@ interface WorkflowGraphCanvasProps {
 }
 
 export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, WorkflowGraphCanvasProps>(function WorkflowGraphCanvas(
-  { xml, editable, errorElementIds, onSelectionChange, onChanged, onNotice, onError },
+  { xml, editable, validationIssues, focusedIssue, onSelectionChange, onChanged, onNotice, onError },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<BpmnEditor | null>(null)
   const selectedIdRef = useRef<string | null>(null)
-  const errorIdsRef = useRef<string[]>([])
   const callbacksRef = useRef({ onSelectionChange, onChanged, onNotice, onError })
   const [isLoading, setIsLoading] = useState(true)
+  const [readyEditor, setReadyEditor] = useState<BpmnEditor | null>(null)
 
   useEffect(() => {
     callbacksRef.current = { onSelectionChange, onChanged, onNotice, onError }
@@ -206,7 +209,6 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       if (!result.xml) throw new Error('Không thể xuất BPMN XML từ sơ đồ hiện tại.')
       return result.xml
     },
-    focusElement: (elementId) => focusElement(editorRef.current, elementId),
     updateSelected: (patch) => updateSelectedElement(editorRef.current, selectedIdRef.current, patch, callbacksRef.current.onSelectionChange),
     deleteSelected: () => {
       const editor = editorRef.current
@@ -276,6 +278,7 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       }
     })
 
+    editor.on<EventWithElements>('selection.changed', (event) => select(event.newSelection?.[0]))
     if (editable) {
       const eventBus = editor.get<EventBusService>('eventBus')
       const pastedFlowEntries: Array<{ oldId: string; flowBo: BpmnBusinessObject }> = []
@@ -326,7 +329,6 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
         pastedNodeBos.clear()
       })
 
-      editor.on<EventWithElements>('selection.changed', (event) => select(event.newSelection?.[0]))
       editor.on('commandStack.changed', () => {
         if (!importing) {
           finalizePastedNodes(editor, pastedFlowEntries, pastedNodeBos)
@@ -352,6 +354,7 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       elevateLabelsAboveConnections(containerRef.current)
       editor.get<CanvasService>('canvas').zoom('fit-viewport')
       importing = false
+      setReadyEditor(editor)
       setIsLoading(false)
     }).catch((error: unknown) => {
       if (disposed) return
@@ -368,17 +371,30 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
   }, [editable, xml])
 
   useEffect(() => {
-    const editor = editorRef.current
-    if (!editor) return
-    const canvas = editor.get<CanvasService>('canvas')
-    for (const id of errorIdsRef.current) {
-      if (editor.get<ElementRegistryService>('elementRegistry').get(id)) canvas.removeMarker(id, errorMarker)
+    if (!readyEditor || readyEditor !== editorRef.current) return
+    const registry = readyEditor.get<ElementRegistryService>('elementRegistry')
+    const canvas = readyEditor.get<CanvasService>('canvas')
+    const elements = new Set(validationIssues.flatMap((issue) => {
+      const element = validationElement(registry, issue)
+      return element ? [element] : []
+    }))
+    for (const element of elements) canvas.addMarker(element, errorMarker)
+    return () => {
+      if (readyEditor !== editorRef.current) return
+      for (const element of elements) {
+        if (registry.get(element.id)) canvas.removeMarker(element, errorMarker)
+      }
     }
-    for (const id of errorElementIds) {
-      if (editor.get<ElementRegistryService>('elementRegistry').get(id)) canvas.addMarker(id, errorMarker)
-    }
-    errorIdsRef.current = [...errorElementIds]
-  }, [errorElementIds])
+  }, [readyEditor, validationIssues])
+
+  useEffect(() => {
+    if (!focusedIssue || !readyEditor || readyEditor !== editorRef.current) return
+    const element = validationElement(readyEditor.get<ElementRegistryService>('elementRegistry'), focusedIssue.issue)
+    if (!element) return
+    readyEditor.get<CanvasService>('canvas').scrollToElement(element, 40)
+    readyEditor.get<SelectionService>('selection').select(element)
+    containerRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [focusedIssue, readyEditor])
 
   return <div className="workflow-bpmn-shell">
     {isLoading && <div className="workflow-bpmn-loading">Đang mở sơ đồ BPMN...</div>}
@@ -887,15 +903,18 @@ function unsupportedElements(editor: BpmnEditor): string[] {
     .map((element) => `${element.type} (${element.id})`)
 }
 
-function focusElement(editor: BpmnEditor | null, elementId: string) {
-  if (!editor) return
-  const registry = editor.get<ElementRegistryService>('elementRegistry')
-  const element = registry.get(elementId)
-  if (!element) return
-  const canvas = editor.get<CanvasService>('canvas')
-  canvas.scrollToElement(element, 140)
-  canvas.addMarker(element, errorMarker)
-  editor.get<SelectionService>('selection', false)?.select(element)
+function validationElement(registry: ElementRegistryService, { elementId, stepKey }: ValidationTarget): DiagramElement | undefined {
+  if (elementId) {
+    const element = registry.get(elementId)
+    const target = element?.labelTarget ?? element
+    return target?.parent ? target : undefined
+  }
+  const normalizedKey = normalizeBpmnStepKey(stepKey)
+  if (!normalizedKey) return undefined
+  return registry.getAll().find((element) =>
+    element.parent && selectionKind(element.type) &&
+    normalizeBpmnStepKey(textAttribute(metadataFor(element.businessObject), 'stepKey')) === normalizedKey,
+  )
 }
 
 function updateSelectedElement(editor: BpmnEditor | null, selectedId: string | null, patch: BpmnNodePatch, onSelectionChange: (selection: BpmnNodeSelection | null) => void) {
@@ -1028,6 +1047,7 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
         'COMPANY_MANAGER',
         'ROLE',
         'ROLE_IN_REQUESTER_DEPARTMENT',
+        'POSITION',
         'POSITION_IN_REQUESTER_DEPARTMENT',
         'SPECIFIC_USER',
       ], 'REQUESTER_DIRECT_MANAGER'),
@@ -1065,6 +1085,7 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
         'ROLE',
         'ROLE_IN_REQUESTER_DEPARTMENT',
         'POSITION_IN_REQUESTER_DEPARTMENT',
+        'POSITION_IN_DEPARTMENT',
         'SPECIFIC_USER',
       ], 'REQUESTER_DIRECT_MANAGER'),
       roleIds: listAttribute(metadata, 'roleIds'),

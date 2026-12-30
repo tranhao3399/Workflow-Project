@@ -11,8 +11,8 @@ export async function getApprovalTask(id: string): Promise<ApprovalTask> {
   return (await apiClient<ApiDataResponse<ApprovalTask>>(`/approvals/tasks/${encodeURIComponent(id)}`)).data
 }
 
-export async function listReassignCandidates(id: string): Promise<ApprovalReassignCandidate[]> {
-  return (await apiClient<ApiDataResponse<ApprovalReassignCandidate[]>>(`/approvals/tasks/${encodeURIComponent(id)}/reassign-candidates`)).data
+export async function listReassignCandidates(id: string, signal?: AbortSignal): Promise<ApprovalReassignCandidate[]> {
+  return (await apiClient<ApiDataResponse<ApprovalReassignCandidate[]>>(`/approvals/tasks/${encodeURIComponent(id)}/reassign-candidates`, { signal })).data
 }
 
 async function decideApprovalTask(

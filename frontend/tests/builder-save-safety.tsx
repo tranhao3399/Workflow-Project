@@ -2,6 +2,8 @@ import { act, createRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OverviewDashboard } from '../src/components/Dashboard'
 import { WorkflowBuilderEditorPage } from '../src/components/workflow-builder/WorkflowBuilderEditorPage'
+import { WorkflowPropertiesPanel } from '../src/components/workflow-builder/WorkflowPropertiesPanel'
+import type { BpmnNodeSelection } from '../src/components/workflow-builder/bpmn-workflow'
 import { FormBuilderEditorPage } from '../src/components/form-builder/FormBuilderEditorPage'
 import { FormBuilderRequestPreview } from '../src/components/form-builder/FormBuilderRequestPreview'
 import { FormGroupForm } from '../src/components/form-builder/FormGroupForm'
@@ -14,7 +16,7 @@ import { DynamicFormRenderer, type DynamicFormRendererHandle } from '../src/comp
 import { RequestMonitoringPage } from '../src/components/requests/RequestMonitoringPage'
 import { defaultWorkflowBpmnXml } from '../src/components/workflow-builder/bpmn-workflow'
 import type { DashboardData, NavigationItem } from '../src/types/erp'
-import type { FormDefinition, FormField, WorkflowDefinition } from '../src/types/workflow'
+import type { FormDefinition, FormField, WorkflowDefinition, WorkflowGraphValidationError } from '../src/types/workflow'
 import '../src/index.css'
 import '../src/App.css'
 
@@ -82,6 +84,140 @@ async function waitFor(checkValue: () => boolean) { for (let i = 0; i < 100; i +
 async function setName(value: string) {
   await act(async () => { const input = document.querySelector<HTMLInputElement>('[data-workflow-property="name"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
+
+async function checkWorkflowValidationNavigation() {
+  const fetchBeforeTest = window.fetch
+  const notificationNodeId = 'UserTask_Approval'
+  const notificationStepKey = 'NOTIFY_PURCHASING'
+  const inlinePositionMessage = 'Chức danh đã chọn không còn thuộc phòng ban này. Vui lòng chọn lại.'
+  const departments = [
+    { id: '507f1f77bcf86cd799439021', code: 'OPS', name: 'Vận hành', notificationPositionIds: ['507f1f77bcf86cd799439031', '507f1f77bcf86cd799439032'] },
+    { id: '507f1f77bcf86cd799439022', code: 'OTHER', name: 'Phòng khác', notificationPositionIds: ['507f1f77bcf86cd799439032'] },
+  ]
+  const positions = [
+    { id: '507f1f77bcf86cd799439031', code: 'STAFF', name: 'Nhân viên' },
+    { id: '507f1f77bcf86cd799439032', code: 'LEAD', name: 'Trưởng phòng' },
+  ]
+  let savedXml = defaultWorkflowBpmnXml
+    .replaceAll('bpmn:userTask', 'bpmn:serviceTask')
+    .replace(/<wf:approval[^>]+\/>/, '<wf:action stepKey="notify_purchasing" actionType="SEND_NOTIFICATION" assigneeRuleType="POSITION_IN_DEPARTMENT" nextFlow="Flow_End" />')
+  let saveIssues: WorkflowGraphValidationError[] = []
+  let publishIssues: WorkflowGraphValidationError[] = []
+  let attemptedXml = ''
+  window.fetch = async (input, options) => {
+    const path = new URL(String(input), location.origin).pathname.replace(/^\/api/, '')
+    if (path === '/workflow-definitions/reference-data') return response({ roles: [], users: [], employees: [], departments, positions })
+    if (path === `/workflow-definitions/${workflowId}/validate`) return response({ data: { valid: false, errors: publishIssues } })
+    if (path === `/workflow-definitions/${workflowId}`) {
+      if (options?.method === 'PATCH') {
+        const payload = JSON.parse(String(options.body)) as { bpmnXml: string; name: string }
+        attemptedXml = payload.bpmnXml
+        if (saveIssues.length) return response({ message: 'Cấu hình quy trình không hợp lệ.', errors: saveIssues }, 400)
+        savedXml = payload.bpmnXml
+        return response({ data: { ...workflow, ...payload, revision: 1 } })
+      }
+      return response({ data: { ...workflow, bpmnXml: savedXml } })
+    }
+    return fetchBeforeTest(input, options)
+  }
+
+  try {
+    await act(async () => root.render(<WorkflowBuilderEditorPage key="workflow-validation-navigation" workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft={false} canPublishWorkflow canPublishPackage canClonePackage={false} onBack={noop} onOpen={noop} onNotify={noop} />))
+    const node = (id: string) => document.querySelector<SVGGElement>(`.djs-element[data-element-id="${id}"]`)
+    const selectNode = (id: string) => act(async () => {
+      node(id)?.querySelector('.djs-hit')?.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, view: window }))
+    })
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === label)!
+    const department = () => document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Phòng ban nhận thông báo"]')!
+    const positionsGroup = () => document.querySelector<HTMLFieldSetElement>('.workflow-checkbox-collection')
+    const positionChecks = () => [...document.querySelectorAll<HTMLInputElement>('.workflow-checkbox-list input')]
+    const chooseDepartment = async (name: string) => {
+      await act(async () => department().click())
+      const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((item) => item.textContent?.trim() === name)
+      check(option, `Department option ${name} is available`)
+      await act(async () => option!.click())
+    }
+    const notificationIssue = (code: string, field: string, message: string, elementId?: string): WorkflowGraphValidationError => ({
+      code, path: `steps.${notificationStepKey}.actionConfig.assigneeRule.${field}`, message, stepKey: notificationStepKey, ...(elementId ? { elementId } : {}),
+    })
+    const save = async (...issues: WorkflowGraphValidationError[]) => {
+      attemptedXml = ''
+      saveIssues = issues
+      check(!button('Lưu').disabled, 'The failed save must preserve the dirty draft')
+      await act(async () => button('Lưu').click())
+      await waitFor(() => Boolean(attemptedXml && document.querySelector('.workflow-validation-list')))
+    }
+
+    await waitFor(() => Boolean(node(notificationNodeId)) && !document.querySelector('.workflow-bpmn-loading'))
+    await setName('Bản nháp đang chỉnh')
+    await selectNode(notificationNodeId)
+    await waitFor(() => Boolean(department()))
+    check(!positionChecks().length, 'Positions are unavailable before choosing a department')
+    const departmentMessage = 'Vui lòng chọn phòng ban nhận thông báo.'
+    await save(notificationIssue('NOTIFICATION_DEPARTMENT_REQUIRED', 'departmentId', departmentMessage, notificationNodeId))
+    await waitFor(() => department()?.getAttribute('aria-invalid') === 'true')
+    check(department().closest('label')?.querySelector('.field-error')?.textContent === departmentMessage, 'The department message appears under its field')
+    check(!attemptedXml.includes('departmentId='), 'The missing department is absent from the saved XML')
+
+    await chooseDepartment('Vận hành')
+    await waitFor(() => positionChecks().length === 2)
+    const requiredMessage = 'Vui lòng chọn ít nhất một chức danh nhận thông báo.'
+    await save(notificationIssue('NOTIFICATION_POSITION_REQUIRED', 'positionIds', requiredMessage))
+    await waitFor(() => positionsGroup()?.querySelector('.field-error')?.textContent === requiredMessage)
+    check(!attemptedXml.includes('positionIds='), 'The missing positions are absent from the saved XML')
+    for (const checkBox of positionChecks()) await act(async () => checkBox.click())
+    await chooseDepartment('Phòng khác')
+    await waitFor(() => positionChecks().length === 1 && positionChecks()[0].checked)
+
+    // A large horizontal pan forces validation navigation to bring the node back into the canvas.
+    await selectNode('EndEvent_Approved')
+    const canvas = document.querySelector<HTMLElement>('.workflow-bpmn-canvas')!
+    const outsideCanvas = () => node(notificationNodeId)!.getBoundingClientRect().right < canvas.getBoundingClientRect().left
+    await act(async () => {
+      const svg = canvas.querySelector('.djs-container svg')!
+      svg.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, view: window }))
+      svg.dispatchEvent(new WheelEvent('wheel', { deltaX: 2200, bubbles: true, cancelable: true }))
+    })
+    await waitFor(outsideCanvas)
+    const invalidPosition = notificationIssue('NOTIFICATION_POSITION_INVALID', 'positionIds', 'Hãy chọn chức danh đang hoạt động và được gán cho phòng ban nhận thông báo.')
+    const otherIssue = { code: 'BPMN_NODE_NAME_REQUIRED', path: 'bpmnXml.name', message: 'Node BPMN phải có tên hiển thị.', elementId: 'EndEvent_Approved', stepKey: notificationStepKey }
+    const unknownNodeIssue = { code: 'START_STEP_NOT_FOUND', path: 'startStepKey', stepKey: 'REMOVED_STEP', message: 'Bước bắt đầu phải tham chiếu một node đang tồn tại.' }
+    const conflictingPosition = notificationIssue('BPMN_ASSIGNEE_ID_INVALID', 'positionIds', 'Danh sách chức danh chứa mã không hợp lệ.')
+    await save(invalidPosition, otherIssue, unknownNodeIssue, conflictingPosition)
+    await waitFor(() => positionsGroup()?.querySelector('.field-error')?.textContent === inlinePositionMessage)
+    check(!outsideCanvas() && node(notificationNodeId)?.classList.contains('selected') && node(notificationNodeId)?.classList.contains('workflow-bpmn-error'), 'The stepKey-only error selects, highlights and pans to the notification node')
+    check(positionsGroup()?.getAttribute('aria-invalid') === 'true', 'The position field keeps its validation styling')
+    check(attemptedXml.includes(`departmentId="${departments[1].id}"`) && attemptedXml.includes(`positionIds="${positions[1].id}"`) && !attemptedXml.includes(positions[0].id), 'Changing departments keeps only compatible persisted positions')
+    check(document.querySelector<HTMLInputElement>('[data-workflow-property="name"]')?.value === 'Bản nháp đang chỉnh' && dirty, 'Failed validation preserves unsaved metadata and diagram edits')
+    const issueButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.workflow-validation-list button')]
+    check(issueButtons().length === 4, 'Each returned issue has its own entry')
+    await act(async () => issueButtons()[1].click())
+    await waitFor(() => node('EndEvent_Approved')?.classList.contains('selected') === true)
+    check(document.querySelector('.workflow-properties-body .field-error')?.textContent === otherIssue.message, 'Explicit elementId takes precedence and opens the matching field')
+    await act(async () => issueButtons()[2].click())
+    check(node('EndEvent_Approved')?.classList.contains('selected') && issueButtons()[2].textContent?.includes(unknownNodeIssue.message), 'An unresolved step keeps its detailed message at page level and preserves the selected node')
+    await act(async () => issueButtons()[3].click())
+    await waitFor(() => positionsGroup()?.querySelector('.field-error')?.textContent === conflictingPosition.message)
+    await act(async () => issueButtons()[0].click())
+    await waitFor(() => positionChecks().length === 1 && positionChecks()[0].checked)
+    check(positionsGroup()?.querySelector('.field-error')?.textContent === inlinePositionMessage, 'Returning to an issue preserves both its message and the draft selection')
+
+    // Publishing first saves and can replace the imported XML before the validate call returns.
+    saveIssues = []
+    publishIssues = [invalidPosition]
+    await act(async () => button('Phát hành').click())
+    const confirm = document.querySelector<HTMLButtonElement>('[role="dialog"] .primary-button')!
+    await act(async () => confirm.click())
+    await waitFor(() => !document.querySelector('[role="dialog"]')
+      && !document.querySelector('.workflow-bpmn-loading')
+      && node(notificationNodeId)?.classList.contains('selected') === true
+      && positionsGroup()?.querySelector('.field-error')?.textContent === inlinePositionMessage)
+    check(positionChecks()[0].checked && !dirty, 'Publish validation opens the correct node after the saved diagram is reimported')
+  } finally {
+    window.fetch = fetchBeforeTest
+  }
+}
+
 export function TablePropertiesHarness({ initialField, onChange }: { initialField: FormField; onChange: (field: FormField) => void }) {
   const [field, setField] = useState(initialField)
   return <FormFieldProperties field={field} fieldIndex={0} allFields={[field]} issues={[]} disabled={false} onChange={(next) => { setField(next); onChange(next) }} />
@@ -109,7 +245,7 @@ async function checkInspectorLayout() {
       } },
       ...Array.from({ length: 32 }, (_, index): FormField => ({ key: `scroll_field_${index}`, label: `Trường nội dung ${index + 1}`, type: 'TEXT', required: false, order: index + 3 })),
     ]
-    await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} />))
+    await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
     await waitFor(() => Boolean(findCanvasField('Bảng kiểm tra cuộn')))
     await act(async () => findCanvasField('Bảng kiểm tra cuộn').click())
     const layout = document.querySelector<HTMLElement>('.form-builder-editor-layout')!
@@ -233,6 +369,25 @@ async function checkBuilderUi() {
   try {
     await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
     await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
+    const infoToggle = document.querySelector<HTMLButtonElement>('[aria-controls="form-builder-general-information"]')!
+    const [allScope, restrictedScope] = document.querySelectorAll<HTMLButtonElement>('.form-builder-access-mode-btn')
+    await act(async () => infoToggle.click())
+    await act(async () => restrictedScope.click())
+    const scopeToggle = document.querySelector<HTMLButtonElement>('[aria-controls="form-builder-scope-body"]')!
+    check(Boolean(document.getElementById('form-builder-scope-body')), 'Restricted access controls still open')
+    await act(async () => scopeToggle.click())
+    const headers = [...document.querySelectorAll<HTMLElement>('.form-builder-top-header')]
+    const cards = [...document.querySelectorAll<HTMLElement>('.form-builder-top-card')]
+    check(headers.length === 3 && headers.every((header) => {
+      const style = getComputedStyle(header)
+      return Math.abs(header.getBoundingClientRect().height - 60) < 1
+        && style.paddingLeft === '20px' && style.paddingRight === '20px' && style.alignItems === 'center'
+    }), 'Collapsed headers and view tabs share 60px height, 20px insets and centered alignment')
+    check(cards.slice(1).every((card, index) => Math.abs(card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom - 16) < 1), 'Builder cards have a 16px vertical gap')
+    check(Math.abs(infoToggle.getBoundingClientRect().right - scopeToggle.getBoundingClientRect().right) < 1, 'Disclosure buttons share the same right edge')
+    await act(async () => infoToggle.click())
+    check(Boolean(document.getElementById('form-builder-general-information')), 'General information controls still open')
+    await act(async () => allScope.click())
     await chooseField(0)
     const layout = document.querySelector<HTMLElement>('.form-builder-editor-layout')!
     const sizes = getComputedStyle(layout).gridTemplateColumns.split(' ').map(parseFloat)
@@ -326,7 +481,7 @@ async function checkBuilderUi() {
     check(toggles().length === 1 && expanded().length === 1, 'Reset restores and expands the default column')
     // Leave a representative saved configuration in the screenshot.
     await act(async () => root.render(<div />))
-    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui-screenshot" onNotify={noop} formDefinitionId={formId} canCreate canUpdate onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
+    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui-screenshot" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft={false} onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
     await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
     await chooseField(0)
     await act(async () => document.querySelector('.form-builder-editor-layout')!.scrollIntoView({ block: 'start' }))
@@ -589,7 +744,123 @@ async function checkDragVisuals() {
   }
 }
 
+async function checkTableConfigLayout() {
+  const originalFields = form.fields
+  const longLabel = 'Chức danh cấp quản lý và bộ phận tiếp nhận hồ sơ tại tất cả cửa hàng'
+  form.fields = [
+    { key: 'layout_table', label: 'Bảng kiểm tra', type: 'TABLE', required: true, order: 1, tableConfig: {
+      minRows: 1, maxRows: 20, allowAddRows: true, allowRemoveRows: true,
+      columns: [
+        { key: 'choice', label: longLabel, type: 'SELECT', required: false, order: 1, options: [{ value: 'A', label: 'Lựa chọn A', order: 1 }] },
+        ...Array.from({ length: 28 }, (_, index) => ({ key: `col_${index}`, label: `Cột ${index + 2}`, type: 'TEXT' as const, required: false, order: index + 2 })),
+      ],
+    } },
+    { key: 'layout_select', label: 'Danh sách lựa chọn', type: 'SELECT', required: false, order: 2,
+      options: [{ value: 'A', label: 'Lựa chọn A', order: 1 }] },
+    { key: 'layout_text', label: 'Ghi chú', type: 'TEXT', required: false, order: 3 },
+  ]
+  const selectField = (index: number) => act(async () => {
+    document.querySelector<HTMLElement>(`.form-builder-canvas-field[data-field-index="${index}"]`)!.click()
+  })
+  const bounds = (element: Element) => element.getBoundingClientRect()
+  const midpoint = (element: Element) => { const { top, height } = bounds(element); return top + height / 2 }
+  const near = (left: number, right: number) => Math.abs(left - right) < 2
+
+  try {
+    await act(async () => root.render(<AppShell sidebar={<div>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}>
+      <FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />
+    </AppShell>))
+    await waitFor(() => Boolean(document.querySelector('.form-builder-canvas-field[data-field-index="0"]')))
+    await selectField(0)
+    const body = () => document.querySelector<HTMLElement>('.form-builder-properties-body')!
+    const header = document.querySelector<HTMLElement>('.form-builder-table-config > .form-builder-property-title')!
+    const title = header.querySelector('strong')!
+    const count = header.querySelector('.form-builder-table-config-title > span')!
+    const [reset, add] = header.querySelectorAll('button')
+    const panelWidth = Math.round(bounds(header).width)
+    const noOverflow = () => check(body().scrollWidth <= body().clientWidth + 1, 'Properties panel has no horizontal overflow')
+    check(count.textContent === '29/30 cột', 'The two-digit count is visible')
+    check(near(midpoint(title), midpoint(count)), 'Table title and count share a row')
+    check(near(midpoint(reset), midpoint(add)) && bounds(reset).right < bounds(add).left, 'Both actions share a row without overlap')
+    check(getComputedStyle(reset).whiteSpace === 'nowrap' && getComputedStyle(add).whiteSpace === 'nowrap', 'Button labels stay on one line')
+    const stacked = bounds(reset).top >= bounds(title).bottom
+    check(stacked === (panelWidth < 288), `Table toolbar uses the width of its container (${panelWidth}px)`)
+    check(near(bounds(add).right, bounds(header).right), `Add action stays aligned to the right edge (${JSON.stringify({ panelWidth, stacked, left: bounds(reset).left - bounds(header).left, right: bounds(header).right - bounds(add).right, actionsWidth: bounds(add.parentElement!).width })})`)
+    if (stacked) check(near(bounds(reset).left, bounds(header).left), 'Reset stays aligned to the left edge on the actions row')
+    else check(near(midpoint(title), midpoint(add)), 'Wide layout keeps the title and actions on one row')
+    noOverflow()
+
+    await act(async () => add.click())
+    check(count.textContent === '30/30 cột' && add.disabled, 'Adding a column preserves the layout, count and limit')
+    const firstColumn = document.querySelector<HTMLButtonElement>('.form-builder-table-column-toggle')!
+    await act(async () => firstColumn.click())
+    const columnHeading = firstColumn.closest('.form-builder-table-column-heading')!
+    const columnActions = columnHeading.querySelector('.form-builder-table-column-actions')!
+    check(bounds(firstColumn).right <= bounds(columnActions).left, 'Long column names leave room for move and delete buttons')
+    noOverflow()
+    await act(async () => reset.click())
+    check(count.textContent === '1/30 cột' && !add.disabled, 'Reset restores a single column')
+
+    for (const index of [1, 2]) {
+      await selectField(index)
+      noOverflow()
+      check([...body().querySelectorAll('.form-builder-option-title-actions, .form-builder-rule-grid, .form-builder-advanced-section')].every(
+        (item) => bounds(item).right <= bounds(body()).right + 1,
+      ), 'Option, validation and advanced controls fit within the panel')
+    }
+    await selectField(0)
+    document.querySelector('.form-builder-table-config')?.scrollIntoView({ block: 'center' })
+    return { screen: new URLSearchParams(location.search).get('screen'), scale: devicePixelRatio, viewport: [innerWidth, innerHeight], panelWidth, layout: stacked ? 'two-rows' : 'one-row' }
+  } finally {
+    form.fields = originalFields
+  }
+}
+
 async function run() {
+  if (new URLSearchParams(location.search).get('scenario') === 'table-config-layout') {
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify(await checkTableConfigLayout())
+    result.dataset.result = 'passed'
+    return
+  }
+  if (new URLSearchParams(location.search).get('scenario') === 'workflow-info') {
+    const readHeader = (headingText: string, expanded: boolean) => {
+      const title = [...document.querySelectorAll<HTMLElement>('.form-builder-info-heading h2')].find((item) => item.textContent === headingText)!
+      const header = title.closest<HTMLElement>('.form-builder-info-heading')!
+      const toggle = header.querySelector<HTMLButtonElement>('.form-builder-info-toggle')!
+      const content = document.getElementById(toggle.getAttribute('aria-controls')!)
+      const bounds = header.getBoundingClientRect()
+      const titleBounds = title.getBoundingClientRect()
+      const toggleBounds = toggle.getBoundingClientRect()
+      const css = getComputedStyle(header)
+      check(Math.abs((titleBounds.top + titleBounds.height / 2) - (toggleBounds.top + toggleBounds.height / 2)) < 1, `${headingText} vertically aligns the toggle`)
+      check(titleBounds.right <= toggleBounds.left && Math.abs(bounds.right - toggleBounds.right - 20) < 1, `${headingText} keeps the toggle in the same row at the right padding`)
+      check(getComputedStyle(toggle).flexShrink === '0' && Boolean(content) === expanded, `${headingText} preserves collapse and expansion behavior`)
+      if (content) {
+        check(Math.abs(content.getBoundingClientRect().top - bounds.bottom) < 1 && getComputedStyle(content).paddingTop === '14px', `${headingText} has no gap beyond the shared content padding`)
+      } else check(Math.abs(bounds.height - 60) < 1, `${headingText} is 60px high when collapsed`)
+      return { toggle, dimensions: [bounds.height, css.padding, css.columnGap, getComputedStyle(title).fontSize, getComputedStyle(toggle).fontSize] }
+    }
+    const measure = async (headingText: string) => {
+      await waitFor(() => [...document.querySelectorAll('.form-builder-info-heading h2')].some((item) => item.textContent === headingText))
+      const first = readHeader(headingText, true)
+      await act(async () => first.toggle.click())
+      const collapsed = readHeader(headingText, false)
+      await act(async () => collapsed.toggle.click())
+      readHeader(headingText, true)
+      return [first.dimensions, collapsed.dimensions]
+    }
+    const withShell = (content: React.ReactNode) => <AppShell sidebar={<div>NexaSport Workflow</div>} topBar={<div className="topbar">Workflow</div>}>{content}</AppShell>
+    await act(async () => root.render(withShell(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />)))
+    const formHeader = await measure('Thông tin biểu mẫu')
+    await act(async () => root.render(withShell(<WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage={false} onBack={noop} onOpen={noop} onNotify={noop} />)))
+    const workflowHeader = await measure('Thông tin quy trình')
+    check(JSON.stringify(formHeader) === JSON.stringify(workflowHeader), 'Both builders use the same header height, typography and spacing')
+    const result = document.getElementById('result')!
+    result.textContent = JSON.stringify({ screen: new URLSearchParams(location.search).get('screen'), viewport: [innerWidth, innerHeight], scale: devicePixelRatio, workflowHeader })
+    result.dataset.result = 'passed'
+    return
+  }
   if (dragVisualsOnly) {
     const result = document.getElementById('result')!
     result.textContent = JSON.stringify(await checkDragVisuals())
@@ -797,6 +1068,61 @@ async function run() {
     result.textContent = JSON.stringify(results)
     return
   }
+
+  const selection: BpmnNodeSelection = {
+    elementId: 'review', stepKey: 'REVIEW', kind: 'APPROVAL', name: 'Duyệt', outgoingFlows: [],
+    approvalMode: 'ANY', allowReassign: true, allowRevision: true,
+    assigneeRule: { type: 'ROLE', roleIds: ['old'], includeInactive: false },
+    approveFlow: '', rejectFlow: '', revisionFlow: '', conditionSource: 'FORM_FIELD',
+    conditionFieldKey: '', conditionOperator: 'EQUALS', conditionValue: '', trueFlow: '', falseFlow: '',
+    actionType: 'SEND_NOTIFICATION', actionFieldKey: '', actionNotificationTitle: '', actionNotificationMessage: '',
+    actionAssigneeRule: { type: 'POSITION_IN_DEPARTMENT', departmentId: 'ops', positionIds: ['staff', 'lead'], includeInactive: false },
+    nextFlow: '', endResult: 'APPROVED',
+  }
+  function RecipientInspector({ initial }: { initial: BpmnNodeSelection }) {
+    const [value, setValue] = useState(initial)
+    return <WorkflowPropertiesPanel workflow={{ ...workflow, description: '' }} definition={workflow} forms={[form]}
+      selection={value} issues={[]} disabled={false} onWorkflowChange={noop}
+      onNodeChange={(patch) => setValue((current) => ({ ...current, ...patch }))}
+      referenceData={{
+        roles: [{ id: 'old', key: 'MANAGER', name: 'Quản lý' }], users: [],
+        departments: [
+          { id: 'ops', code: 'OPS', name: 'Vận hành', notificationPositionIds: ['staff', 'lead'] },
+          { id: 'other', code: 'OTHER', name: 'Phòng khác', notificationPositionIds: ['lead'] },
+        ],
+        positions: [{ id: 'staff', code: 'STAFF', name: 'Nhân viên' }, { id: 'lead', code: 'LEAD', name: 'Trưởng phòng' }],
+      }} />
+  }
+  const option = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((item) => item.textContent?.trim() === label)
+  await act(async () => root.render(<RecipientInspector key="approval" initial={selection} />))
+  const method = document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Quy tắc người phê duyệt"]')!
+  check(method?.textContent?.includes('cấu hình cũ'), 'Legacy role approval remains readable')
+  await act(async () => method.click())
+  check(!option('Theo vai trò'), 'Role approval is no longer selectable')
+  await act(async () => option('Theo chức danh')!.click())
+  const departmentSwitch = [...document.querySelectorAll<HTMLLabelElement>('.workflow-switch-toggle')]
+    .find((item) => item.textContent?.includes('phòng ban của người gửi'))!.querySelector('input')!
+  check(!departmentSwitch.checked, 'New position approval defaults to the company scope')
+  const positionChecks = () => [...document.querySelectorAll<HTMLInputElement>('.workflow-checkbox-list input')]
+  await act(async () => positionChecks()[0].click())
+  await act(async () => positionChecks()[1].click())
+  await act(async () => departmentSwitch.click())
+  check(departmentSwitch.checked && positionChecks().every((item) => item.checked), 'Department scope toggle preserves multiple selected positions')
+  await act(async () => root.render(<RecipientInspector key="notification" initial={{ ...selection, kind: 'ACTION' }} />))
+  const notificationDepartment = document.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Phòng ban nhận thông báo"]')!
+  await act(async () => notificationDepartment.click())
+  await act(async () => option('Phòng khác')!.click())
+  check(positionChecks().length === 1 && positionChecks()[0].checked, 'Changing department only retains compatible notification positions')
+  check(!document.querySelector('.workflow-switch-toggle'), 'Notification does not show the requester department switch')
+  await act(async () => root.render(<RecipientInspector key="balance" initial={{ ...selection, kind: 'ACTION', actionType: 'BALANCE_DEDUCT' }} />))
+  const hint = document.querySelector<HTMLElement>('.workflow-field-hint')!
+  check(document.querySelector<HTMLButtonElement>('[aria-label="Trường số ngày phép trên biểu mẫu"]')?.disabled, 'The missing-number selector stays disabled')
+  check(hint?.textContent?.includes('Vui lòng thêm trường kiểu Số') && getComputedStyle(hint).fontSize === '12px'
+    && getComputedStyle(hint).backgroundColor === 'rgba(0, 0, 0, 0)', 'Missing data uses the neutral inline hint')
+  results.push({ scenario: 'workflow-position-rules-and-inline-field-hint' })
+
+  await checkWorkflowValidationNavigation()
+  results.push({ scenario: 'workflow-validation-node-resolution-inline-errors-multi-issue-navigation-and-draft-preservation' })
 
   results.push(...await checkRequestPreview())
   results.push(...await checkInspectorLayout())

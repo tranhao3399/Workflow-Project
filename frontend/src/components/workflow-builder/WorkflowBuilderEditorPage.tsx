@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react'
 import { ApiError } from '../../services/api-client'
 import { publishDefinitionPackage } from '../../services/definition-packages.service'
@@ -73,6 +73,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'DELETE' | 'DELETE_NODE' | 'CLONE_PACKAGE' | 'PUBLISH' | 'REVERT' | null>(null)
   const [serverIssues, setServerIssues] = useState<WorkflowGraphValidationError[]>([])
+  const [focusedIssue, setFocusedIssue] = useState<{ issue: WorkflowGraphValidationError } | null>(null)
   const [touchedMetadata, setTouchedMetadata] = useState<{
     code?: boolean
     name?: boolean
@@ -112,6 +113,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         setSelection(null)
         setDiagramDirty(false)
         setServerIssues([])
+        setFocusedIssue(null)
         setTouchedMetadata({})
         setGeneralError('')
         setLoadError(false)
@@ -135,6 +137,20 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   const linkedFormStatus = forms.find((form) => form.id === draft.formDefinitionId)?.status ?? definition?.formDefinition?.status
   const publishMode: DefinitionPackagePublishMode = linkedFormStatus === 'PUBLISHED' ? 'WORKFLOW_ONLY' : 'FULL_PACKAGE'
   const canPublish = publishMode === 'WORKFLOW_ONLY' ? canPublishWorkflow : canPublishPackage
+  const bpmnIssues = useMemo(() => serverIssues.filter((issue) => !isMetadataIssue(issue)), [serverIssues])
+
+  useEffect(() => {
+    if (!focusedIssue || !isMetadataIssue(focusedIssue.issue)) return
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(`[data-workflow-property="${focusedIssue.issue.path}"]`)
+      target?.scrollIntoView({ block: 'center' })
+      const focusable = target?.matches('input, textarea, button, select')
+        ? target
+        : target?.querySelector<HTMLElement>('input, textarea, button, select') ?? target
+      focusable?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [focusedIssue])
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: isDirty }))
@@ -182,6 +198,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
 
   function clearValidation() {
     setServerIssues([])
+    setFocusedIssue(null)
     setGeneralError('')
   }
 
@@ -189,10 +206,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     const metadataIssues = validateMetadata(draft)
     if (!metadataIssues.length) return true
     setTouchedMetadata({ code: true, name: true, formDefinitionId: true })
-    setServerIssues(metadataIssues)
-    setGeneralError('')
-    setIsInfoCollapsed(false)
-    focusIssue(metadataIssues[0])
+    showValidationIssues(metadataIssues)
     return false
   }
 
@@ -231,7 +245,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       setOriginalFingerprint(fingerprint(next))
       setCanvasXml(saved.bpmnXml ?? bpmnXml)
       setDiagramDirty(false)
-      setServerIssues([])
+      clearValidation()
       setTouchedMetadata({})
       window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: false }))
       return saved
@@ -261,13 +275,14 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         return
       }
       const validation = await validateWorkflowDefinition(saved.id)
-      setServerIssues(validation.errors)
       if (!validation.valid) {
         setConfirmAction(null)
-        focusIssue(validation.errors[0])
+        if (validation.errors.length) showValidationIssues(validation.errors)
+        else setGeneralError('Quy trình còn lỗi cần xử lý.')
         onNotify('Quy trình còn lỗi cần xử lý.', 'error')
         return
       }
+      clearValidation()
       await publishDefinitionPackage({
         formDefinitionId: saved.formDefinitionId,
         workflowDefinitionId: saved.id,
@@ -335,8 +350,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       setOriginalFingerprint(fingerprint(next))
       setCanvasXml(reverted.bpmnXml ?? canvasXml)
       setDiagramDirty(false)
-      setServerIssues([])
-      setGeneralError('')
+      clearValidation()
       setConfirmAction(null)
       setForms((current) => current.map((form) => (
         form.id === reverted.formDefinitionId ? { ...form, status: 'DRAFT' } : form
@@ -374,24 +388,14 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     const message = error instanceof Error ? error.message : 'Không thể thực hiện thao tác quy trình.'
     if (isApiErrorCode(error, 'CONCURRENT_MODIFICATION')) {
       setGeneralError('Quy trình vừa được cập nhật ở nơi khác. Sơ đồ bạn đang chỉnh vẫn được giữ; hãy tải lại trước khi lưu tiếp.')
-    } else if (error instanceof ApiError && error.errors) {
-      const issues = error.errors.flatMap(toWorkflowIssue)
-      setServerIssues(issues)
-      setGeneralError(issues.length ? '' : message)
-      if (issues.some((issue) => !issue.elementId && topMetadataFieldPaths.has(issue.path))) {
-        setIsInfoCollapsed(false)
+    } else if (error instanceof ApiError) {
+      const issues = error.errors?.flatMap(toWorkflowIssue) ?? []
+      if (issues.length) {
+        showValidationIssues(issues)
+        return
       }
-      focusIssue(issues[0])
-      if (!issues.length) onNotify(message, 'error')
-      return
-    } else if (error instanceof ApiError && error.field) {
-      const normalizedField = error.field.replace(/^workflow\./, '')
-      const fieldIssue: WorkflowGraphValidationError = { code: error.code ?? 'API_VALIDATION', path: normalizedField, message }
-      setServerIssues([fieldIssue])
-      if (topMetadataFieldPaths.has(normalizedField)) {
-        setGeneralError('')
-        setIsInfoCollapsed(false)
-        focusIssue(fieldIssue)
+      if (error.field) {
+        showValidationIssues([{ code: error.code ?? 'API_VALIDATION', path: error.field, message }])
         return
       }
       setGeneralError(message)
@@ -401,22 +405,25 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     onNotify(message, 'error')
   }
 
+  function showValidationIssues(issues: WorkflowGraphValidationError[]) {
+    const normalizedIssues = issues.map((issue) => ({
+      ...issue,
+      path: issue.path.replace(/^workflow\./, ''),
+      message: issue.code === 'NOTIFICATION_POSITION_INVALID'
+        ? 'Chức danh đã chọn không còn thuộc phòng ban này. Vui lòng chọn lại.'
+        : issue.message,
+    }))
+    setServerIssues(normalizedIssues)
+    setGeneralError('')
+    focusIssue(normalizedIssues[0])
+  }
+
   function focusIssue(issue?: WorkflowGraphValidationError) {
-    if (issue?.elementId) {
-      canvasRef.current?.focusElement(issue.elementId)
-      return
+    if (issue && isMetadataIssue(issue)) {
+      setIsInfoCollapsed(false)
+      setSelection(null)
     }
-    setSelection(null)
-    if (issue?.path && topMetadataFieldPaths.has(issue.path)) {
-      window.requestAnimationFrame(() => {
-        const target = document.querySelector<HTMLElement>(`[data-workflow-property="${issue.path}"]`)
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        const focusable = target?.matches('input, textarea, button, select')
-          ? target
-          : target?.querySelector<HTMLElement>('input, textarea, button, select') ?? target
-        focusable?.focus()
-      })
-    }
+    setFocusedIssue(issue ? { issue } : null)
   }
 
   function back() {
@@ -429,12 +436,11 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
 
   const clientMetadataIssues = validateMetadata(draft)
   const pageTitle = definition?.name ?? 'Tạo quy trình'
-  const metadataIssue = (path: 'code' | 'name' | 'formDefinitionId') =>
-    serverIssues.find((issue) => !issue.elementId && issue.path === path)?.message ??
-    (touchedMetadata[path]
+  const metadataIssue = (path: 'code' | 'name' | 'formDefinitionId' | 'description') =>
+    serverIssues.find((issue) => isMetadataIssue(issue) && issue.path === path)?.message ??
+    (path !== 'description' && touchedMetadata[path]
       ? clientMetadataIssues.find((issue) => issue.path === path)?.message
       : undefined)
-  const bpmnIssues = serverIssues.filter((issue) => Boolean(issue.elementId) || !topMetadataFieldPaths.has(issue.path))
   const canClonePackageOption = !isDraft && canClonePackage
   const selectedForm = availableForms.find((form) => form.id === draft.formDefinitionId)
   const selectedFormTooltip = selectedForm
@@ -488,9 +494,25 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     </section>
 
     {generalError && <div className="form-builder-server-error" role="alert">{generalError}</div>}
+    {serverIssues.length > 0 && (
+      <section className="workflow-validation-list" aria-label="Lỗi cấu hình quy trình" aria-live="polite">
+        <ul>
+          {serverIssues.map((issue, index) => (
+            <li key={`${issue.elementId ?? issue.stepKey ?? ''}:${issue.path}:${issue.code}:${index}`}>
+              {issue.elementId || issue.stepKey || isMetadataIssue(issue) ? (
+                <button type="button" aria-current={focusedIssue?.issue === issue ? 'true' : undefined} onClick={() => focusIssue(issue)}>
+                  {issue.message}
+                  {(issue.stepKey || issue.elementId) && <small>{issue.stepKey ?? issue.elementId}</small>}
+                </button>
+              ) : <p>{issue.message}</p>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
 
     <SurfaceCard className="form-builder-info-card workflow-builder-info-card" inert={isSaving} aria-busy={isSaving}>
-      <div className={`form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}>
+      <div className={`form-builder-top-header form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}>
         <div className="form-builder-info-title"><h2>Thông tin quy trình</h2></div>
         <button className="form-builder-info-toggle" type="button" aria-expanded={!isInfoCollapsed} aria-controls="workflow-builder-general-information" onClick={() => setIsInfoCollapsed((current) => !current)}>
           {isInfoCollapsed ? 'Mở rộng' : 'Thu gọn'}
@@ -535,7 +557,8 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         </div>
         <label className="form-builder-top-field form-builder-top-field-description">
           <span>Mô tả</span>
-          <textarea placeholder="Mục đích hoặc phạm vi áp dụng của quy trình" value={draft.description} disabled={!isEditable || isSaving} rows={2} maxLength={2000} onChange={(event) => changeDraft({ description: event.target.value })} />
+          <textarea data-workflow-property="description" placeholder="Mục đích hoặc phạm vi áp dụng của quy trình" value={draft.description} disabled={!isEditable || isSaving} rows={2} maxLength={2000} aria-invalid={Boolean(metadataIssue('description'))} onChange={(event) => changeDraft({ description: event.target.value })} />
+          {metadataIssue('description') && <small className="field-error">{metadataIssue('description')}</small>}
         </label>
       </div>}
     </SurfaceCard>
@@ -547,7 +570,8 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
           ref={canvasRef}
           xml={canvasXml}
           editable={isEditable}
-          errorElementIds={bpmnIssues.flatMap((issue) => issue.elementId ? [issue.elementId] : [])}
+          validationIssues={bpmnIssues}
+          focusedIssue={focusedIssue}
           onSelectionChange={setSelection}
           onChanged={diagramChanged}
           onNotice={(message) => onNotify(message, 'error')}
@@ -598,6 +622,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
               forms={availableForms}
               selection={selection}
               issues={serverIssues}
+              focusedIssue={focusedIssue}
               referenceData={referenceData}
               disabled={!isEditable || isSaving}
               onWorkflowChange={changeDraft}
@@ -698,7 +723,11 @@ function validateMetadata(draft: WorkflowDraft): WorkflowGraphValidationError[] 
   return issues
 }
 
-const topMetadataFieldPaths = new Set(['code', 'name', 'formDefinitionId'])
+const topMetadataFieldPaths = new Set(['code', 'name', 'formDefinitionId', 'description'])
+
+function isMetadataIssue(issue: WorkflowGraphValidationError): boolean {
+  return !issue.elementId && !issue.stepKey && topMetadataFieldPaths.has(issue.path)
+}
 
 function fingerprint(draft: WorkflowDraft): string { return JSON.stringify(draft) }
 

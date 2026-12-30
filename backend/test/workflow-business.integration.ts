@@ -419,6 +419,107 @@ describe('Workflow business integration', () => {
     await expect(requestsService.history(handoff.id, submitted.requestId, [])).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ action: 'COMMENTED' })]));
   });
 
+  it('validates and publishes department/position notification targets, resolves current staff and continues with a warning when empty', async () => {
+    const fixture = await seedPublishedFixture();
+    const definitions = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const employees = model<Employee>(Employee.name);
+    const owner = await employees.findById(fixture.requester.employeeId).orFail();
+    const target = await model<Department>(Department.name).create({
+      code: 'HANDOFF', name: 'Handoff', nameNormalized: 'handoff', isActive: true,
+    });
+    const form = await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).orFail();
+    const ctx = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
+    const rule = `assigneeRuleType="POSITION_IN_DEPARTMENT" departmentId="${target.id}" positionIds="${owner.positionId}"`;
+    const xml = validBpmnXml()
+      .replace('<bpmn:endEvent id="End_Approved"', `<bpmn:serviceTask id="Notify" name="Tiếp nhận">
+        <bpmn:extensionElements><wf:action stepKey="NOTIFY" actionType="SEND_NOTIFICATION" ${rule} nextFlow="Flow_Notify" /></bpmn:extensionElements>
+      </bpmn:serviceTask><bpmn:endEvent id="End_Approved"`)
+      .replace('sourceRef="Task_Manager" targetRef="End_Approved" />',
+        'sourceRef="Task_Manager" targetRef="Notify" /><bpmn:sequenceFlow id="Flow_Notify" sourceRef="Notify" targetRef="End_Approved" />');
+    const input = { code: 'EQUIPMENT_APPROVAL', name: 'Notification workflow', formDefinitionId: form.id, bpmnXml: xml };
+    await expect(definitions.create(ctx, input)).rejects.toMatchObject({ response: { code: 'NOTIFICATION_POSITION_INVALID' } });
+    const mappings = model<DepartmentPosition>(DepartmentPosition.name);
+    await mappings.create({ departmentId: target._id, positionId: owner.positionId });
+    const draft = await definitions.create(ctx, input);
+    expect((await definitions.referenceData()).departments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: target.id, notificationPositionIds: [owner.positionId.toString()] }),
+    ]));
+    await mappings.deleteMany({ departmentId: target._id });
+    const publish = () => publishingService.publish(ctx, {
+      formDefinitionId: form.id, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY',
+    });
+    await expect(publish()).rejects.toMatchObject({ response: { code: 'NOTIFICATION_POSITION_INVALID' } });
+    await mappings.create({ departmentId: target._id, positionId: owner.positionId });
+    await publish();
+
+    const approve = (taskId: string) => approvalsService.approve(
+      requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'),
+      fixture.approverUserId, taskId, undefined, APPROVAL_PERMISSIONS,
+    );
+    const first = await createSubmittedRequest(fixture);
+    await employees.updateOne({ _id: fixture.outsider.employeeId }, { $set: { departmentId: target._id } });
+    await approve(first.taskId);
+    const requests = model<Request>(Request.name);
+    expect((await requests.findById(first.requestId).orFail()).notifiedUserIds?.map(String)).toEqual([fixture.outsiderUserId]);
+    expect(await model<Notification>(Notification.name).countDocuments({
+      'resource.id': new Types.ObjectId(first.requestId), 'data.actionType': 'SEND_NOTIFICATION', recipientUserId: fixture.outsiderUserId,
+    })).toBe(1);
+
+    const second = await createSubmittedRequest(fixture);
+    await model<User>(User.name).updateOne({ _id: fixture.outsiderUserId }, { $set: { isActive: false } });
+    await approve(second.taskId);
+    expect((await requests.findById(second.requestId).orFail()).status).toBe('APPROVED');
+    const action = await model<ApprovalHistory>(ApprovalHistory.name).findOne({ requestId: second.requestId, action: 'ACTION_EXECUTED' }).orFail();
+    expect(action.metadata).toMatchObject({ warningCode: 'NO_NOTIFICATION_RECIPIENTS', recipientCount: 0 });
+  });
+
+  it('assigns approvers by active job titles with optional requester-department scope and keeps existing eligibility rules', async () => {
+    const fixture = await seedPublishedFixture();
+    const employees = model<Employee>(Employee.name);
+    const users = model<User>(User.name);
+    const manager = await employees.findById(fixture.approver.employeeId).orFail();
+    const outsideDepartment = await model<Department>(Department.name).create({
+      code: 'OTHER', name: 'Other', nameNormalized: 'other', isActive: true,
+    });
+    const approver = await users.findById(fixture.approverUserId).orFail();
+    const outsider = await employees.findById(fixture.outsider.employeeId).orFail();
+    await employees.updateOne({ _id: outsider._id }, { $set: { positionId: manager.positionId, departmentId: outsideDepartment._id } });
+    await employees.updateOne({ _id: fixture.requester.employeeId }, { $set: { positionId: manager.positionId } });
+    await users.updateOne({ _id: fixture.requesterUserId }, { $set: { roleIds: approver.roleIds } });
+    const resolver = moduleRef.get(AssigneeResolverService, { strict: false });
+    const submitted = await createSubmittedRequest(fixture);
+    const request = await model<Request>(Request.name).findById(submitted.requestId).orFail();
+    const rules = { positionIds: [manager.positionId], includeInactive: false };
+    const resolve = async (type: 'POSITION' | 'POSITION_IN_REQUESTER_DEPARTMENT') =>
+      (await resolver.resolveCandidates(request, { ...rules, type })).map((candidate) => candidate.userId.toString());
+    expect(await resolve('POSITION')).toEqual([fixture.approverUserId]);
+    await users.updateOne({ _id: fixture.outsiderUserId }, { $set: { roleIds: approver.roleIds } });
+    expect(await resolve('POSITION')).toEqual(expect.arrayContaining([fixture.approverUserId, fixture.outsiderUserId]));
+    expect(await resolve('POSITION_IN_REQUESTER_DEPARTMENT')).toEqual([fixture.approverUserId]);
+    const definitions = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const publisher = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
+    const xml = validBpmnXml().replace('assigneeRuleType="REQUESTER_DIRECT_MANAGER"',
+      `assigneeRuleType="POSITION" positionIds="${manager.positionId}"`);
+    const input = { code: 'EQUIPMENT_APPROVAL', name: 'Position approval', formDefinitionId: fixture.formId, bpmnXml: xml };
+    await expect(definitions.create(publisher, {
+      ...input, bpmnXml: xml.replace(manager.positionId.toString(), new Types.ObjectId().toString()),
+    })).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
+    const draft = await definitions.create(publisher, input);
+    await publishingService.publish(publisher, {
+      formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY',
+    });
+    const byPosition = await createSubmittedRequest(fixture);
+    const tasks = await model<ApprovalTask>(ApprovalTask.name).find({ requestId: byPosition.requestId }).lean();
+    expect(tasks.map((task) => task.assigneeUserId.toString()).sort())
+      .toEqual([fixture.approverUserId, fixture.outsiderUserId].sort());
+    expect((await model<Request>(Request.name).findById(submitted.requestId).orFail()).workflowSnapshot)
+      .toMatchObject({ version: 1 });
+    await employees.updateOne({ _id: outsider._id }, { $set: { isActive: false } });
+    expect(await resolve('POSITION')).toEqual([fixture.approverUserId]);
+    await users.updateOne({ _id: fixture.approverUserId }, { $set: { isActive: false } });
+    expect(await resolve('POSITION')).toEqual([]);
+  });
+
   it('uses the deciding revision task for comments and returns to current assignees after a real resubmission', async () => {
     const fixture = await seedPublishedFixture();
     const submitted = await createSubmittedRequest(fixture);

@@ -681,10 +681,13 @@ export class WorkflowRuntimeService {
       stepKey: step.stepKey,
       stepRunNo,
       action: 'ACTION_EXECUTED',
-      comment: `Đã thực thi "${step.name}": gửi thông báo cho ${recipients.length} người nhận.`,
+      comment: recipients.length > 0
+        ? `Đã thực thi "${step.name}": gửi thông báo cho ${recipients.length} người nhận.`
+        : `Bước "${step.name}" không tìm thấy người nhận thông báo hợp lệ. Quy trình tiếp tục.`,
       metadata: {
         actionType: config.actionType,
         recipientCount: recipients.length,
+        ...(recipients.length === 0 && { warningCode: 'NO_NOTIFICATION_RECIPIENTS' }),
         recipientUserIds: recipientUserIds.map(id => id.toString()),
       },
     }, session);

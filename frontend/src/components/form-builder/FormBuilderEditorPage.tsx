@@ -1489,9 +1489,9 @@ export function FormBuilderEditorPage({
         </p>
       )}
 
-      <SurfaceCard className="form-builder-info-card" inert={isSaving} aria-busy={isSaving}>
+      <SurfaceCard className="form-builder-info-card form-builder-top-card" inert={isSaving} aria-busy={isSaving}>
         <div
-          className={`form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}
+          className={`form-builder-top-header form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}
         >
           <div className="form-builder-info-title">
             <h2>Thông tin biểu mẫu</h2>
@@ -1608,7 +1608,7 @@ export function FormBuilderEditorPage({
         )}
       </SurfaceCard>
 
-      <SurfaceCard className="form-builder-scope-card" inert={isSaving} aria-busy={isSaving}>
+      <SurfaceCard className="form-builder-scope-card form-builder-top-card" inert={isSaving} aria-busy={isSaving}>
         <div
           className="form-builder-access-section"
           data-form-property="settings.accessScope"
@@ -1616,7 +1616,7 @@ export function FormBuilderEditorPage({
           tabIndex={-1}
         >
           <div
-            className={`form-builder-scope-header${isAllScope || isScopeCollapsed ? ' is-compact' : ''}`}
+            className={`form-builder-top-header form-builder-scope-header${isAllScope || isScopeCollapsed ? ' is-compact' : ''}`}
           >
             <div className="form-builder-scope-title-wrap">
               <h2 className={!isAllScope ? 'required-field-label' : undefined}>
@@ -1940,8 +1940,8 @@ export function FormBuilderEditorPage({
         </div>
       </SurfaceCard>
 
-      <SurfaceCard className="form-builder-editor-card" inert={isSaving} aria-busy={isSaving}>
-        <div className="form-builder-editor-toolbar">
+      <SurfaceCard className="form-builder-editor-card form-builder-top-card" inert={isSaving} aria-busy={isSaving}>
+        <div className="form-builder-top-header form-builder-view-header">
           <div
             className="form-builder-view-switch"
             role="tablist"

@@ -69,7 +69,7 @@ export class DefinitionPublishingService {
       const now = new Date();
       this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
       this.prepareForPublish(pair, actorId, now, true, mode);
-      await this.validateForPublish(pair);
+      await this.validateForPublish(pair, session);
       const auditContext = mode === 'FULL_PACKAGE'
         ? await this.archivePublishedPackage(pair, actorId, session)
         : await this.archivePublishedWorkflow(pair, actorId, session);
@@ -123,7 +123,7 @@ export class DefinitionPublishingService {
       const now = new Date();
       this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
       this.prepareForPublish(pair, actorId, now, false);
-      await this.validateForPublish(pair);
+      await this.validateForPublish(pair, session);
       await pair.form.save({ session });
       await pair.workflow.save({ session });
       await this.recordPackageAudit(request, pair, 'REACTIVATE', 'INACTIVE', session);
@@ -328,7 +328,7 @@ export class DefinitionPublishingService {
     pair.workflow.publishedAt = resetPublication || !pair.workflow.publishedAt ? now : pair.workflow.publishedAt;
   }
 
-  private async validateForPublish(pair: DefinitionPair): Promise<void> {
+  private async validateForPublish(pair: DefinitionPair, session: ClientSession): Promise<void> {
     try {
       const compiled = this.bpmnCompiler.compileOrThrow(pair.workflow.bpmnXml ?? '', pair.form.fields);
       pair.workflow.startStepKey = compiled.startStepKey;
@@ -341,7 +341,8 @@ export class DefinitionPublishingService {
           field: graphValidation.errors[0]?.path,
         });
       }
-      await this.workflowDefinitions?.assertApprovalStepAssigneesAuthorized(pair.workflow.steps);
+      await this.workflowDefinitions?.assertApprovalStepAssigneesAuthorized(pair.workflow.steps, session);
+      await this.workflowDefinitions?.assertNotificationRecipientsValid(pair.workflow.steps, session);
       await pair.form.validate();
       await pair.workflow.validate();
     } catch (error) {

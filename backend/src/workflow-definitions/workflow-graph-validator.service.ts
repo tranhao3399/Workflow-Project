@@ -42,6 +42,7 @@ interface GraphAssigneeRule {
   type: AssigneeRuleType;
   roleIds?: readonly unknown[];
   positionIds?: readonly unknown[];
+  departmentId?: unknown;
   userIds?: readonly unknown[];
   includeInactive: boolean;
 }
@@ -145,6 +146,9 @@ export class WorkflowGraphValidatorService {
         if (!step.onRejectStepKey) this.add(errors, 'REJECT_TRANSITION_REQUIRED', `${path}.onRejectStepKey`, step.stepKey, 'Thiếu nhánh sau khi từ chối.');
       }
       this.validateAssigneeRule(step.assigneeRule, `${path}.assigneeRule`, step.stepKey, errors);
+      if (step.assigneeRule?.type === 'POSITION_IN_DEPARTMENT') {
+        this.add(errors, 'NOTIFICATION_RULE_ONLY', `${path}.assigneeRule.type`, step.stepKey, 'Quy tắc này chỉ dùng để gửi thông báo.');
+      }
       if (step.statusLabel !== undefined && step.statusLabel.trim().length > 50) {
         this.add(errors, 'STATUS_LABEL_TOO_LONG', `${path}.statusLabel`, step.stepKey, 'Trạng thái hiển thị không được vượt quá 50 ký tự.');
       }
@@ -201,7 +205,7 @@ export class WorkflowGraphValidatorService {
     if ((rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT') && !rule.roleIds?.length) {
       this.add(errors, 'ROLE_REQUIRED', `${rulePath}.roleIds`, stepKey, 'Quy tắc này cần ít nhất một vai trò.');
     }
-    if (rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !rule.positionIds?.length) {
+    if ((rule.type === 'POSITION' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT') && !rule.positionIds?.length) {
       this.add(errors, 'POSITION_REQUIRED', `${rulePath}.positionIds`, stepKey, 'Quy tắc này cần ít nhất một chức danh.');
     }
     if (rule.type === 'SPECIFIC_USER' && !rule.userIds?.length) {
@@ -240,6 +244,18 @@ export class WorkflowGraphValidatorService {
         return;
       }
       this.validateAssigneeRule(config.assigneeRule, `${path}.actionConfig.assigneeRule`, step.stepKey, errors);
+      if (config.assigneeRule.type === 'POSITION') {
+        this.add(errors, 'APPROVAL_RULE_ONLY', `${path}.actionConfig.assigneeRule.type`, step.stepKey, 'Quy tắc này chỉ dùng để phân công phê duyệt.');
+      }
+      if (config.assigneeRule.type === 'POSITION_IN_DEPARTMENT') {
+        const rulePath = `${path}.actionConfig.assigneeRule`;
+        if (!config.assigneeRule.departmentId) {
+          this.add(errors, 'NOTIFICATION_DEPARTMENT_REQUIRED', `${rulePath}.departmentId`, step.stepKey, 'Vui lòng chọn phòng ban nhận thông báo.');
+        }
+        if (!config.assigneeRule.positionIds?.length) {
+          this.add(errors, 'NOTIFICATION_POSITION_REQUIRED', `${rulePath}.positionIds`, step.stepKey, 'Vui lòng chọn ít nhất một chức danh nhận thông báo.');
+        }
+      }
     }
   }
 

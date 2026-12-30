@@ -3,6 +3,7 @@ import mongoose, { Types } from 'mongoose';
 import { BpmnWorkflowCompilerService } from '../dist/workflow-definitions/bpmn-workflow-compiler.service.js';
 import { WorkflowGraphValidatorService } from '../dist/workflow-definitions/workflow-graph-validator.service.js';
 import { DynamicFormValidatorService } from '../dist/form-definitions/dynamic-form-validator.service.js';
+import { accountingNotificationTarget, demoApprovalTarget } from './demo-workflow-targets.mjs';
 
 dotenv.config();
 
@@ -17,6 +18,12 @@ async function main() {
   }
   await mongoose.connect(uri);
   const db = mongoose.connection.db;
+  const [notificationTarget, directorApprovers, managerApprovers, expenseApprovers] = await Promise.all([
+    accountingNotificationTarget(db),
+    demoApprovalTarget(db, ['DIRECTOR']),
+    demoApprovalTarget(db, ['MANAGER']),
+    demoApprovalTarget(db, ['ACCOUNTANT', 'MANAGER']),
+  ]);
 
   const now = new Date();
   const adminUser = await db.collection('users').findOne({ email: 'tranchihao890@gmail.com' })
@@ -24,13 +31,9 @@ async function main() {
   const actorId = adminUser ? new Types.ObjectId(adminUser._id) : new Types.ObjectId('6abbe1b6540799615e3a9d25');
 
   // 1. Ensure roles have active approvers & permissions for seamless runtime demo
-  const directorRole = await db.collection('roles').findOne({ key: 'DIRECTOR' });
   const managerRole = await db.collection('roles').findOne({ key: 'MANAGER' });
   const accountantRole = await db.collection('roles').findOne({ key: 'ACCOUNTANT' });
 
-  const directorRoleId = directorRole ? directorRole._id.toString() : '6aa80eba1fca977ba962d37a';
-  const managerRoleId = managerRole ? managerRole._id.toString() : '6aa80eba1fca977ba962d37b';
-  const accountantRoleId = accountantRole ? accountantRole._id.toString() : '6aa80eba1fca977ba962d37c';
 
   if (accountantRole) {
     const requiredPerms = [
@@ -304,7 +307,7 @@ async function main() {
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_Manager" name="Quản lý phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" assigneeRuleType="ROLE" roleIds="${managerRoleId}" includeInactive="false" dueInHours="24" nextFlow="Flow_Manager_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${managerApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Manager_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Manager_To_Gateway</bpmn:outgoing>
@@ -327,7 +330,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="UserTask_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" assigneeRuleType="ROLE" roleIds="${directorRoleId}" includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Need_Director</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_To_Gateway</bpmn:outgoing>
@@ -717,7 +720,7 @@ async function main() {
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_Accountant" name="Quản lý / Kế toán thẩm định">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" assigneeRuleType="ROLE" roleIds="${accountantRoleId},${managerRoleId}" includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${expenseApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Accountant_To_Gateway</bpmn:outgoing>
@@ -740,7 +743,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="UserTask_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" assigneeRuleType="ROLE" roleIds="${directorRoleId}" includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Need_Director</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_To_Gateway</bpmn:outgoing>
@@ -755,7 +758,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:serviceTask id="ServiceTask_NotifyAccountant" name="Thông báo kế toán chi tiền">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" assigneeRuleType="ROLE" roleIds="${accountantRoleId}" includeInactive="false" notificationTitle="Phiếu tạm ứng / thanh toán đã được duyệt" notificationMessage="Phiếu đề xuất tạm ứng hoặc thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Notify_To_Approved" />
+        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" ${notificationTarget} includeInactive="false" notificationTitle="Phiếu tạm ứng / thanh toán đã được duyệt" notificationMessage="Phiếu đề xuất tạm ứng hoặc thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Notify_To_Approved" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Within_Limit</bpmn:incoming>
       <bpmn:incoming>Flow_Dir_Approved</bpmn:incoming>

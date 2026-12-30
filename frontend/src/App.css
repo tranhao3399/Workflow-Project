@@ -8740,45 +8740,6 @@ td strong,
   font-size: 11.5px;
   font-weight: 650;
 }
-.form-builder-view-switch {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--erp-border);
-  border-radius: 8px;
-  background: var(--erp-surface-subtle);
-}
-.form-builder-view-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  color: var(--erp-muted);
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    box-shadow 140ms ease;
-}
-.form-builder-view-switch button:hover:not(.is-active) {
-  color: var(--erp-text);
-}
-.form-builder-view-switch button.is-active {
-  color: var(--erp-primary);
-  background: var(--erp-primary-soft);
-}
-.form-builder-view-switch button:focus-visible {
-  outline: 2px solid var(--erp-primary);
-  outline-offset: 2px;
-}
 .form-builder-editor-layout {
   height: clamp(480px, calc(100vh - 160px), 840px);
   height: clamp(480px, calc(100dvh - 160px), 840px);
@@ -9884,11 +9845,15 @@ td strong,
   display: grid;
   gap: 10px;
 }
+.form-builder-table-config {
+  container: table-config / inline-size;
+}
 .form-builder-table-config-title {
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
 }
 .form-builder-table-config-title > span {
   color: var(--erp-muted);
@@ -9903,16 +9868,25 @@ td strong,
 }
 .form-builder-table-config-actions {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
-.form-builder-table-config > .form-builder-property-title {
-  flex-wrap: wrap;
-}
 .form-builder-table-config-actions button {
   min-height: 36px;
+  white-space: nowrap;
+}
+/* Allow for the title, a two-digit count, both buttons and their gaps. */
+@container table-config (width < 288px) {
+  .form-builder-table-config > .form-builder-property-title {
+    display: grid;
+    justify-content: stretch;
+    gap: 4px;
+  }
+  .form-builder-table-config-actions {
+    justify-content: space-between;
+  }
 }
 .form-builder-table-column {
   min-width: 0;
@@ -10337,16 +10311,19 @@ td strong,
   font-size: 13px;
   font-weight: 400;
 }
-.workflow-field-warning {
-  margin-top: 3px;
-  padding: 8px 10px;
-  border: 1px solid #fde68a;
-  border-radius: 7px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 11.5px;
+.workflow-field-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 1px;
+  color: var(--erp-muted);
+  font-size: 12px;
   font-weight: 400;
   line-height: 1.45;
+}
+.workflow-field-hint svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 .text-action-button.is-danger {
   color: var(--erp-danger);
@@ -10490,8 +10467,8 @@ td strong,
 .workflow-checkbox-collection legend {
   padding: 0 5px;
   color: var(--erp-muted);
-  font-size: 10px;
-  font-weight: 750;
+  font-size: 12px;
+  font-weight: 600;
 }
 .workflow-checkbox-search {
   position: relative;
@@ -10525,7 +10502,7 @@ td strong,
   background: transparent;
   color: var(--erp-text);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 .workflow-checkbox-search input::placeholder {
@@ -10577,7 +10554,7 @@ td strong,
   padding: 5px 7px;
   border-radius: 5px;
   color: var(--erp-text);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 .workflow-checkbox-collection label:hover,
@@ -10720,52 +10697,53 @@ td strong,
 .workflow-bpmn-canvas .workflow-bpmn-error .djs-outline {
   stroke: var(--erp-danger) !important;
 }
-.workflow-field-hint {
-  color: var(--erp-muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.45;
-}
 .workflow-validation-list {
-  display: grid;
-  max-height: 134px;
+  max-height: 168px;
+  margin-bottom: 16px;
   overflow-y: auto;
-  border-bottom: 1px solid var(--erp-border);
-  background: #fff8f8;
+  border: 1px solid var(--erp-danger-border);
+  border-radius: var(--erp-radius);
+  background: var(--erp-danger-soft);
+}
+.workflow-validation-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workflow-validation-list li + li {
+  border-top: 1px solid var(--erp-danger-border);
+}
+.workflow-validation-list button,
+.workflow-validation-list p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  color: var(--erp-danger);
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .workflow-validation-list button {
-  min-height: 40px;
-  display: grid;
-  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: 7px 16px;
-  border: 0;
-  border-bottom: 1px solid #f2d5d5;
-  color: var(--erp-text);
-  background: transparent;
   cursor: pointer;
-  font: inherit;
-  text-align: left;
 }
-.workflow-validation-list button:last-child {
-  border-bottom: 0;
+.workflow-validation-list button:hover {
+  text-decoration: underline;
 }
-.workflow-validation-list button:hover,
 .workflow-validation-list button:focus-visible {
-  background: #ffeded;
-  outline: 0;
+  outline: 2px solid var(--erp-primary);
+  outline-offset: -2px;
 }
-.workflow-validation-list strong {
-  overflow: hidden;
-  color: var(--erp-danger);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workflow-validation-list span {
+.workflow-validation-list small {
+  color: var(--erp-muted);
   font-size: 11px;
-  line-height: 1.4;
 }
 .workflow-delete-element {
   width: 100%;
@@ -14635,25 +14613,34 @@ label.role-permission-button-item:hover {
   outline: 2px solid #fca5a5;
   outline-offset: 2px;
 }
-.form-builder-info-card {
-  position: relative;
-  margin-bottom: 16px;
+.form-builder-top-card + .form-builder-top-card {
+  margin-top: 16px;
 }
+.form-builder-info-card,
 .form-builder-scope-card {
   position: relative;
-  margin-bottom: 16px;
 }
-.form-builder-info-heading {
+.form-builder-top-header {
+  box-sizing: border-box;
+  min-height: 60px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 20px;
+}
+.form-builder-info-heading:not(.is-collapsed) {
+  min-height: 0;
   padding: 18px 20px 0;
 }
-.form-builder-info-heading.is-collapsed {
-  padding-bottom: 18px;
+.workflow-builder-info-card .form-builder-info-heading {
+  flex-wrap: nowrap;
 }
-.form-builder-info-heading h2 {
+.workflow-builder-info-card .form-builder-info-toggle {
+  white-space: nowrap;
+}
+.form-builder-top-header h2 {
   margin: 0;
   color: var(--erp-text);
   font-size: 16px;
@@ -14672,6 +14659,8 @@ label.role-permission-button-item:hover {
   font-weight: 700;
 }
 .form-builder-info-toggle {
+  flex-shrink: 0;
+  margin-left: auto;
   min-height: 30px;
   display: inline-flex;
   align-items: center;
@@ -14721,16 +14710,12 @@ label.role-permission-button-item:hover {
 .form-builder-access-section:focus {
   outline: none;
 }
-.form-builder-scope-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 14px 20px;
-}
 .form-builder-scope-header:not(.is-compact) {
-  padding-bottom: 12px;
+  min-height: 0;
+  padding: 14px 20px 12px;
+}
+.form-builder-scope-header:not(.is-compact),
+.form-builder-view-header {
   border-bottom: 1px solid var(--erp-border);
 }
 .form-builder-scope-title-wrap {
@@ -14740,11 +14725,6 @@ label.role-permission-button-item:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
-}
-.form-builder-scope-title-wrap h2 {
-  margin: 0;
-  color: var(--erp-text);
-  font-size: 16px;
 }
 .form-builder-scope-badge {
   display: inline-flex;
@@ -14859,6 +14839,7 @@ label.role-permission-button-item:hover {
   color: #dc2626;
   background: rgba(220, 38, 38, 0.08);
 }
+.form-builder-view-switch,
 .form-builder-access-mode-group {
   display: inline-flex;
   align-items: center;
@@ -14868,6 +14849,7 @@ label.role-permission-button-item:hover {
   border-radius: 7px;
   background: var(--erp-surface-subtle);
 }
+.form-builder-view-switch button,
 .form-builder-access-mode-btn {
   min-height: 24px;
   padding: 0 10px;
@@ -14892,6 +14874,26 @@ label.role-permission-button-item:hover {
 .form-builder-access-mode-btn:disabled {
   opacity: 0.7;
   cursor: not-allowed;
+}
+.form-builder-view-switch {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.form-builder-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.form-builder-view-switch button:hover:not(.is-active) {
+  color: var(--erp-text);
+}
+.form-builder-view-switch button.is-active {
+  color: var(--erp-primary);
+  background: var(--erp-primary-soft);
+}
+.form-builder-view-switch button:focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
 }
 .form-builder-access-error {
   display: block;

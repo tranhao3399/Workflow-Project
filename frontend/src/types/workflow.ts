@@ -230,7 +230,9 @@ export const assigneeRuleTypes = [
   'COMPANY_MANAGER',
   'ROLE',
   'ROLE_IN_REQUESTER_DEPARTMENT',
+  'POSITION',
   'POSITION_IN_REQUESTER_DEPARTMENT',
+  'POSITION_IN_DEPARTMENT',
   'SPECIFIC_USER',
 ] as const
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number]
@@ -248,7 +250,7 @@ export const legacyAssigneeRuleTypes = [
 export const selectableAssigneeRuleTypes = [
   'REQUESTER_DIRECT_MANAGER',
   'REQUESTER_WORK_UNIT_MANAGER',
-  'ROLE',
+  'POSITION',
   'SPECIFIC_USER',
 ] as const satisfies readonly AssigneeRuleType[]
 export const workflowConditionSources = ['FORM_FIELD', 'REQUESTER_ATTRIBUTE', 'APPROVAL_OUTCOME'] as const
@@ -339,7 +341,7 @@ export interface WorkflowBuilderReferenceData {
   roles: Array<{ id: string; key: string; name: string }>
   approverRoles?: Array<{ id: string; key: string; name: string }>
   positions: Array<{ id: string; code: string; name: string }>
-  departments?: Array<{ id: string; code: string; name: string; unitType?: string }>
+  departments?: Array<{ id: string; code: string; name: string; unitType?: string; notificationPositionIds?: string[] }>
   employees?: Array<{ id: string; employeeCode: string; fullName: string }>
   users: Array<{ id: string; name: string; email: string; employeeCode?: string }>
   approverUsers?: Array<{ id: string; name: string; email: string; employeeCode?: string }>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { useMotionTokens, useShouldReduceMotion } from '@animate-ui/react/utils/motion'
 import { motion } from 'motion/react'
+import { ApiError } from '../../services/api-client'
 import { listReassignCandidates } from '../../services/approvals.service'
 import type { ApprovalReassignCandidate } from '../../types/workflow'
 import { normalizeSearchText } from '../../utils/formatters'
@@ -25,32 +26,45 @@ export function ReassignTaskDialog({
 }: ReassignTaskDialogProps) {
   const [candidates, setCandidates] = useState<ApprovalReassignCandidate[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ message: string; forbidden: boolean } | null>(null)
   const [search, setSearch] = useState('')
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all')
   const [selectedUserId, setSelectedUserId] = useState('')
   const [reason, setReason] = useState('')
   const [reasonTouched, setReasonTouched] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const candidateLoadRef = useRef<AbortController | null>(null)
   const shouldReduceMotion = useShouldReduceMotion()
   const { spring, transition } = useMotionTokens()
 
   const loadCandidates = useCallback(async () => {
+    candidateLoadRef.current?.abort()
+    const controller = new AbortController()
+    candidateLoadRef.current = controller
     setIsLoading(true)
     setLoadError(null)
+    setCandidates([])
+    setSelectedUserId('')
     try {
-      const result = await listReassignCandidates(taskId)
-      setCandidates(result)
+      const result = await listReassignCandidates(taskId, controller.signal)
+      if (!controller.signal.aborted) setCandidates(result)
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Không thể tải danh sách nhân viên đủ điều kiện.')
+      if (controller.signal.aborted) return
+      setLoadError({
+        message: error instanceof Error ? error.message : 'Không thể tải danh sách nhân viên đủ điều kiện.',
+        forbidden: error instanceof ApiError && error.status === 403,
+      })
     } finally {
-      setIsLoading(false)
+      if (!controller.signal.aborted) setIsLoading(false)
     }
   }, [taskId])
 
   // Initial candidate list fetch on dialog open.
-  // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void loadCandidates() }, [loadCandidates])
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect
+    void loadCandidates()
+    return () => candidateLoadRef.current?.abort()
+  }, [loadCandidates])
 
   useEffect(() => {
     const frameId = window.requestAnimationFrame(() => {
@@ -86,7 +100,8 @@ export function ReassignTaskDialog({
     )
   }, [candidates, peerCandidates, scopeFilter, search])
 
-  const canSubmit = Boolean(selectedUserId && reason.trim() && !isSubmitting)
+  const canSubmit = !isLoading && !loadError && !isSubmitting
+    && reason.trim().length > 0 && candidates.some((candidate) => candidate.userId === selectedUserId)
 
   return (
     <motion.div
@@ -132,7 +147,7 @@ export function ReassignTaskDialog({
               ref={searchInputRef}
               type="text"
               value={search}
-              disabled={isLoading || isSubmitting}
+              disabled={isLoading || isSubmitting || Boolean(loadError)}
               placeholder="Tìm theo tên, mã nhân viên (NV-...), chức danh, phòng ban..."
               aria-label="Tìm kiếm người nhận chuyển giao"
               onChange={(event) => setSearch(event.target.value)}
@@ -187,10 +202,12 @@ export function ReassignTaskDialog({
           ) : loadError ? (
             <div className="reassign-empty-state is-error">
               <strong>Không thể tải danh sách nhân viên</strong>
-              <span>{loadError}</span>
-              <button className="secondary-button" type="button" onClick={() => void loadCandidates()}>
-                Thử lại
-              </button>
+              <span role="alert">{loadError.message}</span>
+              {!loadError.forbidden && (
+                <button className="secondary-button" type="button" onClick={() => void loadCandidates()}>
+                  Thử lại
+                </button>
+              )}
             </div>
           ) : candidates.length === 0 ? (
             <div className="reassign-empty-state">

@@ -21,7 +21,9 @@ export const assigneeRuleTypes = [
   'COMPANY_MANAGER',
   'ROLE',
   'ROLE_IN_REQUESTER_DEPARTMENT',
+  'POSITION',
   'POSITION_IN_REQUESTER_DEPARTMENT',
+  'POSITION_IN_DEPARTMENT',
   'SPECIFIC_USER',
 ] as const;
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number];
@@ -198,6 +200,17 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
     if (step.type !== 'ACTION' && step.actionConfig !== undefined) {
       this.invalidate(`steps.${index}.actionConfig`, 'actionConfig is only allowed for ACTION steps');
     }
+    if (step.assigneeRule?.type === 'POSITION_IN_DEPARTMENT') {
+      this.invalidate(`steps.${index}.assigneeRule.type`, 'POSITION_IN_DEPARTMENT is only allowed for notification actions');
+    }
+    const recipientRule = step.actionConfig?.assigneeRule;
+    if (recipientRule?.type === 'POSITION') {
+      this.invalidate(`steps.${index}.actionConfig.assigneeRule.type`, 'POSITION is only allowed for approval steps');
+    }
+    if (recipientRule?.type === 'POSITION_IN_DEPARTMENT' &&
+        (step.actionConfig?.actionType !== 'SEND_NOTIFICATION' || !recipientRule.departmentId || !recipientRule.positionIds?.length)) {
+      this.invalidate(`steps.${index}.actionConfig.assigneeRule`, 'POSITION_IN_DEPARTMENT requires a notification action, departmentId and positionIds');
+    }
     if (step.type !== 'END' && step.endResult !== undefined) {
       this.invalidate(`steps.${index}.endResult`, 'endResult is only allowed for END steps');
     }
@@ -215,8 +228,8 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
       if (rule?.type === 'ROLE' || rule?.type === 'ROLE_IN_REQUESTER_DEPARTMENT') {
         if (!rule.roleIds?.length) this.invalidate(`steps.${index}.assigneeRule.roleIds`, `${rule.type} requires roleIds`);
       }
-      if (rule?.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !rule.positionIds?.length) {
-        this.invalidate(`steps.${index}.assigneeRule.positionIds`, 'POSITION_IN_REQUESTER_DEPARTMENT requires positionIds');
+      if ((rule?.type === 'POSITION' || rule?.type === 'POSITION_IN_REQUESTER_DEPARTMENT') && !rule.positionIds?.length) {
+        this.invalidate(`steps.${index}.assigneeRule.positionIds`, `${rule.type} requires positionIds`);
       }
       if (rule?.type === 'SPECIFIC_USER' && !rule.userIds?.length) {
         this.invalidate(`steps.${index}.assigneeRule.userIds`, 'SPECIFIC_USER requires userIds');

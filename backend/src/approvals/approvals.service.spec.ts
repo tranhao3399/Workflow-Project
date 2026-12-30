@@ -214,7 +214,6 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
     const priorApproverUserId = new Types.ObjectId();
     const eligibleRoleId = new Types.ObjectId();
     const candidateUserId = new Types.ObjectId();
-    const unlinkedOrInactiveCandidateUserId = new Types.ObjectId();
     const callerEmployeeId = new Types.ObjectId();
     const candidateEmployeeId = new Types.ObjectId();
     const departmentId = new Types.ObjectId();
@@ -255,8 +254,7 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
     const users = {
       findById: vi.fn().mockReturnValue(createChainQuery({ _id: assigneeUserId, employeeId: callerEmployeeId })),
       find: vi.fn().mockReturnValue(createChainQuery([
-        { _id: candidateUserId, employeeId: candidateEmployeeId },
-        { _id: unlinkedOrInactiveCandidateUserId, employeeId: new Types.ObjectId() },
+        { _id: assigneeUserId, employeeId: callerEmployeeId },
       ])),
     };
     const employees = {
@@ -309,7 +307,8 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
     );
 
     expect(policy.findCandidates).toHaveBeenCalledWith(request, task, assigneeUserId.toString());
-    expect(users.find).not.toHaveBeenCalled();
+    expect(users.find).toHaveBeenCalledTimes(1);
+    expect(users.find).toHaveBeenCalledWith(expect.objectContaining({ _id: { $in: [assigneeUserId] } }));
     expect(employees.find).toHaveBeenCalledWith(expect.objectContaining({ isActive: true }));
     expect(result).toEqual([
       {
@@ -327,6 +326,12 @@ describe('ApprovalsService reassign candidate security and self-approval', () =>
       },
     ]);
     expect(result[0]).not.toHaveProperty('email');
+
+    employees.find.mockReturnValueOnce(createChainQuery([]));
+    await expect(service.listReassignCandidates(
+      assigneeUserId.toString(), taskId.toString(), ['APPROVALS.HANDLE'],
+    )).rejects.toMatchObject({ status: 403, response: { code: 'APPROVER_UNAVAILABLE' } });
+    expect(policy.findCandidates).toHaveBeenCalledTimes(1);
   });
 
   it('given requester as newAssigneeUserId, when reassigning an approval task, then rejects with BadRequestException for Segregation of Duties', async () => {

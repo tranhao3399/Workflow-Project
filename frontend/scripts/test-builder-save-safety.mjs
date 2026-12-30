@@ -12,13 +12,15 @@ const inspectorScrollOnly = process.argv.includes('--properties-scroll')
 const builderUiOnly = process.argv.includes('--builder-ui')
 const sectionDividersOnly = process.argv.includes('--section-dividers')
 const dragVisualsOnly = process.argv.includes('--drag-visuals')
+const workflowInfoOnly = process.argv.includes('--workflow-info')
+const tableConfigLayoutOnly = process.argv.includes('--table-config-layout')
 const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
 const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
 if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
 const viewport = viewportMatch
   ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) }
   : inspectorScrollOnly || builderUiOnly || sectionDividersOnly || dragVisualsOnly ? { width: 1440, height: 900 } : undefined
-const outputName = dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
+const outputName = tableConfigLayoutOnly ? 'form-table-config-responsive.png' : workflowInfoOnly ? 'workflow-info-responsive.png' : dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
 const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
@@ -72,26 +74,37 @@ try {
   await command('Emulation.setFocusEmulationEnabled', { enabled: true })
   if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
   const scenarioQuery = dragVisualsOnly ? '?scenario=drag-visuals' : sectionDividersOnly ? '?scenario=section-dividers' : builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
-  await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${scenarioQuery}` })
-  let result
-  const handledHoverPhases = new Set()
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    const evaluation = await command('Runtime.evaluate', { expression: '({phase: document.getElementById("result")?.dataset.phase, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })
-    result = evaluation.result.value
-    if (result?.phase?.startsWith('builder-ui-hover-') && !handledHoverPhases.has(result.phase)) {
-      handledHoverPhases.add(result.phase)
-      const target = await command('Runtime.evaluate', { expression: '(() => { const rect = document.querySelector("[data-builder-ui-hover]").getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2} })()', returnByValue: true })
-      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target.result.value })
-      await command('Runtime.evaluate', { expression: "window.dispatchEvent(new Event('builder-ui:hovered'))" })
+  const matrices = workflowInfoOnly || tableConfigLayoutOnly
+    ? [[1366, 768], [1536, 864], [1920, 1080]].flatMap(([width, height]) => [1, 1.25, 1.5].map((scale) => ({ width, height, scale })))
+    : [null]
+  for (const mode of matrices) {
+    let query = scenarioQuery
+    if (mode) {
+      const { width, height, scale } = mode
+      await command('Emulation.setDeviceMetricsOverride', { width: Math.floor(width / scale), height: Math.floor(height / scale), deviceScaleFactor: scale, mobile: false })
+      query = `?scenario=${tableConfigLayoutOnly ? 'table-config-layout' : 'workflow-info'}&screen=${width}x${height}&scale=${scale}`
     }
-    if (result?.status === 'passed' || result?.status === 'failed') break
-    if (browserErrors.length) throw new Error(browserErrors.join('\n'))
-    await pause(100)
+    await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${query}` })
+    let result
+    const handledHoverPhases = new Set()
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      const evaluation = await command('Runtime.evaluate', { expression: '({phase: document.getElementById("result")?.dataset.phase, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})', returnByValue: true })
+      result = evaluation.result.value
+      if (result?.phase?.startsWith('builder-ui-hover-') && !handledHoverPhases.has(result.phase)) {
+        handledHoverPhases.add(result.phase)
+        const target = await command('Runtime.evaluate', { expression: '(() => { const rect = document.querySelector("[data-builder-ui-hover]").getBoundingClientRect(); return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2} })()', returnByValue: true })
+        await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target.result.value })
+        await command('Runtime.evaluate', { expression: "window.dispatchEvent(new Event('builder-ui:hovered'))" })
+      }
+      if (result?.status === 'passed' || result?.status === 'failed') break
+      if (browserErrors.length) throw new Error(browserErrors.join('\n'))
+      await pause(100)
+    }
+    if (result?.status !== 'passed') throw new Error(result?.text ?? 'Browser did not finish the regression.')
+    console.log(result.text)
   }
   const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
   await writeFile(output, Buffer.from(screenshot.data, 'base64'))
-  if (result?.status !== 'passed') throw new Error(result?.text ?? 'Browser did not finish the regression.')
-  console.log(result.text)
   console.log(`Screenshot: ${output}`)
 } finally {
   if (command && socket?.readyState === WebSocket.OPEN) await command('Browser.close').catch(() => undefined)

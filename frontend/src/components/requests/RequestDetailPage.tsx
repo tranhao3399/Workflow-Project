@@ -662,7 +662,10 @@ export function RequestDetailPage({ requestId, composeFormId, currentUserId, tas
       setIsReassignOpen(false)
       await refreshAfterMutation('Đã chuyển giao bước phê duyệt thành công.')
     } catch (error) {
-      if (isApiErrorCode(error, 'TASK_ALREADY_PROCESSED') || (error instanceof ApiError && error.status === 409)) {
+      if (error instanceof ApiError && error.status === 403) {
+        setIsReassignOpen(false)
+        onNotify(error.message || 'Bạn không còn quyền chuyển giao bước phê duyệt này.', 'error')
+      } else if (isApiErrorCode(error, 'TASK_ALREADY_PROCESSED') || (error instanceof ApiError && error.status === 409)) {
         setIsReassignOpen(false)
         const conflictMessage = error instanceof ApiError && error.message
           ? vietnameseToastMessage(error.message, 'Bước này đã được xử lý hoặc vừa thay đổi. Dữ liệu đã được tải lại.')

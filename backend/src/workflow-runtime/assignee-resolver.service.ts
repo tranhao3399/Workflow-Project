@@ -168,7 +168,9 @@ export class AssigneeResolverService {
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
   ): Promise<ResolvedAssignee[]> {
-    const initialUsers = await this.resolveRuleUsers(request, rule, session);
+    const initialUsers = rule.type === 'POSITION_IN_DEPARTMENT'
+      ? await this.resolveDepartmentNotificationUsers(rule, session)
+      : await this.resolveRuleUsers(request, rule, session);
     const uniqueUsers = new Map(
       initialUsers.map((user) => [user._id.toString(), user]),
     );
@@ -199,6 +201,20 @@ export class AssigneeResolverService {
     return snapshots.sort((first, second) =>
       first.userId.toString().localeCompare(second.userId.toString()),
     );
+  }
+
+  private async resolveDepartmentNotificationUsers(rule: RuntimeAssigneeRule, session?: ClientSession): Promise<UserDocument[]> {
+    if (!rule.departmentId || !rule.positionIds?.length) return [];
+    const department = await this.departments.exists({ _id: rule.departmentId, isActive: true }).session(session ?? null).exec();
+    if (!department) return [];
+    const positionIds = await this.activeRulePositionIds(rule.positionIds, session);
+    if (!positionIds.length) return [];
+    const employeeIds = await this.activeEmployeeIds(
+      { departmentId: rule.departmentId, positionId: { $in: positionIds } },
+      session,
+    );
+    if (!employeeIds.length) return [];
+    return this.users.find({ employeeId: { $in: employeeIds }, isActive: true }).session(session ?? null).exec();
   }
 
   private async resolveRuleUsers(
@@ -334,15 +350,18 @@ export class AssigneeResolverService {
           .session(session ?? null)
           .exec();
       }
+      case 'POSITION':
       case 'POSITION_IN_REQUESTER_DEPARTMENT': {
         const positionIds = await this.activeRulePositionIds(
           rule.positionIds,
           session,
         );
         if (!positionIds.length) return [];
+        const departmentId = request.requesterSnapshot.departmentId;
+        if (rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !departmentId) return [];
         const employeeIds = await this.activeEmployeeIds(
           {
-            departmentId: request.requesterSnapshot.departmentId,
+            ...(rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && { departmentId }),
             positionId: { $in: positionIds },
           },
           session,

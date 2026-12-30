@@ -552,8 +552,8 @@ export class BpmnWorkflowCompilerService {
     if ((type === 'ROLE' || type === 'ROLE_IN_REQUESTER_DEPARTMENT') && !roleIds?.length) {
       this.add(errors, 'BPMN_ASSIGNEE_ROLE_REQUIRED', 'bpmnXml.roleIds', elementId, `${type} cần ít nhất một roleIds.`);
     }
-    if (type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !positionIds?.length) {
-      this.add(errors, 'BPMN_ASSIGNEE_POSITION_REQUIRED', 'bpmnXml.positionIds', elementId, 'POSITION_IN_REQUESTER_DEPARTMENT cần ít nhất một positionIds.');
+    if ((type === 'POSITION' || type === 'POSITION_IN_REQUESTER_DEPARTMENT') && !positionIds?.length) {
+      this.add(errors, 'BPMN_ASSIGNEE_POSITION_REQUIRED', 'bpmnXml.positionIds', elementId, 'Vui lòng chọn ít nhất một chức danh.');
     }
     if (type === 'SPECIFIC_USER' && !userIds?.length) {
       this.add(errors, 'BPMN_ASSIGNEE_USER_REQUIRED', 'bpmnXml.userIds', elementId, 'SPECIFIC_USER cần ít nhất một userIds.');

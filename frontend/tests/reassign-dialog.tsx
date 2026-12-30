@@ -13,11 +13,22 @@ let data = people
 let status = 200
 let finish: (() => void) | undefined
 let selected: { userId: string; reason: string } | undefined
-window.fetch = async () => new Response(JSON.stringify(status === 200 ? { data } : { message: 'Không tải được danh sách' }), { status, headers: { 'Content-Type': 'application/json' } })
-export function Harness() {
+const forbiddenMessage = 'Tài khoản hoặc hồ sơ nhân viên không còn đủ điều kiện xử lý tác vụ này.'
+let completeStaleFetch: (() => void) | undefined
+window.fetch = async (input) => {
+  const response = () => new Response(JSON.stringify(status === 200 ? { data } : status === 403
+    ? { code: 'APPROVER_UNAVAILABLE', message: forbiddenMessage }
+    : { message: 'Không tải được danh sách' }), { status, headers: { 'Content-Type': 'application/json' } })
+  if (String(input).includes('/slow-task/')) {
+    const success = response()
+    return new Promise<Response>((resolve) => { completeStaleFetch = () => resolve(success) })
+  }
+  return response()
+}
+export function Harness({ taskId = 'task' }: { taskId?: string }) {
   const [open, setOpen] = useState(true)
   const [busy, setBusy] = useState(false)
-  return <main>{open ? <ReassignTaskDialog taskId="task" stepName="Quản lý phê duyệt" isSubmitting={busy} onCancel={() => setOpen(false)} onConfirm={(userId, reason) => { selected = { userId, reason }; setBusy(true); finish = () => { setBusy(false); setOpen(false) } }} /> : <button type="button" onClick={() => setOpen(true)}>Mở lại</button>}</main>
+  return <main>{open ? <ReassignTaskDialog taskId={taskId} stepName="Quản lý phê duyệt" isSubmitting={busy} onCancel={() => setOpen(false)} onConfirm={(userId, reason) => { selected = { userId, reason }; setBusy(true); finish = () => { setBusy(false); setOpen(false) } }} /> : <button type="button" onClick={() => setOpen(true)}>Mở lại</button>}</main>
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
 async function waitFor(condition: () => boolean, message: string) {
@@ -90,5 +101,17 @@ async function run() {
   await waitFor(() => rows().length === 4, 'Retry must load server-provided eligible people')
   check(document.documentElement.scrollWidth <= innerWidth, 'Dialog must not overflow viewport width')
   evidence.push('PASS: empty candidates, recoverable load error/retry and responsive width.')
+  await act(async () => rows()[0].click())
+  await type(document.querySelector<HTMLTextAreaElement>('textarea')!, 'Lý do hợp lệ')
+  check(!confirm().disabled, 'Previous selection must have been actionable')
+  await act(async () => root.render(<Harness key="error" taskId="slow-task" />))
+  await waitFor(() => Boolean(completeStaleFetch), 'Start a pending request for the previous task')
+  status = 403
+  await act(async () => root.render(<Harness key="error" taskId="denied-task" />))
+  await waitFor(() => group().querySelector('[role="alert"]')?.textContent === forbiddenMessage, 'Show backend permission denial')
+  await act(async () => completeStaleFetch!())
+  check(rows().length === 0 && !document.querySelector('.reassign-scope-pills'), 'A stale successful response must not expose recipients or counts after the 403')
+  check(confirm().disabled && !group().querySelector('button'), 'A 403 clears the selection and removes the retry action')
+  evidence.push('PASS: 403 APPROVER_UNAVAILABLE hides stale recipients, disables confirmation and ignores late success.')
 }
 void run().then(() => { document.getElementById('result')!.dataset.result = 'passed'; document.getElementById('result')!.textContent = evidence.join('\n') }).catch(cause => { document.getElementById('result')!.dataset.result = 'failed'; document.getElementById('result')!.textContent = evidence.concat(String(cause)).join('\n') })

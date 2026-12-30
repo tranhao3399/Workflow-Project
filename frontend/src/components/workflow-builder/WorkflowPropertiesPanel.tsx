@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Search } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Info, Search } from 'lucide-react'
 import type {
   AssigneeRuleType,
   FormDefinition,
@@ -15,7 +15,7 @@ import { normalizeSearchText } from '../../utils/formatters'
 import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
 import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
-import { assigneeRuleLabels, workflowActionTypeLabels, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
+import { assigneeRuleLabels, normalizeBpmnStepKey, workflowActionTypeLabels, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
 
 interface WorkflowDraftProperties {
   code: string
@@ -30,6 +30,7 @@ interface WorkflowPropertiesPanelProps {
   forms: readonly FormDefinition[]
   selection: BpmnNodeSelection | null
   issues: readonly WorkflowGraphValidationError[]
+  focusedIssue?: { issue: WorkflowGraphValidationError } | null
   referenceData: WorkflowBuilderReferenceData
   disabled: boolean
   onWorkflowChange: (patch: Partial<WorkflowDraftProperties>) => void
@@ -47,8 +48,32 @@ const legacyRequesterAttributes = [
 const systemRequestAutoFillSources = new Set(['REQUEST_CODE', 'REQUEST_STATUS'])
 const unsupportedConditionFieldTypes = new Set(['FILE', 'TABLE', 'SECTION', 'TEXTAREA'])
 
-export function WorkflowPropertiesPanel({ workflow, definition, forms, selection, issues, referenceData, disabled, onWorkflowChange, onNodeChange }: WorkflowPropertiesPanelProps) {
+function matchesSelection(issue: WorkflowGraphValidationError, selection: BpmnNodeSelection): boolean {
+  if (issue.elementId) return issue.elementId === selection.elementId
+  const stepKey = normalizeBpmnStepKey(issue.stepKey)
+  return Boolean(stepKey && stepKey === normalizeBpmnStepKey(selection.stepKey))
+}
+
+export function WorkflowPropertiesPanel({ workflow, definition, forms, selection, issues, focusedIssue, referenceData, disabled, onWorkflowChange, onNodeChange }: WorkflowPropertiesPanelProps) {
   const [touchedNodes, setTouchedNodes] = useState<Record<string, boolean>>({})
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const selectedIssue = selection && focusedIssue && matchesSelection(focusedIssue.issue, selection) ? focusedIssue : null
+  const selectedElementId = selection?.elementId
+
+  useEffect(() => {
+    if (!selectedIssue) return
+    const frame = window.requestAnimationFrame(() => {
+      const body = bodyRef.current
+      if (!body) return
+      const error = [...body.querySelectorAll<HTMLElement>('.field-error')]
+        .find((fieldError) => fieldError.textContent === selectedIssue.issue.message)
+      const field = error?.closest<HTMLElement>('.has-error')
+      if (!field) return
+      const offset = field.getBoundingClientRect().top - body.getBoundingClientRect().top
+      body.scrollTop += offset - 12
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [selectedIssue, selectedElementId])
 
   if (!selection) {
     const issue = (path: string) => issues.find((item) => item.path === path)?.message
@@ -66,11 +91,11 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
     Boolean(touchedNodes[`${selection.elementId}:${field}`])
 
   const elementError = (...fields: string[]) => {
-    const serverMessage = issues.find((item) => {
-      if (item.elementId !== selection.elementId) return false
-      if (fields.length === 0) return false
-      return fields.some((field) => item.path === field || item.path.endsWith(`.${field}`))
-    })?.message
+    const matchesField = (item: WorkflowGraphValidationError) =>
+      fields.some((field) => item.path === field || item.path.endsWith(`.${field}`))
+    const serverMessage = selectedIssue && matchesField(selectedIssue.issue)
+      ? selectedIssue.issue.message
+      : issues.find((item) => matchesSelection(item, selection) && matchesField(item))?.message
     if (serverMessage) return serverMessage
     if (fields.includes('name') && isNodeFieldTouched('name') && !selection.name.trim()) {
       return 'Tên hiển thị là bắt buộc.'
@@ -79,7 +104,7 @@ export function WorkflowPropertiesPanel({ workflow, definition, forms, selection
   }
   const flowOptions = [{ value: '', label: 'Chọn đường nối' }, ...selection.outgoingFlows.map((flow) => ({ value: flow.id, label: flow.label }))]
 
-  return <div className="workflow-properties-body">
+  return <div className="workflow-properties-body" ref={bodyRef}>
     {selection.kind === 'SEQUENCE_FLOW' && (
       <section className="workflow-property-section is-first">
         <h3>Thông tin đường nối</h3>
@@ -195,7 +220,7 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
       .map((flow) => ({ value: flow.id, label: flow.label })),
   ]
   const hasDuplicateRevisionFlow = Boolean(selection.revisionFlow && usedForwardFlows.has(selection.revisionFlow))
-  const revisionFlowError = error('onRevisionStepKey')
+  const revisionFlowError = error('revisionFlow', 'onRevisionStepKey')
     ?? (hasEndRevisionFlow
       ? 'Không được trỏ tới bước Kết thúc. Hãy chọn "Quay lại bước hiện tại" hoặc một bước xử lý khác.'
       : hasDuplicateRevisionFlow
@@ -273,8 +298,8 @@ function ApprovalProperties({ selection, error, disabled, options, referenceData
         {showNextBranchSection && (
           usesLegacyBranching ? (
             <>
-              <PropertyField label="Khi duyệt" required error={error('approveFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Đường nối khi duyệt" value={selection.approveFlow} options={options} onChange={(value) => update({ approveFlow: value, ...(value && value === selection.revisionFlow ? { revisionFlow: '' } : {}) })} /></PropertyField>
-              <PropertyField label="Khi từ chối" required error={error('rejectFlow')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Đường nối khi từ chối" value={selection.rejectFlow} options={options} onChange={(value) => update({ rejectFlow: value, ...(value && value === selection.revisionFlow ? { revisionFlow: '' } : {}) })} /></PropertyField>
+              <PropertyField label="Khi duyệt" required error={error('approveFlow', 'onApproveStepKey')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Đường nối khi duyệt" value={selection.approveFlow} options={options} onChange={(value) => update({ approveFlow: value, ...(value && value === selection.revisionFlow ? { revisionFlow: '' } : {}) })} /></PropertyField>
+              <PropertyField label="Khi từ chối" required error={error('rejectFlow', 'onRejectStepKey')}><FilterSelect disabled={disabled} menuPortal menuPlacement="auto" ariaLabel="Đường nối khi từ chối" value={selection.rejectFlow} options={options} onChange={(value) => update({ rejectFlow: value, ...(value && value === selection.revisionFlow ? { revisionFlow: '' } : {}) })} /></PropertyField>
             </>
           ) : (
             <PropertyField label="Bước tiếp theo" required error={nextFlowError}>
@@ -317,7 +342,6 @@ function ActionProperties({ selection, form, error, disabled, options, reference
   const hasStaleSelectedField = Boolean(
     selection.actionFieldKey && numberFields.length > 0 && !hasSelectedNumberField,
   )
-  const rule = selection.actionAssigneeRule
   const nextFlowError = error('nextFlow') ?? error('onNextStepKey')
   const showNextBranchSection = selection.outgoingFlows.length >= 2 || Boolean(nextFlowError)
 
@@ -369,9 +393,7 @@ function ActionProperties({ selection, form, error, disabled, options, reference
                 options={[]}
                 onChange={() => undefined}
               />
-              <div className="workflow-field-warning" role="status">
-                Biểu mẫu này chưa có trường kiểu Số. Hãy thêm trường số ngày vào biểu mẫu trước khi dùng hành động này.
-              </div>
+              <WorkflowFieldHint>Vui lòng thêm trường kiểu Số vào biểu mẫu để cấu hình hành động này.</WorkflowFieldHint>
             </>
           ) : (
             <>
@@ -387,9 +409,9 @@ function ActionProperties({ selection, form, error, disabled, options, reference
                 onChange={(value) => update({ actionFieldKey: value })}
               />
               {hasStaleSelectedField && !error('fieldKey') && (
-                <div className="workflow-field-warning" role="status">
+                <WorkflowFieldHint>
                   Trường số ngày đã chọn trước đó không còn tồn tại trên biểu mẫu. Hãy chọn lại trường phù hợp.
-                </div>
+                </WorkflowFieldHint>
               )}
             </>
           )}
@@ -399,21 +421,22 @@ function ActionProperties({ selection, form, error, disabled, options, reference
       {selection.actionType === 'SEND_NOTIFICATION' && (
         <>
           <AssigneeRuleFieldset
+            notification
             label="Người nhận thông báo"
             ariaLabel="Quy tắc người nhận thông báo"
             roleLabel="Vai trò nhận thông báo"
             positionLabel="Chức danh nhận thông báo"
             userLabel="Người dùng nhận thông báo"
-            rule={rule}
+            rule={selection.actionAssigneeRule}
             error={error}
             disabled={disabled}
             referenceData={referenceData}
             onChange={(actionAssigneeRule) => update({ actionAssigneeRule })}
           />
-          <PropertyField label="Tiêu đề thông báo (tùy chọn)">
+          <PropertyField label="Tiêu đề thông báo (tùy chọn)" error={error('notificationTitle')}>
             <input type="text" maxLength={160} placeholder="Mặc định theo tên bước" value={selection.actionNotificationTitle} disabled={disabled} onChange={(event) => update({ actionNotificationTitle: event.target.value })} />
           </PropertyField>
-          <PropertyField label="Nội dung thông báo (tùy chọn)">
+          <PropertyField label="Nội dung thông báo (tùy chọn)" error={error('notificationMessage')}>
             <textarea rows={3} maxLength={500} placeholder="Mặc định thông báo mã phiếu và tên người gửi" value={selection.actionNotificationMessage} disabled={disabled} onChange={(event) => update({ actionNotificationMessage: event.target.value })} />
           </PropertyField>
         </>
@@ -514,7 +537,7 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
     })
   }
 
-  const conditionTargetError = error('fieldKey', 'source')
+  const conditionTargetError = error('condition', 'fieldKey', 'source')
   const operatorError = error('operator')
   const valueError = error('value', 'valueJson')
   const trueFlowError = error('trueFlow', 'onTrueStepKey')
@@ -715,6 +738,7 @@ function NumberListConditionInput({ value, disabled, error, onChange }: { value:
 }
 
 function AssigneeRuleFieldset({
+  notification = false,
   label,
   ariaLabel,
   roleLabel,
@@ -726,6 +750,7 @@ function AssigneeRuleFieldset({
   referenceData,
   onChange,
 }: {
+  notification?: boolean
   label: string
   ariaLabel: string
   roleLabel: string
@@ -738,10 +763,12 @@ function AssigneeRuleFieldset({
   onChange: (rule: WorkflowAssigneeRule) => void
 }) {
   const isRoleRule = rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT'
-  const selectValue = isRoleRule ? 'ROLE' : rule.type
+  const scopedApprovalPosition = !notification && rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT'
+  const isApprovalPosition = !notification && (rule.type === 'POSITION' || scopedApprovalPosition)
+  const selectValue = scopedApprovalPosition ? 'POSITION' : rule.type
   const assigneeRuleOptions = [
-    ...(legacyAssigneeRuleTypes.includes(rule.type as never) ? [rule.type] : []),
-    ...selectableAssigneeRuleTypes,
+    ...(legacyAssigneeRuleTypes.includes(rule.type as never) && !scopedApprovalPosition ? [rule.type] : []),
+    ...selectableAssigneeRuleTypes.map((type) => notification && type === 'POSITION' ? 'POSITION_IN_DEPARTMENT' as const : type),
   ].map((type) => ({ value: type, label: assigneeRuleLabels[type] }))
 
   const setRule = (patch: Partial<WorkflowAssigneeRule>) =>
@@ -749,41 +776,61 @@ function AssigneeRuleFieldset({
 
   return (
     <>
-      <PropertyField label={label} required error={error('assigneeRule')}>
+      <PropertyField label={label} required error={error('assigneeRule') ?? error('assigneeRule.type') ?? error('assigneeRuleType')}>
         <FilterSelect
           disabled={disabled}
           menuPortal
           menuPlacement="auto"
           ariaLabel={ariaLabel}
           value={selectValue}
+          placeholder={isRoleRule ? `${assigneeRuleLabels[rule.type]} (cấu hình cũ)` : undefined}
           options={assigneeRuleOptions}
-          onChange={(value) => onChange({ type: value as AssigneeRuleType, includeInactive: false })}
+          onChange={(value) => {
+            if (value !== selectValue) onChange({ type: value as AssigneeRuleType, includeInactive: false })
+          }}
         />
       </PropertyField>
 
-      {isRoleRule && (
+      {isApprovalPosition && (
         <>
           <SwitchRow
             label="Chỉ trong phòng ban của người gửi"
-            checked={rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT'}
+            checked={scopedApprovalPosition}
             disabled={disabled}
             onChange={(scoped) =>
-              setRule({ type: scoped ? 'ROLE_IN_REQUESTER_DEPARTMENT' : 'ROLE' })
+              setRule({ type: scoped ? 'POSITION_IN_REQUESTER_DEPARTMENT' : 'POSITION' })
             }
           />
           <CheckboxCollection
-            label={roleLabel}
-            error={error('roleIds')}
-            items={referenceData.roles.map((item) => ({ id: item.id, label: `${item.name} (${item.key})` }))}
-            selected={rule.roleIds ?? []}
+            label={positionLabel}
+            required
+            error={error('positionIds')}
+            items={referenceData.positions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
+            selected={rule.positionIds ?? []}
             disabled={disabled}
-            searchPlaceholder="Tìm theo tên hoặc mã vai trò..."
-            onChange={(roleIds) => setRule({ roleIds })}
+            searchPlaceholder="Tìm theo tên hoặc mã chức danh..."
+            onChange={(positionIds) => setRule({ positionIds })}
           />
         </>
       )}
 
-      {rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && (
+      {isRoleRule && (
+        <CheckboxCollection
+          label={roleLabel}
+          error={error('roleIds')}
+          items={referenceData.roles.map((item) => ({ id: item.id, label: `${item.name} (${item.key})` }))}
+          selected={rule.roleIds ?? []}
+          disabled
+          searchPlaceholder="Tìm theo tên hoặc mã vai trò..."
+          onChange={() => {}}
+        />
+      )}
+
+      {notification && rule.type === 'POSITION_IN_DEPARTMENT' && (
+        <NotificationPositionFields rule={rule} referenceData={referenceData} disabled={disabled} error={error} onChange={setRule} />
+      )}
+
+      {notification && rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && (
         <CheckboxCollection
           label={positionLabel}
           error={error('positionIds')}
@@ -825,6 +872,49 @@ function SwitchRow({ label, checked, disabled, onChange }: {
   )
 }
 
+function NotificationPositionFields({ rule, referenceData, disabled, error, onChange }: {
+  rule: WorkflowAssigneeRule
+  referenceData: WorkflowBuilderReferenceData
+  disabled: boolean
+  error: (field: string) => string | undefined
+  onChange: (patch: Partial<WorkflowAssigneeRule>) => void
+}) {
+  const departments = referenceData.departments ?? []
+  const selectedDepartment = departments.find((department) => department.id === rule.departmentId)
+  const positionIds = new Set(selectedDepartment?.notificationPositionIds)
+  const departmentError = error('departmentId')
+  return (
+    <>
+      <PropertyField label="Phòng ban" required error={departmentError}>
+        <FilterSelect
+          ariaLabel="Phòng ban nhận thông báo"
+          placeholder="Chọn phòng ban"
+          menuPortal
+          menuPlacement="auto"
+          value={rule.departmentId ?? ''}
+          disabled={disabled}
+          invalid={Boolean(departmentError)}
+          options={departments.map((department) => ({ value: department.id, label: department.name }))}
+          onChange={(departmentId) => {
+            const validIds = new Set(departments.find((department) => department.id === departmentId)?.notificationPositionIds)
+            onChange({ departmentId, positionIds: (rule.positionIds ?? []).filter((id) => validIds.has(id)) })
+          }}
+        />
+      </PropertyField>
+      <CheckboxCollection
+        label="Chức danh nhận thông báo"
+        required
+        items={referenceData.positions.filter((item) => positionIds.has(item.id)).map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
+        selected={rule.positionIds ?? []}
+        disabled={disabled || !selectedDepartment}
+        error={error('positionIds')}
+        searchPlaceholder="Tìm theo tên hoặc mã chức danh..."
+        onChange={(positionIds) => onChange({ positionIds })}
+      />
+    </>
+  )
+}
+
 function CheckboxCollection({
   label,
   required = false,
@@ -844,6 +934,7 @@ function CheckboxCollection({
   searchPlaceholder?: string
   onChange: (ids: string[]) => void
 }) {
+  const errorId = useId()
   const [searchQuery, setSearchQuery] = useState('')
   const normalizedQuery = normalizeSearchText(searchQuery)
   const filteredItems = normalizedQuery
@@ -851,7 +942,7 @@ function CheckboxCollection({
     : items
 
   return (
-    <fieldset className={error ? 'workflow-checkbox-collection has-error' : 'workflow-checkbox-collection'}>
+    <fieldset className={error ? 'workflow-checkbox-collection has-error' : 'workflow-checkbox-collection'} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}>
       <legend className={required ? 'required-field-label' : undefined}>{label}</legend>
       {items.length > 0 && (
         <div className="workflow-checkbox-search">
@@ -899,11 +990,18 @@ function CheckboxCollection({
           <p>Không có dữ liệu phù hợp.</p>
         )}
       </div>
-      {error && <small className="field-error">{error}</small>}
+      {error && <small id={errorId} className="field-error">{error}</small>}
     </fieldset>
   )
 }
 
 function PropertyField({ label, required = false, error, children }: { label: string; required?: boolean; error?: string; children: React.ReactNode }) {
   return <label className={error ? 'form-builder-property-field has-error' : 'form-builder-property-field'}><span className={required ? 'required-field-label' : ''}>{label}</span>{children}{error && <small className="field-error">{error}</small>}</label>
+}
+
+function WorkflowFieldHint({ children }: { children: React.ReactNode }) {
+  return <span className="workflow-field-hint" role="status">
+    <Info size={14} aria-hidden="true" />
+    <span>{children}</span>
+  </span>
 }

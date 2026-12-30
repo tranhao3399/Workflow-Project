@@ -124,6 +124,10 @@ export interface BpmnNodeSelection {
   endResult: WorkflowEndResult
 }
 
+export function normalizeBpmnStepKey(key?: string): string {
+  return key?.trim().toUpperCase() ?? ''
+}
+
 export interface BpmnNodePatch {
   name?: string
   stepKey?: string
@@ -197,7 +201,9 @@ export const assigneeRuleLabels: Record<AssigneeRuleType, string> = {
   COMPANY_MANAGER: 'Lãnh đạo cấp công ty',
   ROLE: 'Theo vai trò',
   ROLE_IN_REQUESTER_DEPARTMENT: 'Vai trò trong phòng ban người gửi',
+  POSITION: 'Theo chức danh',
   POSITION_IN_REQUESTER_DEPARTMENT: 'Chức danh trong phòng ban người gửi',
+  POSITION_IN_DEPARTMENT: 'Theo chức danh',
   SPECIFIC_USER: 'Người dùng cụ thể',
 }
 

@@ -317,6 +317,9 @@ export class ApprovalsService {
     const request = await this.requests.findById(storedTask.requestId).lean().exec();
     if (!request) throw this.notFound();
 
+    if (!await this.isEligibleActor(storedTask, storedTask.assigneeUserId.toString())) {
+      throw this.approverUnavailable();
+    }
     const eligible = await this.reassignment.findCandidates(request, storedTask, userId);
     if (!eligible.length) return [];
     const candidateUsers = eligible.map(candidate => ({ _id: candidate.userId, employeeId: candidate.employeeId }));
@@ -867,13 +870,20 @@ export class ApprovalsService {
 
   private async requireEligibleActor(task: StoredTask, userId: string, session: ClientSession): Promise<void> {
     if (!await this.isEligibleActor(task, userId, session)) {
-      throw new ForbiddenException({ code: 'APPROVER_UNAVAILABLE', message: 'Tài khoản hoặc hồ sơ nhân viên không còn đủ điều kiện xử lý tác vụ này.' });
+      throw this.approverUnavailable();
     }
     // Conflict with offboarding/account-link changes, then recheck on transaction retry.
     const locked = await this.users.updateOne({ _id: userId, isActive: true }, { $inc: { approvalAssignmentVersion: 1 } }, { session, timestamps: false }).exec();
     if (locked.matchedCount !== 1) {
       throw new ForbiddenException({ code: 'APPROVER_UNAVAILABLE', message: 'Tài khoản không còn đủ điều kiện xử lý tác vụ này.' });
     }
+  }
+
+  private approverUnavailable(): ForbiddenException {
+    return new ForbiddenException({
+      code: 'APPROVER_UNAVAILABLE',
+      message: 'Tài khoản hoặc hồ sơ nhân viên không còn đủ điều kiện xử lý tác vụ này.',
+    });
   }
 
   private availableActions(

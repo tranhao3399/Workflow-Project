@@ -1,20 +1,13 @@
 import mongoose from 'mongoose';
 import { BpmnWorkflowCompilerService } from '../dist/workflow-definitions/bpmn-workflow-compiler.service.js';
 import { WorkflowGraphValidatorService } from '../dist/workflow-definitions/workflow-graph-validator.service.js';
+import { accountingNotificationTarget, demoApprovalTarget } from './demo-workflow-targets.mjs';
 
 const args = new Set(process.argv.slice(2));
 const isDryRun = args.has('--dry-run');
 const shouldPublish = args.has('--publish');
 
-function requireRoleId(roleByKey, key) {
-  const roleId = roleByKey[key];
-  if (!roleId) {
-    throw new Error(`Missing active role in target DB: ${key}`);
-  }
-  return roleId;
-}
-
-function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
+function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificationTarget }) {
   return [
     {
       code: 'WF_DE_XUAT_MUA_SAM',
@@ -46,14 +39,14 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="Task_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="ROLE" roleIds="${directorRoleId}" includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Over_20M</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_Action</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Action_NotifyPurchaseFinance" name="Thông báo Kế toán / Mua hàng">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_FINANCE" actionType="SEND_NOTIFICATION" fieldKey="" assigneeRuleType="ROLE" roleIds="${accountantRoleId}" includeInactive="false" notificationTitle="Đề nghị mua sắm đã được phê duyệt" notificationMessage="Đề nghị mua sắm thiết bị đã hoàn tất phê duyệt. Bộ phận Kế toán / Mua hàng vui lòng tiếp nhận và xử lý bước tiếp theo." nextFlow="Flow_Action_End" />
+        <wf:action stepKey="ACTION_NOTIFY_FINANCE" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} includeInactive="false" notificationTitle="Đề nghị mua sắm đã được phê duyệt" notificationMessage="Đề nghị mua sắm thiết bị đã hoàn tất phê duyệt. Bộ phận Kế toán / Mua hàng vui lòng tiếp nhận và xử lý bước tiếp theo." nextFlow="Flow_Action_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_UpTo_20M</bpmn:incoming>
       <bpmn:incoming>Flow_Director_Action</bpmn:incoming>
@@ -112,7 +105,7 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:userTask>
     <bpmn:userTask id="Task_Accountant" name="Kế toán kiểm tra chứng từ">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="ROLE" roleIds="${accountantRoleId}" includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${accountantApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Manager_To_Accountant</bpmn:incoming>
       <bpmn:outgoing>Flow_Accountant_To_Gateway</bpmn:outgoing>
@@ -127,14 +120,14 @@ function buildWorkflowSpecs({ directorRoleId, accountantRoleId }) {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="Task_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_3" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="ROLE" roleIds="${directorRoleId}" includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
+        <wf:approval stepKey="APPROVAL_3" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Over_10M</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_Action</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Action_NotifyAccountant" name="Thông báo kế toán chi tiền">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" fieldKey="" assigneeRuleType="ROLE" roleIds="${accountantRoleId}" includeInactive="false" notificationTitle="Phiếu thanh toán chi phí đã được duyệt" notificationMessage="Phiếu đề xuất thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Action_End" />
+        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} includeInactive="false" notificationTitle="Phiếu thanh toán chi phí đã được duyệt" notificationMessage="Phiếu đề xuất thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Action_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_UpTo_10M</bpmn:incoming>
       <bpmn:incoming>Flow_Director_Action</bpmn:incoming>
@@ -237,15 +230,16 @@ async function main() {
   try {
     const db = mongoose.connection.db;
     const now = new Date();
-    const roles = await db.collection('roles').find({ isActive: true }).toArray();
-    const roleByKey = Object.fromEntries(roles.map((r) => [r.key, r._id.toString()]));
 
-    const directorRoleId = requireRoleId(roleByKey, 'DIRECTOR');
-    const accountantRoleId = requireRoleId(roleByKey, 'ACCOUNTANT');
 
     const graphValidator = new WorkflowGraphValidatorService();
     const bpmnCompiler = new BpmnWorkflowCompilerService(graphValidator);
-    const specs = buildWorkflowSpecs({ directorRoleId, accountantRoleId });
+    const [notificationTarget, directorApprovers, accountantApprovers] = await Promise.all([
+      accountingNotificationTarget(db),
+      demoApprovalTarget(db, ['DIRECTOR']),
+      demoApprovalTarget(db, ['ACCOUNTANT']),
+    ]);
+    const specs = buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificationTarget });
 
     for (const spec of specs) {
       const workflows = await db
