@@ -1337,13 +1337,16 @@ td strong {
   min-width: 0;
   flex: 1 1 auto;
 }
+.filter-trigger,
 .catalog-refresh-button,
 .catalog-clear-filters-button {
   min-height: 36px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   flex: 0 0 auto;
+  white-space: nowrap;
 }
 .refresh-icon {
   width: 16px;
@@ -1477,16 +1480,6 @@ td strong {
   align-items: end;
   gap: 8px;
 }
-.catalog-clear-filters-button {
-  white-space: nowrap;
-}
-.filter-trigger {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-}
 .filter-trigger-icon {
   width: 16px;
   height: 16px;
@@ -1580,9 +1573,10 @@ td strong {
   height: 36px;
   padding: 0 9px;
 }
-.advanced-filter-fields :is(input, select, .filter-select-trigger) {
+.advanced-filter-fields :is(input, select, .filter-select-trigger, .date-picker) {
   font-size: 12px;
   font-weight: 400;
+  line-height: 16px;
 }
 .advanced-filter-fields .filter-select-trigger > span {
   min-width: 0;
@@ -1600,10 +1594,10 @@ td strong {
   min-height: 36px;
   border-color: var(--erp-border-strong);
 }
-.advanced-filter-panel .date-picker-text {
+.advanced-filter-panel .date-picker .date-picker-text {
   height: 34px !important;
   padding: 6px 36px 6px 10px !important;
-  font-size: 12px;
+  font: inherit;
 }
 .advanced-filter-panel .date-picker-trigger {
   width: 28px;

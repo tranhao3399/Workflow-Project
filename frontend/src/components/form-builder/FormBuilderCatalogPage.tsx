@@ -17,7 +17,7 @@ import { ErrorState, LoadingState } from '../DataStates'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { FilterSelect } from '../ui/FilterSelect'
-import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, FilterToolbarButton, ListToolbar, RefreshToolbarButton } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -202,11 +202,8 @@ export function FormBuilderCatalogPage({
               <input ref={searchRef} value={searchInput} onChange={(event) => { setSearchInput(event.target.value); setIsLoading(true) }} placeholder="Tìm theo mã hoặc tên biểu mẫu" />
               {searchInput && <button className="clear-search-button" type="button" aria-label="Xóa nội dung tìm kiếm" onClick={clearSearch}>×</button>}
             </span></label>
-            <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}>
-              <svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg>
-              <span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
-            </button>
-            <button className="secondary-button catalog-refresh-button" type="button" disabled={isLoading || isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+            <FilterToolbarButton isOpen={isFilterOpen} panelId="form-builder-filters" activeFilterCount={activeFilterCount} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }} />
+            <RefreshToolbarButton isRefreshing={isRefreshing} disabled={isLoading} onClick={refresh} />
             <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
           </div>
           <AdvancedFilterPanel id="form-builder-filters" label="Bộ lọc danh sách biểu mẫu" isOpen={isFilterOpen}>

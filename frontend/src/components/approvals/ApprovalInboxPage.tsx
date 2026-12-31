@@ -18,7 +18,7 @@ import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
 import { DatePicker } from '../ui/DatePicker'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
-import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
+import { ClearFiltersButton, FilterToolbarButton, ListToolbar, RefreshToolbarButton } from '../ui/ListToolbar'
 import { PageHeader } from '../ui/PageHeader'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { SortableTableHeader } from '../ui/SortableTableHeader'
@@ -162,7 +162,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     }
   }, [dateFrom, dateTo, deadlineFilter, hasUserSorted, limit, page, scope, search, sort, status])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     const dateFromIso = toFilterDateIso(dateFrom, 'start')
     const dateToIso = toFilterDateIso(dateTo, 'end')
     const current = ++requestVersion.current
@@ -183,18 +183,18 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
         dateTo: dateToIso,
         sortBy,
         sortOrder,
-      } satisfies ApprovalTaskFilter)
-      if (current !== requestVersion.current) return
+      } satisfies ApprovalTaskFilter, signal)
+      if (signal.aborted || current !== requestVersion.current) return
       setItems(result.data)
       setTotal(result.pagination.total)
       setTotalPages(Math.max(1, result.pagination.totalPages))
       setHasError(false)
       if (page > Math.max(1, result.pagination.totalPages)) setPage(Math.max(1, result.pagination.totalPages))
     } catch {
-      if (current !== requestVersion.current) return
+      if (signal.aborted || current !== requestVersion.current) return
       setHasError(true)
     } finally {
-      if (current === requestVersion.current) {
+      if (!signal.aborted && current === requestVersion.current) {
         setIsLoading(false)
         setIsRefreshing(false)
       }
@@ -202,8 +202,12 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   }, [dateFrom, dateTo, deadlineFilter, limit, page, scope, search, sort, status])
 
   // Data fetching intentionally synchronizes the inbox with server-side filters.
-  // oxlint-disable-next-line react/set-state-in-effect
-  useEffect(() => { void load(); return () => { requestVersion.current += 1 } }, [load, reloadVersion])
+  useEffect(() => {
+    const controller = new AbortController()
+    // oxlint-disable-next-line react/set-state-in-effect
+    void load(controller.signal)
+    return () => controller.abort()
+  }, [load, reloadVersion])
 
   useEffect(() => {
     const refreshFromEvent = () => { setIsLoading(true); setReloadVersion((value) => value + 1) }
@@ -217,6 +221,12 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
 
   function selectScope(nextScope: ApprovalCatalogTab) {
     if (nextScope === scope) return
+    requestVersion.current += 1
+    setItems([])
+    setTotal(0)
+    setTotalPages(1)
+    setHasError(false)
+    setIsRefreshing(false)
     setScope(nextScope)
     setStatus('')
     setDeadlineFilter('')
@@ -317,27 +327,8 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
                 )}
               </span>
             </label>
-            <button
-              className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'}
-              type="button"
-              aria-expanded={isFilterOpen}
-              onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}
-            >
-              <svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} />
-              </svg>
-              <span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>
-              {activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}
-            </button>
-            <button
-              className="secondary-button catalog-refresh-button"
-              type="button"
-              disabled={isLoading || isRefreshing}
-              onClick={refresh}
-            >
-              <span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>
-              {isRefreshing ? 'Đang làm mới...' : 'Làm mới'}
-            </button>
+            <FilterToolbarButton isOpen={isFilterOpen} panelId="approval-inbox-filters" activeFilterCount={activeFilterCount} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }} />
+            <RefreshToolbarButton isRefreshing={isRefreshing} disabled={isLoading} onClick={refresh} />
             <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetAdvancedFilters} />
           </div>
           <AdvancedFilterPanel id="approval-inbox-filters" label="Bộ lọc danh sách phê duyệt" isOpen={isFilterOpen}>

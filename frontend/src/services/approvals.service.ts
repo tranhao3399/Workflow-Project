@@ -3,8 +3,8 @@ import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
 import { withQuery } from './query-params'
 
-export function listApprovalInbox(filter: ApprovalTaskFilter = {}): Promise<PaginatedResponse<ApprovalTask>> {
-  return apiClient(withQuery('/approvals/inbox', filter))
+export function listApprovalInbox(filter: ApprovalTaskFilter = {}, signal?: AbortSignal): Promise<PaginatedResponse<ApprovalTask>> {
+  return apiClient(withQuery('/approvals/inbox', filter), { cache: 'no-store', signal })
 }
 
 export async function getApprovalTask(id: string): Promise<ApprovalTask> {

@@ -22,12 +22,15 @@ const task = (id: string, status: ApprovalTask['status'], extra: Partial<Approva
 })
 const pending = [task('1', 'PENDING', { dueAt: time, isOverdue: true }), task('2', 'PENDING')]
 const processed = [task('3', 'CANCELLED', { processingResult: 'REASSIGNED', actedAt: time }), task('4', 'REVISION_REQUESTED', { processingResult: 'REVISION_REQUESTED', actedAt: time }), task('5', 'REJECTED', { processingResult: 'REJECTED', actedAt: time }), task('6', 'APPROVED', { processingResult: 'APPROVED', actedAt: time })]
+let delayInboxResponses = false
+const deferred: Array<{ scope: string | null; release: () => void }> = []
 window.fetch = async input => {
   const url = new URL(String(input), location.origin)
   queries.push(url)
   let rows = url.searchParams.get('scope') === 'processed' ? processed : pending
   if (url.searchParams.has('status')) rows = rows.filter(row => row.status === url.searchParams.get('status'))
   if (url.searchParams.get('search') === 'none') rows = []
+  if (delayInboxResponses) await new Promise<void>(release => deferred.push({ scope: url.searchParams.get('scope'), release }))
   return new Response(JSON.stringify({ data: rows, pagination: { page: 1, limit: 10, total: rows.length, totalPages: 1 } }), { headers: { 'Content-Type': 'application/json' } })
 }
 function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message) }
@@ -43,6 +46,7 @@ function assertLayout() {
   check(!step.querySelector('strong') && Number(getComputedStyle(step).fontWeight) < 600, 'Approval step must use regular weight')
   const wrap = table().parentElement!
   check(wrap.scrollWidth >= wrap.clientWidth, 'Table must preserve readable columns')
+  if (wrap.clientWidth >= 1040) check(wrap.scrollWidth === wrap.clientWidth, 'Approval table should fill a wide wrapper without horizontal scrolling')
   const headers = [...table().querySelectorAll<HTMLTableCellElement>('thead th')]
   const ratios = headers.length === 7 ? [19, 18, 14, 14, 12, 11, 12] : [19, 28, 14, 14, 12, 13]
   const tableWidth = table().getBoundingClientRect().width
@@ -94,8 +98,20 @@ async function run() {
   check(opened.length === 0, 'Title must not navigate')
   await act(async () => rows()[0].querySelector<HTMLButtonElement>('.master-code-link')!.click())
   check(opened.join(',') === 'request-1,1', 'Request code must navigate with the matching task ID')
+  delayInboxResponses = true
   await act(async () => tabs()[1].click())
+  check(rows().length === 0 && document.querySelector('.loading-state'), 'Switching to processed must hide pending rows while its API response is delayed')
+  await act(async () => tabs()[0].click())
+  check(rows().length === 0 && document.querySelector('.loading-state'), 'Switching back must keep the loading state until the new response arrives')
+  await act(async () => tabs()[1].click())
+  check(deferred.map(request => request.scope).join('|') === 'processed|pending|processed', 'Load the selected scope on each switch')
+  await act(async () => deferred[0].release())
+  check(rows().length === 0 && document.querySelector('.loading-state'), 'An older processed response must not end the latest processed load')
+  await act(async () => deferred[2].release())
   await waitFor(() => rows().length === 4)
+  await act(async () => deferred[1].release())
+  check(rows().length === 4 && rows().every(row => row.cells[5].textContent !== '—'), 'A late pending response must not replace processed rows and their handled times')
+  delayInboxResponses = false
   check(queries.at(-1)?.searchParams.get('sortBy') === 'actedAt' && queries.at(-1)?.searchParams.get('sortOrder') === 'desc', 'Processed defaults must request most recent actions first')
   check(table().querySelectorAll('thead th').length === 7, 'Keep all processed columns')
   check([...table().querySelectorAll('.status-badge')].map(badge => badge.textContent).join('|') === 'Đã chuyển giao|Đã yêu cầu bổ sung|Đã từ chối|Đã phê duyệt', 'Show four distinct personal outcomes')
@@ -123,6 +139,6 @@ async function run() {
   await waitFor(() => rows().length === (screenshotScope === 'pending' ? 2 : 4))
   assertLayout()
   result.dataset.result = 'passed'
-  result.textContent = JSON.stringify({ width: innerWidth, scope: screenshotScope, checks: ['proportional-columns-and-alignment', 'sender-and-code-layout', 'semantic-outcomes', 'default-sort', 'transfer-filter', 'code-navigation', 'empty-states', 'responsive-overflow'] })
+  result.textContent = JSON.stringify({ width: innerWidth, scope: screenshotScope, checks: ['proportional-columns-and-alignment', 'sender-and-code-layout', 'semantic-outcomes', 'default-sort', 'transfer-filter', 'code-navigation', 'empty-states', 'responsive-overflow', 'delayed-and-out-of-order-tab-responses'] })
 }
 run().catch(error => { result.dataset.result = 'failed'; result.textContent = String(error.stack ?? error) })

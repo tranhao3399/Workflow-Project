@@ -10,7 +10,7 @@ import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
 import { DatePicker } from './ui/DatePicker'
 import { FilterSelect } from './ui/FilterSelect'
-import { ClearFiltersButton, ListToolbar } from './ui/ListToolbar'
+import { ClearFiltersButton, FilterToolbarButton, ListToolbar, RefreshToolbarButton } from './ui/ListToolbar'
 import { SurfaceCard } from './ui/SurfaceCard'
 import { TablePagination } from './ui/TablePagination'
 
@@ -578,8 +578,8 @@ export function AuditLogCatalogPage() {
       <ListToolbar><div className="catalog-toolbar-main">
         <div className="catalog-search-row">
           <label className="catalog-search"><span>Tìm kiếm</span><span className="catalog-search-input"><input ref={searchRef} value={searchInput} onChange={(event) => { cancelPendingFocus(); setSearchInput(event.target.value) }} placeholder="Người thực hiện, hành động hoặc đối tượng" />{searchInput && <button className="clear-search-button" type="button" aria-label="Xóa nội dung tìm kiếm" onClick={() => { cancelPendingFocus(); setSearchInput(''); setSearch(''); setPage(1); searchRef.current?.focus() }}>×</button>}</span></label>
-          <button className={isFilterOpen ? 'secondary-button filter-trigger is-active' : 'secondary-button filter-trigger'} type="button" aria-expanded={isFilterOpen} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }}><svg className="filter-trigger-icon" viewBox="0 0 16 16" aria-hidden="true"><path d={isFilterOpen ? 'm4 10 4-4 4 4' : 'M2.5 3.25h11L9.25 8v3.5L6.75 13V8L2.5 3.25Z'} /></svg><span>{isFilterOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}</span>{activeFilterCount > 0 && <span className="filter-count-badge">{activeFilterCount}</span>}</button>
-          <button className="secondary-button catalog-refresh-button" type="button" disabled={isRefreshing} onClick={refresh}><span className={isRefreshing ? 'refresh-icon is-spinning' : 'refresh-icon'}>↻</span>{isRefreshing ? 'Đang làm mới...' : 'Làm mới'}</button>
+          <FilterToolbarButton isOpen={isFilterOpen} panelId="audit-log-filters" activeFilterCount={activeFilterCount} onClick={() => { setIsFilterOpen((open) => !open); setOpenSelect(null) }} />
+          <RefreshToolbarButton isRefreshing={isRefreshing} onClick={refresh} />
           <ClearFiltersButton activeFilterCount={activeFilterCount} onClear={resetFilters} />
         </div>
         <AdvancedFilterPanel id="audit-log-filters" label="Bộ lọc nhật ký hệ thống" isOpen={isFilterOpen}><div className="advanced-filter-content audit-log-filter-content"><div className="advanced-filter-fields">
