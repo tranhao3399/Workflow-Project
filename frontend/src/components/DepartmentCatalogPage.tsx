@@ -673,8 +673,7 @@ export function DepartmentCatalogPage({
         {viewMode === 'LIST' ? (
           <>
             <DataTable
-              className="admin-table master-data-table organization-list-table"
-              fixedLayout
+              layout="departmentCatalog"
             >
               <thead>
                 <tr>

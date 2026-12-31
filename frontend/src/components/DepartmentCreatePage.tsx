@@ -574,7 +574,7 @@ export function DepartmentCreatePage({
             Chưa có chức danh nào được áp dụng cho phòng ban này.
           </p>
         ) : (
-          <DataTable className="admin-table department-position-table">
+          <DataTable className="department-position-table" layout="positionAssignmentsEdit">
             <thead>
               <tr>
                 <th className="department-position-select">
@@ -617,7 +617,7 @@ export function DepartmentCreatePage({
                     </span>
                   </td>
                   <td>
-                    <strong className="master-primary-text">
+                    <strong>
                       {position.name}
                     </strong>
                   </td>
@@ -707,7 +707,7 @@ export function DepartmentCreatePage({
                       Không tìm thấy chức danh phù hợp với từ khóa.
                     </p>
                   ) : (
-                    <DataTable className="department-job-title-selection-table">
+                    <DataTable className="department-job-title-selection-table" layout="codeNamePicker">
                       <thead>
                         <tr>
                           <th>

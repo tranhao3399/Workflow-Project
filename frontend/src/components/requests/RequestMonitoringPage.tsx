@@ -16,6 +16,7 @@ import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
 import { RequestStatusBadge } from '../StatusBadge'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
+import { DataTableTwoLineText } from '../ui/DataTableTwoLineText'
 import { DatePicker } from '../ui/DatePicker'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
 import { ClearFiltersButton, ListToolbar } from '../ui/ListToolbar'
@@ -416,7 +417,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : errorState === 'general' ? <ErrorState onRetry={() => { setIsLoading(true); setErrorState(null); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable className="admin-table request-table request-table-managed" fixedLayout>
+          <DataTable layout="monitoredRequests">
             <thead>
               <tr>
                 <SortableTableHeader column="requestNo" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã phiếu</SortableTableHeader>
@@ -450,20 +451,19 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                       <strong>{item.title}</strong>
                     </td>
                     <td>
-                      <strong>{item.requesterSnapshot.fullName}</strong>
-                      <small className="request-form-version">{formatRequesterUnit(item)}</small>
+                      <DataTableTwoLineText primary={item.requesterSnapshot.fullName} secondary={formatRequesterUnit(item)} />
                     </td>
                     <td><RequestStatusBadge status={item.status} /></td>
                     <td>
-                      <strong>{item.currentStepName || item.currentStepKey || '—'}</strong>
+                      <span>{item.currentStepName || item.currentStepKey || '—'}</span>
                       {item.approvalProgress && (
-                        <small className="request-form-version">
+                        <small className="data-table-secondary">
                           {item.approvalProgress.approvedCount}/{item.approvalProgress.totalCount} đã duyệt
                         </small>
                       )}
                     </td>
                     <td title={assignees.title}>
-                      <strong>{assignees.primary}</strong>
+                      {assignees.primary}
                     </td>
                   </tr>
                 )

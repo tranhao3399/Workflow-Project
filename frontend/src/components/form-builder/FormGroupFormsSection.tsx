@@ -77,7 +77,7 @@ export function FormGroupFormsSection({ groupId, onOpen }: FormGroupFormsSection
           </div>
         ) : (
           <>
-            <DataTable className="department-employee-table form-group-members-table">
+            <DataTable className="form-group-members-table" layout="codeNameStatus">
               <thead><tr><th scope="col">Mã biểu mẫu</th><th scope="col">Tên biểu mẫu</th><th scope="col">Trạng thái</th></tr></thead>
               <tbody>
                 {result?.data.length ? result.data.map((item) => (

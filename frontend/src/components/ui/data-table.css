@@ -1,0 +1,142 @@
+.data-table {
+  width: 100%;
+  table-layout: fixed;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table-wrap + .pagination-bar {
+  padding-inline: 16px;
+}
+
+.data-table > thead > tr > th,
+.data-table > tbody > tr > td {
+  padding-inline: 16px;
+  border-color: var(--erp-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.data-table > thead > tr > th {
+  height: 42px;
+  padding-block: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.data-table > tbody > tr > td {
+  padding-block: 13px;
+  color: var(--erp-sidebar-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* A height on the cell is a minimum in the table layout algorithm. */
+.data-table > tbody > tr > td:not([colspan]) {
+  height: 50px;
+}
+
+.data-table > tbody > tr:not(.table-empty-row):hover {
+  background: var(--erp-primary-tint);
+}
+
+.data-table > :is(thead, tbody) > tr > :is(th, td).align-right {
+  text-align: right;
+}
+
+.data-table > :is(thead, tbody) > tr > :is(th, td).data-table-center {
+  text-align: center;
+}
+
+.data-table td strong {
+  color: var(--erp-text);
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.data-table > tbody > tr > td.data-table-primary {
+  color: var(--erp-text);
+  font-weight: 500;
+}
+
+.data-table td :is(.master-code-link, .user-detail-link) {
+  max-width: 100%;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.data-table td :is(.master-code-link, .user-detail-link):focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
+}
+
+.data-table td .role-chip {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.data-table td .data-table-secondary {
+  display: block;
+  margin-top: 3px;
+  color: var(--erp-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.data-table .data-table-two-line {
+  display: block;
+  min-width: 0;
+}
+
+.data-table .data-table-two-line > :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-table-two-line:focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.data-table-text-tooltip {
+  padding: 8px 12px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius);
+  background: var(--erp-surface);
+  box-shadow: var(--erp-shadow-popover);
+  color: var(--erp-text);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.data-table-text-tooltip > small {
+  display: block;
+  margin-top: 3px;
+  color: var(--erp-muted);
+  font-size: 11px;
+}
+
+.data-table td :is(.status-badge, .master-status-badge, .master-approval-badge, .approval-overdue-badge, .audit-outcome-badge) {
+  max-width: 100%;
+  font-weight: 600;
+  white-space: normal;
+}
+
+.data-table > tbody > .table-empty-row > td {
+  height: 132px;
+  padding: 24px 16px;
+  color: var(--erp-muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: center;
+}

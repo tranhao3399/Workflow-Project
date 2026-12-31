@@ -43,9 +43,8 @@ function assertLayout() {
   check(!step.querySelector('strong') && Number(getComputedStyle(step).fontWeight) < 600, 'Approval step must use regular weight')
   const wrap = table().parentElement!
   check(wrap.scrollWidth >= wrap.clientWidth, 'Table must preserve readable columns')
-  const processed = table().classList.contains('approval-inbox-table--processed')
-  const ratios = processed ? [19, 20, 13, 15, 12, 11, 10] : [19, 29, 13, 15, 12, 12]
   const headers = [...table().querySelectorAll<HTMLTableCellElement>('thead th')]
+  const ratios = headers.length === 7 ? [19, 18, 14, 14, 12, 11, 12] : [19, 28, 14, 14, 12, 13]
   const tableWidth = table().getBoundingClientRect().width
   headers.forEach((header, index) => {
     const rect = header.getBoundingClientRect()

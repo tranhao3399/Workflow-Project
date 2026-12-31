@@ -123,11 +123,11 @@ export function PermissionPage({ onCreateRole, onOpenRole, canCreateRole }: Perm
           <AdvancedFilterPanel singleField id="role-filters" label="Bộ lọc vai trò" isOpen={isFilterOpen}><div className="advanced-filter-content"><div className="advanced-filter-fields"><label><span>Trạng thái</span><FilterSelect ariaLabel="Lọc theo trạng thái vai trò" value={status} options={[{ value: 'ALL', label: 'Tất cả trạng thái' }, { value: 'ACTIVE', label: 'Hoạt động' }, { value: 'INACTIVE', label: 'Ngưng hoạt động' }]} isOpen={openSelect} onOpenChange={setOpenSelect} onChange={(value) => { setStatus(value as StatusFilter); setPage(1) }} /></label></div></div></AdvancedFilterPanel>
         </div>
       </ListToolbar>
-      <DataTable className="admin-table master-data-table role-catalog-table" fixedLayout><thead><tr>
+      <DataTable layout="codeNameStatus"><thead><tr>
         <SortableTableHeader column="key" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã vai trò</SortableTableHeader>
         <SortableTableHeader column="name" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Vai trò</SortableTableHeader>
         <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Trạng thái</SortableTableHeader>
-      </tr></thead><tbody>{rows.length === 0 ? <EmptyTableRow colSpan={3} message="Không tìm thấy vai trò phù hợp." /> : rows.map((role) => <tr key={role.id}><td><button className="master-code-link" type="button" onClick={() => onOpenRole(role.id)}>{role.key}</button></td><td><strong className="master-primary-text">{role.name}</strong></td><td><RoleStatusBadge isActive={role.isActive} /></td></tr>)}</tbody></DataTable>
+      </tr></thead><tbody>{rows.length === 0 ? <EmptyTableRow colSpan={3} message="Không tìm thấy vai trò phù hợp." /> : rows.map((role) => <tr key={role.id}><td><button className="master-code-link" type="button" onClick={() => onOpenRole(role.id)}>{role.key}</button></td><td><strong>{role.name}</strong></td><td><RoleStatusBadge isActive={role.isActive} /></td></tr>)}</tbody></DataTable>
       <TablePagination currentPage={currentPage} totalPages={totalPages} onPrevious={() => setPage(currentPage - 1)} onNext={() => setPage(currentPage + 1)} onPageChange={setPage} rangeLabel={`${rangeStart}–${rangeEnd} trên ${filtered.length} vai trò`} pageSize={pageSize} pageSizes={pageSizes} onPageSizeChange={(value) => { setPageSize(value as PageSize); setPage(1) }} />
     </SurfaceCard>
   </>

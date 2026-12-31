@@ -10,5 +10,5 @@ interface AdvancedFilterPanelProps {
 
 export function AdvancedFilterPanel({ isOpen, children, id, label, singleField = false }: AdvancedFilterPanelProps) {
   const className = ['advanced-filter-panel', isOpen ? 'open' : '', singleField ? 'is-single-field' : ''].filter(Boolean).join(' ')
-  return <section className={className} id={id} aria-label={label} aria-hidden={!isOpen}>{children}</section>
+  return <section className={className} id={id} aria-label={label} aria-hidden={!isOpen} inert={!isOpen}>{children}</section>
 }

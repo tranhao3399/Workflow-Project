@@ -196,7 +196,7 @@ export function FormGroupCatalogPage({
           </div>
         </ListToolbar>
 
-        <DataTable className="admin-table master-data-table form-groups-table" fixedLayout>
+        <DataTable layout="codeNameDescriptionStatus">
           <thead>
             <tr>
               <SortableTableHeader column="code" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã nhóm</SortableTableHeader>
@@ -215,7 +215,7 @@ export function FormGroupCatalogPage({
                     {group.code}
                   </button>
                 </td>
-                <td><strong className="master-primary-text">{group.name}</strong></td>
+                <td><strong>{group.name}</strong></td>
                 <td><span className="form-group-description-cell">{group.description || '—'}</span></td>
                 <td><ActiveStatusBadge isActive={group.isActive} /></td>
               </tr>

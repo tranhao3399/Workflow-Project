@@ -143,7 +143,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
   const rangeEnd = Math.min(currentPage * pageSize, filteredModules.length)
 
   return <>
-    <PageHeader title="Quản lý không gian làm việc" actions={canUpdate ? <button className="primary-button compact-button" type="button" disabled={isSaving || !changedModules.length} onClick={() => void saveChanges()}>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</button> : undefined} />
+    <PageHeader className="catalog-page-header" title="Quản lý không gian làm việc" actions={canUpdate ? <button className="primary-button compact-button" type="button" disabled={isSaving || !changedModules.length} onClick={() => void saveChanges()}>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</button> : undefined} />
     <SurfaceCard className="admin-section workspace-modules-section">
       <ListToolbar>
         <div className="catalog-toolbar-main">
@@ -215,7 +215,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
           </AdvancedFilterPanel>
         </div>
       </ListToolbar>
-      <DataTable className="workspace-modules-table" fixedLayout>
+      <DataTable className="workspace-modules-table" layout="workspaceModules">
         <thead><tr><th>Phân hệ</th><th>Nhóm</th><th>Đường dẫn</th><th>Trạng thái</th></tr></thead>
         <tbody>
           {rows.length === 0 ? (
@@ -224,7 +224,7 @@ export function WorkspaceModulesPage({ canUpdate }: WorkspaceModulesPageProps) {
             rows.map((module) => <tr key={module.moduleKey}>
               <td><strong>{module.moduleKey === 'FORM_BUILDER' ? 'Quản lý biểu mẫu' : module.name}</strong></td>
               <td>{module.groupKey === 'ADMIN' ? 'Quản trị' : 'Không gian làm việc'}</td>
-              <td><span className="module-path">{module.path}</span></td>
+              <td>{module.path}</td>
               <td><label className="inline-toggle"><input type="checkbox" checked={module.isEnabled} disabled={!canUpdate || isSaving || isProtectedModule(module)} onChange={(event) => setModuleEnabled(module.moduleKey, event.target.checked)} /><span>{module.isEnabled ? 'Đang bật' : 'Đã tắt'}</span></label></td>
             </tr>)
           )}

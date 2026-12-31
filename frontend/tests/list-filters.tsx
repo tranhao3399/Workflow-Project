@@ -166,7 +166,13 @@ function assertFilterLayout() {
   const firstRow = fields.filter(field => Math.abs(field.top - fields[0].top) < 1)
   check(getComputedStyle(grid).display === 'grid', 'Use the shared filter grid')
   check(getComputedStyle(grid).gap === '12px', 'Keep uniform 12px field gaps')
-  check(Math.abs(firstRow[0].left - bounds.left) < 1 && Math.abs(firstRow.at(-1)!.right - bounds.right) < 1, 'Use the whole container without an unused right-hand track')
+  const columnCount = Math.min(4, Math.max(1, Math.floor((bounds.width + 12) / 292)))
+  const columnWidth = Math.min(320, (bounds.width - (columnCount - 1) * 12) / columnCount)
+  check(Math.abs(firstRow[0].left - bounds.left) < 1, 'Align the first field to the search input')
+  check(firstRow.length === Math.min(columnCount, labels.length), 'Use at most four columns and wrap at the available container width')
+  check(fields.length <= columnCount || fields[columnCount].top > fields[0].top, 'Wrap fields beyond the last column')
+  check(fields.every(field => Math.abs(field.width - columnWidth) < 1), 'Keep fields at their preferred width without stretching sparse filters')
+  check(firstRow.at(-1)!.right <= bounds.right + 1, 'Keep all fields inside the filter grid')
   check(fields.every(field => Math.abs(field.width - fields[0].width) < 1), 'Every visible column has the same width')
   for (let i = 1; i < firstRow.length; i += 1) check(Math.abs(firstRow[i].left - firstRow[i - 1].right - 12) < 1, 'Keep 12px horizontal gutters')
   for (const [index, label] of labels.entries()) {
@@ -183,8 +189,7 @@ function assertFilterLayout() {
   check(Math.abs(bounds.left - toolbarBounds.left - parseFloat(style.paddingLeft)) < 1, 'Match the existing list toolbar left inset')
   check(Math.abs(toolbarBounds.right - bounds.right - parseFloat(style.paddingRight)) < 1, 'Match the existing list toolbar right inset')
   check(document.documentElement.scrollWidth <= innerWidth, 'Filter layout must not overflow the page')
-  if (width >= 1366) check(firstRow.length === labels.length, 'Desktop must show all available fields on one equally divided row')
-  if (width === 390) check(firstRow.length === 1, 'Narrow viewports must use a full-width single column')
+  if (bounds.width < 320) check(firstRow.length === 1 && Math.abs(fields[0].width - bounds.width) < 1, 'Narrow containers use a full-width single column')
 }
 
 async function run() {

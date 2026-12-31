@@ -1098,7 +1098,7 @@ export function DepartmentDetailPage({
             Chưa có chức danh nào được áp dụng cho phòng ban này.
           </p>
         ) : (
-          <DataTable className="admin-table department-position-table">
+          <DataTable className="department-position-table" layout={isEditing && canUpdateDepartment ? 'positionAssignmentsEdit' : 'positionAssignments'}>
             <thead>
               <tr>
                 {isEditing && canUpdateDepartment && (
@@ -1145,7 +1145,7 @@ export function DepartmentDetailPage({
                     </span>
                   </td>
                   <td>
-                    <strong className="master-primary-text">
+                    <strong>
                       {position.name}
                     </strong>
                   </td>
@@ -1208,7 +1208,7 @@ export function DepartmentDetailPage({
           </div>
         ) : (
           <>
-            <DataTable className="department-employee-table">
+            <DataTable layout="departmentPeople">
               <thead>
                 <tr>
                   <th>Họ và tên</th>
@@ -1332,7 +1332,7 @@ export function DepartmentDetailPage({
                       Không tìm thấy chức danh phù hợp với từ khóa.
                     </p>
                   ) : (
-                    <DataTable className="department-job-title-selection-table">
+                    <DataTable className="department-job-title-selection-table" layout="codeNamePicker">
                       <thead>
                         <tr>
                           <th>

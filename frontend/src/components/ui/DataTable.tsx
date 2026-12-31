@@ -1,9 +1,31 @@
 import type { ReactNode } from 'react'
+import './data-table.css'
+
+const layouts = {
+  codeNameStatus: { minWidth: 600, columns: ['30%', '50%', '20%'] },
+  codeNameDescriptionStatus: { minWidth: 720, columns: ['20%', '28%', '36%', '16%'] },
+  versionedDefinition: { minWidth: 880, columns: ['23%', '30%', '20%', '11%', '16%'] },
+  departmentCatalog: { minWidth: 960, columns: ['15%', '23%', '13%', '18%', '17%', '14%'] },
+  employeeCatalog: { minWidth: 1080, columns: ['12%', '17%', '18%', '17%', '13%', '12%', '11%'] },
+  departmentPeople: { minWidth: 620, columns: ['42%', '22%', '36%'] },
+  userCatalog: { minWidth: 820, columns: ['25%', '15%', '23%', '21%', '16%'] },
+  workspaceModules: { minWidth: 680, columns: ['34%', '23%', '25%', '18%'] },
+  ownRequests: { minWidth: 860, columns: ['22%', '29%', '16%', '17%', '16%'] },
+  monitoredRequests: { minWidth: 960, columns: ['20%', '21%', '15%', '14%', '14%', '16%'] },
+  pendingApprovals: { minWidth: 1200, columns: ['19%', '28%', '14%', '14%', '12%', '13%'] },
+  processedApprovals: { minWidth: 1200, columns: ['19%', '18%', '14%', '14%', '12%', '11%', '12%'] },
+  auditLog: { minWidth: 920, columns: ['132px', 'auto', '116px', '196px', '100px'] },
+  positionAssignments: { minWidth: 520, columns: ['56px', '30%', 'auto'] },
+  positionAssignmentsEdit: { minWidth: 520, columns: ['48px', '56px', '30%', 'auto'] },
+  codeNamePicker: { minWidth: 300, columns: ['44px', '35%', 'auto'] },
+  roleAssignments: { minWidth: 360, columns: ['35%', '65%'] },
+  roleAssignmentsEdit: { minWidth: 360, columns: ['35%', 'auto', '56px'] },
+} satisfies Record<string, { minWidth: number; columns: string[] }>
 
 interface DataTableProps {
   children: ReactNode
   className?: string
-  fixedLayout?: boolean
+  layout: keyof typeof layouts
 }
 
 interface EmptyTableRowProps {
@@ -11,8 +33,18 @@ interface EmptyTableRowProps {
   message: string
 }
 
-export function DataTable({ children, className = '', fixedLayout = false }: DataTableProps) {
-  return <div className="table-wrap"><table className={fixedLayout ? `${className} table-fixed-layout` : className}>{children}</table></div>
+export function DataTable({ children, className = '', layout }: DataTableProps) {
+  const { minWidth, columns } = layouts[layout]
+  return (
+    <div className="table-wrap data-table-wrap">
+      <table className={`data-table ${className}`.trim()} style={{ minWidth }}>
+        <colgroup>
+          {columns.map((width, index) => <col key={index} style={{ width }} />)}
+        </colgroup>
+        {children}
+      </table>
+    </div>
+  )
 }
 
 export function EmptyTableRow({ colSpan, message }: EmptyTableRowProps) {

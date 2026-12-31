@@ -464,7 +464,7 @@ export function EmployeeCatalogPage({
             </AdvancedFilterPanel>
           </div>
         </ListToolbar>
-        {viewMode === "LIST" ? <><DataTable className="admin-table employee-catalog-table" fixedLayout>
+        {viewMode === "LIST" ? <><DataTable layout="employeeCatalog">
           <thead>
             <tr>
               <SortableTableHeader column="employeeCode" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã nhân viên</SortableTableHeader>
@@ -487,19 +487,15 @@ export function EmployeeCatalogPage({
                 <tr key={employee.id}>
                   <td>
                     <button
-                      className="user-detail-link employee-code-link"
+                      className="master-code-link"
                       type="button"
                       onClick={() => onOpenEmployee(employee.id)}
                     >
                       {employee.employeeCode}
                     </button>
                   </td>
-                  <td>{employee.fullName}</td>
-                  <td>
-                    <span className="employee-work-email">
-                      {employee.workEmail}
-                    </span>
-                  </td>
+                  <td className="data-table-primary">{employee.fullName}</td>
+                  <td>{employee.workEmail}</td>
                   <td>
                     {employee.workUnitName ??
                       employee.workUnit ??

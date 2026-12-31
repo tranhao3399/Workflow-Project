@@ -221,7 +221,7 @@ export function FormBuilderCatalogPage({
       </ListToolbar>
 
       {isLoading && !items.length ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setReloadVersion((value) => value + 1) }} /> : <>
-        <DataTable className="admin-table master-data-table form-builder-table" fixedLayout>
+        <DataTable layout="versionedDefinition">
           <thead><tr>
             <SortableTableHeader column="code" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã biểu mẫu</SortableTableHeader>
             <SortableTableHeader column="name" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Tên biểu mẫu</SortableTableHeader>
@@ -231,9 +231,9 @@ export function FormBuilderCatalogPage({
           </tr></thead>
           <tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy biểu mẫu phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
             <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.code}</button></td>
-            <td><div className="form-builder-catalog-title"><strong>{item.name}</strong></div></td>
+            <td><strong>{item.name}</strong></td>
             <td><span className="form-builder-group-pill">{item.group?.name ?? 'Chưa phân nhóm'}</span></td>
-            <td><span className="form-builder-version-text">v{item.version}</span></td>
+            <td>v{item.version}</td>
             <td><DefinitionStatusBadge status={item.status} /></td>
           </tr>)}</tbody>
         </DataTable>

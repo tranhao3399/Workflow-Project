@@ -150,7 +150,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
         </AdvancedFilterPanel>
       </div></ListToolbar>
       {isLoading && !items.length ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setReloadVersion((value) => value + 1) }} /> : <>
-        <DataTable className="admin-table master-data-table workflow-builder-table" fixedLayout><thead><tr>
+        <DataTable layout="versionedDefinition"><thead><tr>
           <SortableTableHeader column="code" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã quy trình</SortableTableHeader>
           <SortableTableHeader column="name" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Tên quy trình</SortableTableHeader>
           <th>Biểu mẫu</th>
@@ -159,7 +159,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
         </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy quy trình phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
           <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.code}</button></td>
           <td><strong>{item.name}</strong></td>
-          <td>{item.formDefinition ? <><strong>{item.formDefinition.name}</strong><small className="workflow-form-code">{`${item.formDefinition.code} · v${item.formDefinition.version}`}</small></> : '—'}</td>
+          <td>{item.formDefinition ? <><strong>{item.formDefinition.name}</strong><small className="data-table-secondary">{`${item.formDefinition.code} · v${item.formDefinition.version}`}</small></> : '—'}</td>
           <td>v{item.version}</td>
           <td><DefinitionStatusBadge status={item.status} /></td>
         </tr>)}</tbody></DataTable>

@@ -393,16 +393,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable className={`admin-table approval-inbox-table approval-inbox-table--${scope}`} fixedLayout>
-            <colgroup>
-              <col className="approval-col-code" />
-              <col className="approval-col-title" />
-              <col className="approval-col-requester" />
-              <col className="approval-col-department" />
-              <col className="approval-col-step" />
-              <col className="approval-col-time" />
-              {scope === 'processed' && <col className="approval-col-status" />}
-            </colgroup>
+          <DataTable className="approval-inbox-table" layout={scope === 'processed' ? 'processedApprovals' : 'pendingApprovals'}>
             <thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
             <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước phê duyệt</SortableTableHeader>
             {scope === 'processed' ? (
@@ -415,7 +406,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
             return <tr className="approval-inbox-row" key={task.id}>
               <td><button className="master-code-link" type="button" title={task.request?.requestNo} onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td>
               <td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td>
-              <td><strong title={task.request?.requesterSnapshot.fullName}>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small>{task.request?.requesterSnapshot.employeeCode}</small></td>
+              <td><strong className="approval-requester-name" title={task.request?.requesterSnapshot.fullName}>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small className="data-table-secondary">{task.request?.requesterSnapshot.employeeCode}</small></td>
               <td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td>
               <td>{task.stepName}</td>
               <td className="approval-task-time">{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td>
