@@ -16,7 +16,6 @@ import { ErrorState, LoadingState, PermissionDeniedState } from '../DataStates'
 import { RequestStatusBadge } from '../StatusBadge'
 import { AdvancedFilterPanel } from '../ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from '../ui/DataTable'
-import { DataTableTwoLineText } from '../ui/DataTableTwoLineText'
 import { DatePicker } from '../ui/DatePicker'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
 import { ClearFiltersButton, FilterToolbarButton, ListToolbar, RefreshToolbarButton } from '../ui/ListToolbar'
@@ -402,10 +401,6 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
               ) : items.map((item) => {
                 const assignees = formatCurrentAssignees(item)
                 const { fullName, departmentName, workUnitName } = item.requesterSnapshot
-                const department = departmentName?.trim()
-                const workUnit = workUnitName?.trim()
-                const secondary = department || workUnit || '—'
-                const additionalDetail = department && workUnit && department !== workUnit ? workUnit : undefined
                 return (
                   <tr
                     className="request-row"
@@ -423,8 +418,9 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     <td>
                       <strong>{item.title}</strong>
                     </td>
-                    <td>
-                      <DataTableTwoLineText primary={fullName} secondary={secondary} additionalDetail={additionalDetail} />
+                    <td className="request-monitoring-requester">
+                      <strong>{fullName}</strong>
+                      <small className="data-table-secondary">{departmentName?.trim() || workUnitName?.trim() || '—'}</small>
                     </td>
                     <td><RequestStatusBadge status={item.status} /></td>
                     <td>

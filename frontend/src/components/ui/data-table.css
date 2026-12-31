@@ -98,40 +98,10 @@
   overflow-wrap: anywhere;
 }
 
-.data-table .data-table-two-line {
-  display: block;
-  min-width: 0;
-}
-
-.data-table .data-table-two-line > :is(strong, small) {
+.request-monitoring-requester > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.data-table-two-line:focus-visible {
-  outline: 2px solid var(--erp-primary);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
-
-.data-table-text-tooltip {
-  padding: 8px 12px;
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius);
-  background: var(--erp-surface);
-  box-shadow: var(--erp-shadow-popover);
-  color: var(--erp-text);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.data-table-text-tooltip > small {
-  display: block;
-  margin-top: 3px;
-  color: var(--erp-muted);
-  font-size: 11px;
 }
 
 .data-table td :is(.status-badge, .master-status-badge, .master-approval-badge, .approval-overdue-badge, .audit-outcome-badge) {
