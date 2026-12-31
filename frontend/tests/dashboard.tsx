@@ -147,7 +147,7 @@ async function run() {
   assert(!document.querySelector('.dashboard-person-row'), 'Remove the direct reports list from the dashboard')
   const approvals = document.querySelector('.dashboard-main-stack > .dashboard-main-card')!
   assert(!approvals.querySelector('.dashboard-section-heading p'), 'The work heading must not repeat what its tabs already explain')
-  assert(document.querySelector('[role="tab"]')?.textContent?.startsWith('Chờ duyệt'), 'Keep the pending tab label concise')
+  assert(document.querySelector('[role="tab"]')?.textContent?.startsWith('Chờ tôi duyệt'), 'Label the pending tab as the work assigned to the current user')
   assert(getComputedStyle(document.querySelector('.dashboard-overdue-filter .dashboard-tab-count')!).color === dangerColor, 'Highlight the overdue count only when it is positive')
   const rows = [...approvals.querySelectorAll<HTMLButtonElement>('.dashboard-action-row')]
   assert(rows.map((row) => row.querySelector('.dashboard-request-title')!.getAttribute('title')).join('|') === [longTitle, data.approvalQueue[3].title, data.approvalQueue[1].title, data.approvalQueue[0].title].join('|'), 'Preserve oldest overdue work before undated work')

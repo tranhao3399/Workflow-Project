@@ -44,6 +44,7 @@ export interface DashboardMetric {
 export interface DashboardWorkflowGovernance {
   scopeLabel?: string
   scopeDescription?: string
+  followsOnly?: boolean
   canViewRequests: boolean
   runningRequests: number
   overdueSlaRequests: number

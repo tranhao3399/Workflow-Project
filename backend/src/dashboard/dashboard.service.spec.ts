@@ -78,6 +78,23 @@ describe('DashboardService', () => {
       .rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('given only personal employee scope and employee view permission, omit HR statistics before querying employee counts', async () => {
+    const scope = {
+      resolve: vi.fn().mockResolvedValue({
+        fullAccess: false, employeeId: user.id, managedRootDepartmentIds: [], departmentIds: [],
+      }),
+      employeeFilter: vi.fn(),
+    };
+    const service = new DashboardService(
+      enabledWorkspaceModules(), emptyModel<Employee>(), emptyModel<User>(), emptyModel<Department>(),
+      emptyModel<Position>(), emptyModel<Request>(), emptyModel<ApprovalTask>(), emptyModel<FormDefinition>(),
+      emptyModel<WorkflowDefinition>(), emptyModel<AuditLog>(), scope as unknown as OrganizationScopeService,
+    );
+    const result = await service.getDashboard(user, ['EMPLOYEE.VIEW', 'WORKSPACE_MODULE.VIEW']);
+    expect(result.hrSummary).toBeUndefined();
+    expect(scope.employeeFilter).not.toHaveBeenCalled();
+  });
+
   it.each(['MY_WORK', 'SYSTEM'] as const)('given a linked custom auditor opening %s, when loading the dashboard, then omit unused widget data and only prepare visible personal work', async (view) => {
     const query = <T>(value: T) => ({
       select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
@@ -371,7 +388,7 @@ describe('DashboardService', () => {
       {
         managedRequestFilter: vi.fn().mockResolvedValue({}),
         employeeFilter: vi.fn().mockResolvedValue({}),
-        resolve: vi.fn().mockResolvedValue({ fullAccess: false, departmentIds: [] }),
+        resolve: vi.fn().mockResolvedValue({ fullAccess: false, departmentIds: [], directReportEmployeeIds: ['report-1'] }),
       } as unknown as OrganizationScopeService,
     );
 

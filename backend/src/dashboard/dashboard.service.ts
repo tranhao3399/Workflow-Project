@@ -47,6 +47,7 @@ export interface DashboardMetric {
 export interface DashboardWorkflowGovernance {
   scopeLabel: string;
   scopeDescription?: string;
+  followsOnly?: boolean;
   canViewRequests: boolean;
   runningRequests: number;
   overdueSlaRequests: number;
@@ -130,7 +131,8 @@ export class DashboardService {
   ) {
     const permissions = new Set(permissionKeys);
     const availableViews = this.availableViews(user, permissions);
-    const defaultView = availableViews.includes('SYSTEM') ? 'SYSTEM' : availableViews[0];
+    const canApprove = Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION));
+    const defaultView = availableViews.includes('SYSTEM') && !canApprove ? 'SYSTEM' : availableViews[0];
     const activeView = requestedView ?? defaultView;
     if (!availableViews.includes(activeView)) {
       throw new ForbiddenException('Bạn không có quyền xem góc nhìn dashboard này.');
@@ -185,7 +187,7 @@ export class DashboardService {
       activeView,
       hasPersonalSection,
       canCreateRequest,
-      canApprove: Boolean(user.employeeId && permissions.has(APPROVAL_HANDLE_PERMISSION)),
+      canApprove,
       ...personal,
       ...governance,
     };
@@ -417,8 +419,8 @@ export class DashboardService {
     systemSummary?: DashboardSystemSummary;
     recentAuditEvents: DashboardAuditEvent[];
   }> {
-    const canViewManagedRequests =
-      Boolean(user.hasManagedScope || user.hasFollowedRequests) || permissions.has('REQUESTS.VIEW_ALL');
+    const hasManagementScope = Boolean(user.hasManagedScope) || permissions.has('REQUESTS.VIEW_ALL');
+    const canViewManagedRequests = hasManagementScope || Boolean(user.hasFollowedRequests);
     const canViewForms = permissions.has('FORM_BUILDER.VIEW');
     const canViewWorkflows = permissions.has('WORKFLOW_BUILDER.VIEW');
     const hasWorkflowGovernance =
@@ -439,14 +441,18 @@ export class DashboardService {
             Boolean(user.hasFollowedRequests),
           )
         : Promise.resolve(undefined),
-      canViewEmployees ? this.hrSummarySection(user.id) : Promise.resolve(undefined),
+      canViewEmployees ? this.hrSummarySection(user.id, permissions) : Promise.resolve(undefined),
       canViewUsers || canViewRoles || canViewAudit
         ? this.systemSummarySection(canViewUsers, canViewRoles, canViewAudit)
         : Promise.resolve({ systemSummary: undefined, recentAuditEvents: [] }),
     ]);
 
     return {
-      ...(workflowGovernance ? { workflowGovernance } : {}),
+      ...(workflowGovernance ? {
+        workflowGovernance: canViewManagedRequests && !hasManagementScope
+          ? { ...workflowGovernance, followsOnly: true }
+          : workflowGovernance,
+      } : {}),
       ...(hrSummary ? { hrSummary } : {}),
       ...(systemResult.systemSummary ? { systemSummary: systemResult.systemSummary } : {}),
       recentAuditEvents: systemResult.recentAuditEvents,
@@ -537,9 +543,12 @@ export class DashboardService {
       : hasFollowedRequests ? 'Phiếu được Workflow gửi theo dõi' : 'Chưa có phạm vi quản lý phiếu' };
   }
 
-  private async hrSummarySection(userId: string): Promise<DashboardHrSummary> {
-    const employeeScope = await this.organizationScope.employeeFilter(userId);
+  private async hrSummarySection(userId: string, permissions: ReadonlySet<string>): Promise<DashboardHrSummary | undefined> {
     const scope = await this.organizationScope.resolve(userId, 'employee');
+    if (!scope.fullAccess && !scope.managedRootDepartmentIds?.length && !scope.directReportEmployeeIds?.length) {
+      return undefined;
+    }
+    const employeeScope = await this.organizationScope.employeeFilter(userId);
     const activeEmployeeFilter: QueryFilter<Employee> = {
       $and: [employeeScope, { isActive: true }],
     };
@@ -547,14 +556,14 @@ export class DashboardService {
     const [activeEmployees, activeDepartments, activePositions] =
       await Promise.all([
         this.employees.countDocuments(activeEmployeeFilter).exec(),
-        typeof this.departments?.countDocuments === 'function'
+        permissions.has('DEPARTMENT.VIEW') && typeof this.departments?.countDocuments === 'function'
           ? this.departments.countDocuments({ isActive: { $ne: false }, ...(scope.fullAccess ? {} : { _id: { $in: scope.departmentIds } }) }).exec()
           : 0,
-        scope.fullAccess && typeof this.positions?.countDocuments === 'function'
-          ? this.positions.countDocuments({ isActive: { $ne: false } }).exec()
-          : !scope.fullAccess
-            ? this.employees.distinct('positionId', activeEmployeeFilter).exec().then((ids) => ids.filter(Boolean).length)
-            : 0,
+        !permissions.has('JOB_TITLE.VIEW')
+          ? 0
+          : scope.fullAccess
+            ? this.positions.countDocuments({ isActive: { $ne: false } }).exec()
+            : this.employees.distinct('positionId', activeEmployeeFilter).exec().then((ids) => ids.filter(Boolean).length),
       ]);
 
     return {

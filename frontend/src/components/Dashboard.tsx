@@ -141,9 +141,13 @@ export function OverviewDashboard({
     if (item) onNavigate(item, filter)
   }
   const canNavigateTo = (key?: NavigationKey) => Boolean(key && navigationItems.some((item) => item.key === key))
-  const hasPersonalSection = data.activeView !== 'SYSTEM' && (data.hasPersonalSection ?? (data.metrics.length > 0 || Boolean(data.profile.employeeCode)))
-  const hasApprovalScope = Boolean(data.canApprove || canNavigateTo('approval-inbox') || data.approvalQueue.length > 0)
-  const activeWorkTab = hasApprovalScope ? myWorkTab : 'REQUESTS'
+  const hasApprovalScope = Boolean(data.canApprove && canNavigateTo('approval-inbox'))
+  const canViewOwnRequests = canNavigateTo('my-requests')
+  const hasPersonalSection = data.activeView !== 'SYSTEM'
+    && Boolean(data.hasPersonalSection ?? data.profile.employeeCode)
+    && (canViewOwnRequests || hasApprovalScope)
+  const canCreateRequest = data.canCreateRequest && canViewOwnRequests
+  const activeWorkTab = hasApprovalScope ? (canViewOwnRequests ? myWorkTab : 'APPROVALS') : 'REQUESTS'
   const pendingMetric = data.metrics.find((metric) => metric.key === 'pending-approvals')
   const overdueMetric = data.metrics.find((metric) => metric.key === 'overdue-approvals')
   const requestFilters: Array<{ status: DashboardRequestStatus; label: string; key: string }> = [
@@ -164,7 +168,7 @@ export function OverviewDashboard({
   const inlineRequestGovernance = hasPersonalSection && data.workflowGovernance?.canViewRequests && data.workflowGovernance.scopeLabel
     ? data.workflowGovernance
     : undefined
-  const compactHrSummary = inlineRequestGovernance ? data.hrSummary : undefined
+  const compactHrSummary = inlineRequestGovernance && !inlineRequestGovernance.followsOnly ? data.hrSummary : undefined
   const managedScopeItems: GovernanceStatItem[] = inlineRequestGovernance ? [
     { key: 'scope-running', label: 'Phiếu đang xử lý', value: inlineRequestGovernance.runningRequests,
       target: 'request-monitoring', filter: { status: 'IN_PROGRESS' } },
@@ -236,7 +240,7 @@ export function OverviewDashboard({
     }
   }
 
-  if (data.hrSummary && !compactHrSummary) {
+  if (data.hrSummary && !compactHrSummary && canNavigateTo('employees')) {
     const hr = data.hrSummary
     governanceCards.push({
       key: 'hr',
@@ -251,20 +255,20 @@ export function OverviewDashboard({
           target: 'employees',
           filter: { isActive: 'true' },
         },
-        {
+        ...(canNavigateTo('departments') ? [{
           key: 'hr-departments',
           label: 'Phòng ban / Cửa hàng',
           value: hr.activeDepartments,
-          tone: 'neutral',
-          target: 'departments',
-        },
-        {
+          tone: 'neutral' as const,
+          target: 'departments' as const,
+        }] : []),
+        ...(canNavigateTo('job-titles') ? [{
           key: 'hr-positions',
           label: 'Chức danh',
           value: hr.activePositions,
-          tone: 'neutral',
-          target: 'job-titles',
-        },
+          tone: 'neutral' as const,
+          target: 'job-titles' as const,
+        }] : []),
       ],
     })
   }
@@ -320,7 +324,7 @@ export function OverviewDashboard({
         <h1>Tổng quan</h1>
         {hasPersonalSection && <p>{profileDetails}</p>}
       </div>
-      {hasPersonalSection && data.canCreateRequest && (
+      {hasPersonalSection && canCreateRequest && (
         <div className="dashboard-hero-actions">
           <button className="primary-button dashboard-create-button" type="button" onClick={() => onCreateRequest()}>
             <FilePlus2 size={16} aria-hidden="true" />
@@ -331,7 +335,7 @@ export function OverviewDashboard({
     </header>
 
     {hasPersonalSection && (
-      <div className={`dashboard-work-grid${!inlineRequestGovernance && !data.canCreateRequest ? ' dashboard-work-grid-single' : ''}`}>
+      <div className={`dashboard-work-grid${!inlineRequestGovernance && !canCreateRequest ? ' dashboard-work-grid-single' : ''}`}>
         <div className="dashboard-main-stack">
           <SurfaceCard className="dashboard-main-card">
             <SectionHeader
@@ -353,8 +357,8 @@ export function OverviewDashboard({
             />
             {hasApprovalScope && <div className="dashboard-work-toolbar">
               <div className="dashboard-card-tabs" role="tablist" aria-label="Công việc của tôi">
-                <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
-                <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>
+                <button type="button" role="tab" aria-selected={activeWorkTab === 'APPROVALS'} className={activeWorkTab === 'APPROVALS' ? 'active' : ''} onClick={() => { setMyWorkTab('APPROVALS'); setOverdueOnly(false) }}>Chờ tôi duyệt <span className="dashboard-tab-count">{pendingMetric?.value ?? 0}</span></button>
+                {canViewOwnRequests && <button type="button" role="tab" aria-selected={activeWorkTab === 'REQUESTS'} className={activeWorkTab === 'REQUESTS' ? 'active' : ''} onClick={() => setMyWorkTab('REQUESTS')}>Phiếu của tôi</button>}
               </div>
               {activeWorkTab === 'APPROVALS' && <div className="dashboard-approval-filters" role="group" aria-label="Lọc danh sách chờ duyệt">
                 <button type="button" className={`dashboard-overdue-filter${(overdueMetric?.value ?? 0) > 0 ? ' has-overdue' : ''}`} aria-label="Chỉ xem công việc quá hạn được giao cho tôi" aria-pressed={overdueOnly} onClick={() => setOverdueOnly((current) => !current)}>Quá hạn <span className="dashboard-tab-count">{overdueMetric?.value ?? 0}</span></button>
@@ -386,17 +390,17 @@ export function OverviewDashboard({
           </SurfaceCard>
         </div>
 
-        {(inlineRequestGovernance || data.canCreateRequest) && <div className="dashboard-side-stack">
+        {(inlineRequestGovernance || canCreateRequest) && <div className="dashboard-side-stack">
           {inlineRequestGovernance && <GovernanceCard
             className="dashboard-scope-card"
-            title="Phạm vi quản lý"
-            description={`Phạm vi phiếu: ${inlineRequestGovernance.scopeLabel}`}
+            title={inlineRequestGovernance.followsOnly ? 'Phiếu được theo dõi' : 'Phạm vi quản lý'}
+            description={inlineRequestGovernance.followsOnly ? undefined : `Phạm vi phiếu: ${inlineRequestGovernance.scopeLabel}`}
             icon={Workflow}
             items={managedScopeItems}
             canNavigateTo={canNavigateTo}
             onNavigate={navigateToKey}
           />}
-          {data.canCreateRequest && <SurfaceCard className="dashboard-side-card">
+          {canCreateRequest && <SurfaceCard className="dashboard-side-card">
             <SectionHeader title="Biểu mẫu tạo nhanh" />
             {data.quickForms.length ? <div className="dashboard-quick-forms">{data.quickForms.map((form) => (
               <button type="button" key={form.id} title={[form.name, form.groupName].filter(Boolean).join(' · ')} onClick={() => onCreateRequest(form.id)}>
