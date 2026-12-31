@@ -79,19 +79,6 @@ function readInitialMonitoringState() {
   }
 }
 
-function formatRequesterUnit(item: RequestSummary): string {
-  const { departmentName, workUnitName } = item.requesterSnapshot
-  if (
-    workUnitName &&
-    workUnitName.trim().toLowerCase() !== 'nexasport' &&
-    departmentName &&
-    workUnitName !== departmentName
-  ) {
-    return `${departmentName} · ${workUnitName}`
-  }
-  return departmentName || (workUnitName?.trim().toLowerCase() !== 'nexasport' ? workUnitName : undefined) || '—'
-}
-
 function formatDepartmentOptionLabel(option: ManagedDepartmentOption): string {
   if (option.depth <= 0) return option.name
   return `${'\u00A0\u00A0'.repeat(option.depth)}↳ ${option.name}`
@@ -398,7 +385,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
       </ListToolbar>
       {isLoading && items.length === 0 ? <LoadingState /> : errorState === 'general' ? <ErrorState onRetry={() => { setIsLoading(true); setErrorState(null); setReloadVersion((value) => value + 1) }} /> : (
         <>
-          <DataTable layout="monitoredRequests">
+          <DataTable className="request-monitoring-table" layout="monitoredRequests">
             <thead>
               <tr>
                 <SortableTableHeader column="requestNo" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Mã phiếu</SortableTableHeader>
@@ -414,6 +401,11 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                 <EmptyTableRow colSpan={6} message="Không có phiếu nào trong phạm vi theo dõi." />
               ) : items.map((item) => {
                 const assignees = formatCurrentAssignees(item)
+                const { fullName, departmentName, workUnitName } = item.requesterSnapshot
+                const department = departmentName?.trim()
+                const workUnit = workUnitName?.trim()
+                const secondary = department || workUnit || '—'
+                const additionalDetail = department && workUnit && department !== workUnit ? workUnit : undefined
                 return (
                   <tr
                     className="request-row"
@@ -432,7 +424,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                       <strong>{item.title}</strong>
                     </td>
                     <td>
-                      <DataTableTwoLineText primary={item.requesterSnapshot.fullName} secondary={formatRequesterUnit(item)} />
+                      <DataTableTwoLineText primary={fullName} secondary={secondary} additionalDetail={additionalDetail} />
                     </td>
                     <td><RequestStatusBadge status={item.status} /></td>
                     <td>

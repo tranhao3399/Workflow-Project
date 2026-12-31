@@ -11,7 +11,7 @@ const layouts = {
   userCatalog: { minWidth: 820, columns: ['25%', '15%', '23%', '21%', '16%'] },
   workspaceModules: { minWidth: 680, columns: ['34%', '23%', '25%', '18%'] },
   ownRequests: { minWidth: 860, columns: ['22%', '29%', '16%', '17%', '16%'] },
-  monitoredRequests: { minWidth: 960, columns: ['20%', '21%', '15%', '14%', '14%', '16%'] },
+  monitoredRequests: { minWidth: 960, columns: ['19%', '22%', '20%', '12%', '14%', '13%'] },
   pendingApprovals: { minWidth: 1040, columns: ['19%', '28%', '14%', '14%', '12%', '13%'] },
   processedApprovals: { minWidth: 1040, columns: ['19%', '18%', '14%', '14%', '12%', '11%', '12%'] },
   auditLog: { minWidth: 920, columns: ['132px', 'auto', '116px', '196px', '100px'] },

@@ -26,6 +26,14 @@
   white-space: nowrap;
 }
 
+.request-monitoring-table > thead > tr > th:last-child {
+  white-space: normal;
+}
+
+.request-monitoring-table > tbody > tr > td:nth-child(3) {
+  padding-inline-end: 8px;
+}
+
 .data-table > tbody > tr > td {
   padding-block: 13px;
   color: var(--erp-sidebar-text);
