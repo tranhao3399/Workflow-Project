@@ -14,7 +14,7 @@ import {
   employeeHasApproverPermission,
   findApproverEligibleEmployeeIds,
 } from '../common/authorization/approver-eligibility.helper.js';
-import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { isMongoDuplicateField, isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
@@ -492,6 +492,9 @@ export class DepartmentsService {
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
+        if (isMongoDuplicateField(error, 'nameNormalized')) {
+          throw new ConflictException({ field: 'name', message: 'Tên phòng ban trùng theo ràng buộc tên hiện tại.' });
+        }
         throw this.duplicateCode();
       }
       throw error;
@@ -692,6 +695,9 @@ export class DepartmentsService {
       return this.toOrganizationUnit(item.toObject());
     } catch (error) {
       if (isMongoDuplicateKeyError(error)) {
+        if (isMongoDuplicateField(error, 'nameNormalized')) {
+          throw new ConflictException({ field: 'name', message: 'Tên phòng ban trùng theo ràng buộc tên hiện tại.' });
+        }
         throw this.duplicateCode();
       }
       throw error;

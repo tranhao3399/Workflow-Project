@@ -11,3 +11,7 @@ export function isMongoDuplicateKeyError(error: unknown): error is MongoDuplicat
     && 'code' in error
     && error.code === 11000;
 }
+
+export function isMongoDuplicateField(error: MongoDuplicateKeyError, field: string): boolean {
+  return Object.hasOwn(error.keyPattern ?? error.keyValue ?? {}, field);
+}

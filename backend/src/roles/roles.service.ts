@@ -16,7 +16,7 @@ import { CreateRoleDto, ListRolesDto, UpdateRoleDto } from './dto/role.dto.js';
 import { ALL_PERMISSION_KEYS, APPROVAL_HANDLE_PERMISSION, PERMISSION_KEYS, PERMISSION_REGISTRY } from './permission-registry.js';
 import { Role, RoleDocument } from './schemas/role.schema.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
-import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { isMongoDuplicateField, isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 
 const APPROVER_SYSTEM_ROLE_KEYS = [
   UserRole.MANAGER,
@@ -222,7 +222,7 @@ export class RolesService implements OnModuleInit {
     const key = input.key.trim().toUpperCase();
     if (await this.model.exists({ key })) throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
     const permissionKeys = this.normalizePermissionKeys(input.permissionKeys ?? []);
-    const item = await this.withUniqueKey(() => this.model.create({
+    const item = await this.withCatalogUniqueness(() => this.model.create({
       key,
       name: input.name.trim(),
       nameNormalized: normalizeSearchText(input.name),
@@ -288,7 +288,7 @@ export class RolesService implements OnModuleInit {
       return { ...this.toResponse(current.toObject() as StoredRole), assignedUserCount: await this.assignedUserCount(current as StoredRole) };
     }
 
-    const item = await this.withUniqueKey(() => this.model.findByIdAndUpdate(
+    const item = await this.withCatalogUniqueness(() => this.model.findByIdAndUpdate(
       id,
       {
         $set: {
@@ -382,11 +382,16 @@ export class RolesService implements OnModuleInit {
     return first.length === second.length && first.every((key) => second.includes(key));
   }
 
-  private async withUniqueKey<T>(operation: () => Promise<T>): Promise<T> {
+  private async withCatalogUniqueness<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
+      if (isMongoDuplicateKeyError(error)) {
+        if (isMongoDuplicateField(error, 'nameNormalized')) {
+          throw new ConflictException({ field: 'name', message: 'Tên vai trò trùng theo ràng buộc tên hiện tại.' });
+        }
+        throw new ConflictException({ message: 'Mã vai trò đã tồn tại.', field: 'key' });
+      }
       throw error;
     }
   }

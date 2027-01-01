@@ -5,7 +5,7 @@ import { Model, Types, type ClientSession, type Connection } from 'mongoose';
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
-import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { isMongoDuplicateField, isMongoDuplicateKeyError, type MongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { createPaginationMetadata } from '../common/http/pagination.js';
 import { CreateFormGroupDto, ListFormGroupFormsDto, UpdateFormGroupDto } from './dto/form-group.dto.js';
@@ -95,7 +95,7 @@ export class FormGroupsService {
       await this.record(request, 'FORM_GROUP.CREATED', 'Đã tạo nhóm biểu mẫu.', group, undefined, this.auditView(group));
       return this.toResponse(group, 0);
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
+      if (isMongoDuplicateKeyError(error)) throw this.duplicateGroup(error);
       throw error;
     }
   }
@@ -117,7 +117,7 @@ export class FormGroupsService {
       try {
         await current.save(session ? { session } : undefined);
       } catch (error) {
-        if (isMongoDuplicateKeyError(error)) throw this.duplicateCode();
+        if (isMongoDuplicateKeyError(error)) throw this.duplicateGroup(error);
         throw error;
       }
       const formCount = (await queryWithSession(this.forms.distinct('code', { groupId: current._id }), session)).length;
@@ -178,7 +178,10 @@ export class FormGroupsService {
     return new Types.ObjectId(id);
   }
 
-  private duplicateCode(): ConflictException {
+  private duplicateGroup(error: MongoDuplicateKeyError): ConflictException {
+    if (isMongoDuplicateField(error, 'nameNormalized')) {
+      return new ConflictException({ field: 'name', message: 'Tên nhóm biểu mẫu trùng theo ràng buộc tên hiện tại.' });
+    }
     return new ConflictException({ field: 'code', message: 'Mã nhóm biểu mẫu đã tồn tại.' });
   }
 

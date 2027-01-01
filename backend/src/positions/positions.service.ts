@@ -5,7 +5,7 @@ import { queryWithSession, withSerializedTransaction } from '../common/database/
 import { AuditLogService } from '../audit-logs/audit-log.service.js';
 import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
-import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
+import { isMongoDuplicateField, isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { normalizeSearchText } from '../common/text/normalize-search-text.js';
 import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
@@ -98,7 +98,12 @@ export class PositionsService {
       await this.record(request, 'POSITION.CREATED', item, undefined, this.snapshot(item));
       return item;
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
+      if (isMongoDuplicateKeyError(error)) {
+        if (isMongoDuplicateField(error, 'nameNormalized')) {
+          throw new ConflictException({ field: 'name', message: 'Tên chức danh trùng theo ràng buộc tên hiện tại.' });
+        }
+        throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
+      }
       throw error;
     }
   }
@@ -117,7 +122,12 @@ export class PositionsService {
       await this.record(request, current.isActive && !item.isActive ? 'POSITION.DEACTIVATED' : 'POSITION.UPDATED', item, this.snapshot(current), this.snapshot(item));
       return item;
     } catch (error) {
-      if (isMongoDuplicateKeyError(error)) throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
+      if (isMongoDuplicateKeyError(error)) {
+        if (isMongoDuplicateField(error, 'nameNormalized')) {
+          throw new ConflictException({ field: 'name', message: 'Tên chức danh trùng theo ràng buộc tên hiện tại.' });
+        }
+        throw new ConflictException({ message: 'Mã chức danh đã tồn tại.', field: 'code' });
+      }
       throw error;
     }
   }
