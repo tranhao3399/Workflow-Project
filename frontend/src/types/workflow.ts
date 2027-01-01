@@ -749,6 +749,7 @@ export type ApprovalTaskSortField = (typeof approvalTaskSortFields)[number]
 export interface ApprovalTaskFilter extends PaginationFilter {
   scope?: ApprovalInboxScope
   search?: string
+  departmentId?: string
   status?: ApprovalTaskStatus
   requestStatus?: RequestStatus
   overdue?: boolean

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { listApprovalInbox } from '../../services/approvals.service'
+import { listApprovalInbox, listApprovalInboxDepartments } from '../../services/approvals.service'
 import {
   approvalTaskSortFields,
   approvalTaskStatus,
@@ -40,10 +40,12 @@ const pendingDeadlineOptions: FilterSelectOption[] = [
 const processedStatusOptions: FilterSelectOption[] = [
   { value: '', label: 'Tất cả kết quả' },
   { value: approvalTaskStatus.approved, label: workflowStatusLabel(approvalTaskStatus.approved) },
-  { value: approvalTaskStatus.revisionRequested, label: 'Đã yêu cầu bổ sung' },
   { value: approvalTaskStatus.rejected, label: workflowStatusLabel(approvalTaskStatus.rejected) },
-  { value: approvalTaskStatus.cancelled, label: 'Đã chuyển giao' },
+  { value: approvalTaskStatus.revisionRequested, label: 'Yêu cầu bổ sung' },
+  { value: approvalTaskStatus.cancelled, label: 'Đã chuyển người duyệt' },
 ]
+
+const allDepartments = { value: '', label: 'Tất cả phòng ban' }
 
 const allowedPageSizes = [10, 20, 50]
 const DEFAULT_SORT = 'dueAt:asc'
@@ -67,6 +69,8 @@ function readInitialInboxState() {
       : ''
 
   const search = (params.get('search') ?? '').trim()
+  const rawDepartmentId = params.get('departmentId') ?? ''
+  const departmentId = /^[a-f0-9]{24}$/i.test(rawDepartmentId) ? rawDepartmentId.toLowerCase() : ''
   const rawOverdue = params.get('overdue')
   const deadlineFilter: PendingDeadlineFilter =
     scope === 'pending'
@@ -89,6 +93,7 @@ function readInitialInboxState() {
   return {
     scope,
     search,
+    departmentId,
     status,
     deadlineFilter,
     dateFrom,
@@ -97,7 +102,7 @@ function readInitialInboxState() {
     limit,
     sort,
     hasUserSorted: sort !== defaultSort,
-    isFilterOpen: Boolean(status || deadlineFilter || dateFrom || dateTo),
+    isFilterOpen: Boolean(status || deadlineFilter || departmentId || dateFrom || dateTo),
   }
 }
 
@@ -108,13 +113,15 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const [searchInput, setSearchInput] = useState(initialState.search)
   const [search, setSearch] = useState(initialState.search)
   const [status, setStatus] = useState(initialState.status)
+  const [departmentId, setDepartmentId] = useState(initialState.departmentId)
+  const [departmentResult, setDepartmentResult] = useState<{ scope: ApprovalCatalogTab; options: FilterSelectOption[]; failed?: boolean }>()
   const [deadlineFilter, setDeadlineFilter] = useState<PendingDeadlineFilter>(initialState.deadlineFilter)
   const [dateFrom, setDateFrom] = useState(initialState.dateFrom)
   const [dateTo, setDateTo] = useState(initialState.dateTo)
   const [sort, setSort] = useState(initialState.sort)
   const [hasUserSorted, setHasUserSorted] = useState(initialState.hasUserSorted)
   const [isFilterOpen, setIsFilterOpen] = useState(initialState.isFilterOpen)
-  const [openSelect, setOpenSelect] = useState<'status' | 'overdue' | null>(null)
+  const [openSelect, setOpenSelect] = useState<'status' | 'overdue' | 'department' | null>(null)
   const [page, setPage] = useState(initialState.page)
   const [limit, setLimit] = useState(initialState.limit)
   const [total, setTotal] = useState(0)
@@ -125,6 +132,9 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   const [reloadVersion, setReloadVersion] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const requestVersion = useRef(0)
+  const departmentOptions = departmentResult?.scope === scope && !departmentResult.failed ? departmentResult.options : []
+  const departmentLabel = departmentResult?.scope !== scope ? 'Đang tải phòng ban...'
+    : departmentResult.failed ? 'Không tải được phòng ban' : 'Phòng ban đã chọn'
 
   const visibleTabs: Array<{ value: ApprovalCatalogTab; label: string }> = [
     { value: 'pending', label: 'Chờ tôi duyệt' },
@@ -147,6 +157,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     const params = new URLSearchParams()
     if (scope !== 'pending') params.set('scope', scope)
     if (search) params.set('search', search)
+    if (departmentId) params.set('departmentId', departmentId)
     if (scope === 'processed' && status) params.set('status', status)
     if (scope === 'pending' && deadlineFilter) {
       params.set('overdue', deadlineFilter === 'overdue' ? 'true' : 'false')
@@ -160,7 +171,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     if (`${window.location.pathname}${window.location.search}` !== nextPath) {
       window.history.replaceState(null, '', nextPath)
     }
-  }, [dateFrom, dateTo, deadlineFilter, hasUserSorted, limit, page, scope, search, sort, status])
+  }, [dateFrom, dateTo, deadlineFilter, departmentId, hasUserSorted, limit, page, scope, search, sort, status])
 
   const load = useCallback(async (signal: AbortSignal) => {
     const dateFromIso = toFilterDateIso(dateFrom, 'start')
@@ -177,6 +188,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
         page,
         limit,
         search: search || undefined,
+        departmentId: departmentId || undefined,
         status: scope === 'processed' && status ? status as ApprovalTaskStatus : undefined,
         overdue: scope === 'pending' && deadlineFilter ? deadlineFilter === 'overdue' : undefined,
         dateFrom: dateFromIso,
@@ -199,7 +211,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
         setIsRefreshing(false)
       }
     }
-  }, [dateFrom, dateTo, deadlineFilter, limit, page, scope, search, sort, status])
+  }, [dateFrom, dateTo, deadlineFilter, departmentId, limit, page, scope, search, sort, status])
 
   // Data fetching intentionally synchronizes the inbox with server-side filters.
   useEffect(() => {
@@ -208,6 +220,18 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     void load(controller.signal)
     return () => controller.abort()
   }, [load, reloadVersion])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void listApprovalInboxDepartments(scope, controller.signal).then((departments) => {
+      if (!controller.signal.aborted) setDepartmentResult({
+        scope, options: [allDepartments, ...departments.map(({ id, name }) => ({ value: id, label: name }))],
+      })
+    }).catch(() => {
+      if (!controller.signal.aborted) setDepartmentResult({ scope, options: [allDepartments], failed: true })
+    })
+    return () => controller.abort()
+  }, [scope, reloadVersion])
 
   useEffect(() => {
     const refreshFromEvent = () => { setIsLoading(true); setReloadVersion((value) => value + 1) }
@@ -227,6 +251,8 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
     setTotalPages(1)
     setHasError(false)
     setIsRefreshing(false)
+    setDepartmentResult(undefined)
+    setDepartmentId('')
     setScope(nextScope)
     setStatus('')
     setDeadlineFilter('')
@@ -248,6 +274,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
   function resetAdvancedFilters() {
     setStatus('')
     setDeadlineFilter('')
+    setDepartmentId('')
     setDateFrom('')
     setDateTo('')
     setOpenSelect(null)
@@ -264,6 +291,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
 
   const activeFilterCount = Number(scope === 'pending' && deadlineFilter !== '')
     + Number(scope === 'processed' && status !== '')
+    + Number(departmentId !== '')
     + Number(dateFrom !== '')
     + Number(dateTo !== '')
   const rangeStart = total ? (page - 1) * limit + 1 : 0
@@ -309,11 +337,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
                   ref={searchRef}
                   value={searchInput}
                   placeholder="Mã phiếu, tiêu đề hoặc người gửi..."
-                  onChange={(event) => {
-                    const nextValue = event.target.value
-                    setSearchInput(nextValue)
-                    if (nextValue.trim() !== search) setIsLoading(true)
-                  }}
+                  onChange={(event) => setSearchInput(event.target.value)}
                 />
                 {searchInput && (
                   <button
@@ -343,7 +367,12 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
                       options={pendingDeadlineOptions}
                       isOpen={openSelect === 'overdue'}
                       onOpenChange={(open) => setOpenSelect(open ? 'overdue' : null)}
-                      onChange={(value) => { setDeadlineFilter(value as PendingDeadlineFilter); setPage(1); setIsLoading(true) }}
+                      onChange={(value) => {
+                        if (value === deadlineFilter) return
+                        setDeadlineFilter(value as PendingDeadlineFilter)
+                        setPage(1)
+                        setIsLoading(true)
+                      }}
                     />
                   </label>
                 ) : (
@@ -355,10 +384,36 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
                       options={processedStatusOptions}
                       isOpen={openSelect === 'status'}
                       onOpenChange={(open) => setOpenSelect(open ? 'status' : null)}
-                      onChange={(value) => { setStatus(value); setPage(1); setIsLoading(true) }}
+                      onChange={(value) => {
+                        if (value === status) return
+                        setStatus(value)
+                        setPage(1)
+                        setIsLoading(true)
+                      }}
                     />
                   </label>
                 )}
+                <label>
+                  <span>Phòng ban</span>
+                  <FilterSelect
+                    ariaLabel="Lọc theo phòng ban"
+                    value={departmentId}
+                    options={departmentOptions}
+                    placeholder={departmentLabel}
+                    disabled={departmentOptions.length === 0}
+                    isOpen={openSelect === 'department'}
+                    onOpenChange={(open) => setOpenSelect(open ? 'department' : null)}
+                    onChange={(value) => {
+                      if (value === departmentId) return
+                      setDepartmentId(value)
+                      setPage(1)
+                      setIsLoading(true)
+                    }}
+                    searchLabel="Tìm phòng ban"
+                    menuPlacement="auto"
+                    menuPortal
+                  />
+                </label>
                 <label>
                   <span>Từ ngày</span>
                   <DatePicker
@@ -385,7 +440,7 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
       {isLoading && items.length === 0 ? <LoadingState /> : hasError ? <ErrorState onRetry={() => { setIsLoading(true); setHasError(false); setReloadVersion((value) => value + 1) }} /> : (
         <>
           <DataTable className="approval-inbox-table" layout={scope === 'processed' ? 'processedApprovals' : 'pendingApprovals'}>
-            <thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th><th>Phòng ban</th>
+            <thead><tr><th>Mã phiếu</th><th>Tiêu đề</th><th>Người gửi</th>
             <SortableTableHeader column="stepNameSnapshot" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Bước phê duyệt</SortableTableHeader>
             {scope === 'processed' ? (
               <SortableTableHeader column="actedAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Thời gian xử lý</SortableTableHeader>
@@ -393,17 +448,18 @@ export function ApprovalInboxPage({ onOpenRequest }: ApprovalInboxPageProps) {
               <SortableTableHeader column="dueAt" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Hạn xử lý</SortableTableHeader>
             )}
             {scope === 'processed' && <SortableTableHeader column="status" sortBy={sortBy} sortOrder={sortOrder} showIndicator={hasUserSorted} onSort={changeSort}>Kết quả xử lý</SortableTableHeader>}
-          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 6 : 7} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
+          </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={scope === 'pending' ? 5 : 6} message={scope === 'pending' ? 'Không có phiếu chờ phê duyệt phù hợp.' : 'Không có phiếu đã xử lý phù hợp.'} /> : items.map((task) => {
+            const requester = task.request?.requesterSnapshot
+            const outcome = task.processingResult === 'REASSIGNED' ? approvalTaskStatus.cancelled : task.processingResult ?? task.status
             return <tr className="approval-inbox-row" key={task.id}>
               <td><button className="master-code-link" type="button" title={task.request?.requestNo} onClick={() => onOpenRequest(task.requestId, task.id)}>{task.request?.requestNo ?? '—'}</button></td>
               <td><strong>{task.request?.title || task.request?.form?.name || '—'}</strong></td>
-              <td><strong className="approval-requester-name" title={task.request?.requesterSnapshot.fullName}>{task.request?.requesterSnapshot.fullName ?? '—'}</strong><small className="data-table-secondary">{task.request?.requesterSnapshot.employeeCode}</small></td>
-              <td>{task.request?.requesterSnapshot.departmentName ?? '—'}</td>
+              <td className="data-table-requester"><strong>{requester?.fullName ?? '—'}</strong><small className="data-table-secondary">{requester?.departmentName?.trim() || '—'}</small></td>
               <td>{task.stepName}</td>
               <td className="approval-task-time">{scope === 'processed' ? (task.actedAt ? formatDateTime(task.actedAt) : '—') : task.dueAt ? <><span>{formatDateTime(task.dueAt)}</span>{task.isOverdue && <span className="approval-overdue-badge">Quá hạn</span>}</> : 'Không có hạn'}</td>
               {scope === 'processed' && <td><ApprovalTaskStatusBadge
-                status={task.processingResult === 'REASSIGNED' ? 'PENDING' : task.status}
-                label={task.processingResult === 'REASSIGNED' ? 'Đã chuyển giao' : task.status === 'REVISION_REQUESTED' ? 'Đã yêu cầu bổ sung' : undefined}
+                status={outcome === approvalTaskStatus.cancelled ? approvalTaskStatus.pending : outcome}
+                label={processedStatusOptions.find((option) => option.value === outcome)?.label}
               /></td>}
             </tr>
           })}</tbody></DataTable>

@@ -81,4 +81,43 @@ describe('Approval inbox query integration', () => {
     expect(current.pagination.total).toBe(1);
     expect(current.data[0].id).toBe(pending._id.toString());
   });
+
+  it('uses only sender departments in the caller’s inbox and combines exact department filtering with pagination, search and dates', async () => {
+    const logistics = new Types.ObjectId();
+    const finance = new Types.ObjectId();
+    const privateDepartment = new Types.ObjectId();
+    const workUnitId = new Types.ObjectId();
+    const records = await Promise.all([
+      task('PENDING', -8, { assignedAt: at(-8), dueAt: at(-2) }),
+      task('PENDING', -7, { assignedAt: at(-7), dueAt: at(-1) }),
+      task('PENDING', -6, { assignedAt: at(-6), dueAt: at(2) }),
+      task('APPROVED', -5, { assignedAt: at(-100) }),
+      task('PENDING', -4, { assigneeUserId: otherUserId, dueAt: at(-3) }),
+    ]);
+    const [first, second, third, approved] = records;
+    const snapshots = [[logistics, 'Logistics'], [logistics, 'Logistics'], [finance, 'Finance'], [finance, 'Finance'], [privateDepartment, 'Private']] as const;
+    await Promise.all(records.map((record, index) => connection.model(Request.name).collection.updateOne(
+      { _id: record.requestId },
+      { $set: { requesterSnapshot: { departmentId: snapshots[index][0], departmentName: snapshots[index][1], workUnitId, fullName: 'Test sender' } } },
+    )));
+
+    expect(await service.inboxDepartments(String(userId), 'pending')).toEqual([
+      { id: String(finance), name: 'Finance' }, { id: String(logistics), name: 'Logistics' },
+    ]);
+    expect(await service.inboxDepartments(String(userId), 'processed')).toEqual([{ id: String(finance), name: 'Finance' }]);
+    const filter = { departmentId: String(logistics), overdue: true, limit: 1 };
+    for (const [page, row] of [[1, first], [2, second]] as const) {
+      const result = await inbox({ ...filter, page });
+      expect(result.pagination).toMatchObject({ total: 2, totalPages: 2 });
+      expect(result.data.map(task => task.id)).toEqual([String(row._id)]);
+    }
+    expect((await inbox({ ...filter, dateFrom: at(-7.5).toISOString() })).data.map(row => row.id)).toEqual([String(second._id)]);
+    expect((await inbox({ ...filter, search: `TEST-${first._id}` })).pagination.total).toBe(1);
+    expect((await inbox({ ...filter, search: `TEST-${third._id}` })).pagination.total).toBe(0);
+    expect((await inbox({ departmentId: String(workUnitId) })).pagination.total).toBe(0);
+    expect((await inbox({ departmentId: String(privateDepartment) })).pagination.total).toBe(0);
+    const processed = await inbox({ scope: 'processed', departmentId: String(finance), status: 'APPROVED', dateFrom: at(-6).toISOString() });
+    expect(processed.data.map(row => row.id)).toEqual([String(approved._id)]);
+    expect(processed.data[0].request?.status).toBe('IN_PROGRESS');
+  });
 });

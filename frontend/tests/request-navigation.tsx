@@ -47,6 +47,7 @@ window.fetch = async (input) => {
   if (path === '/requests/managed') return page(scoped ? [record] : [])
   if (path === '/requests') return page(record.requesterUserId === user.id ? [record] : [])
   if (path === '/approvals/inbox') return page([])
+  if (path === '/approvals/inbox/departments') return json({ data: [] })
   if (path === '/requests/available-forms') return data([])
   throw new Error('Unexpected API call: ' + path)
 }

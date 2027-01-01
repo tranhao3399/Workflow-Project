@@ -27,6 +27,13 @@ const trim = ({ value }: { value: unknown }): unknown => (
 export const approvalInboxScopes = ['pending', 'processed', 'closed', 'all'] as const;
 export type ApprovalInboxScope = (typeof approvalInboxScopes)[number];
 
+export class ListApprovalInboxDepartmentsDto {
+  @ApiPropertyOptional({ enum: ['pending', 'processed'], default: 'pending' })
+  @IsOptional()
+  @IsIn(['pending', 'processed'])
+  scope: 'pending' | 'processed' = 'pending';
+}
+
 export const approvalTaskSortFields = [
   'assignedAt',
   'dueAt',
@@ -55,6 +62,11 @@ export class ListApprovalInboxDto {
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  @ApiPropertyOptional({ description: 'Phòng ban của người gửi tại thời điểm tạo phiếu.' })
+  @IsOptional()
+  @IsMongoId()
+  departmentId?: string;
 
   @ApiPropertyOptional({ enum: approvalTaskStatuses })
   @IsOptional()

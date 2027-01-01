@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CSSProperties, KeyboardEvent } from 'react'
+import { normalizeSearchText } from '../../utils/formatters'
 
 export interface FilterSelectOption {
   value: string
@@ -23,18 +24,26 @@ interface FilterSelectProps {
   className?: string
   menuPlacement?: 'auto' | 'bottom' | 'top'
   menuPortal?: boolean
+  searchLabel?: string
 }
 
-export function FilterSelect({ value, options, onChange, ariaLabel, placeholder, disabled = false, invalid = false, onBlur, isOpen: controlledIsOpen, onOpenChange, className, menuPlacement = 'bottom', menuPortal = false }: FilterSelectProps) {
+export function FilterSelect({ value, options, onChange, ariaLabel, placeholder, disabled = false, invalid = false, onBlur, isOpen: controlledIsOpen, onOpenChange, className, menuPlacement = 'bottom', menuPortal = false, searchLabel }: FilterSelectProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false)
+  const [search, setSearch] = useState('')
   const [opensUpward, setOpensUpward] = useState(menuPlacement === 'top')
   const [portalStyle, setPortalStyle] = useState<CSSProperties>()
   const rootRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const listboxId = useId()
   const selectedOption = options.find((option) => option.value === value) ?? (placeholder ? undefined : options[0])
-  const visibleOptions = options.filter((option) => option.value !== '' || !value || option.label !== selectedOption?.label)
+  const searchQuery = searchLabel ? normalizeSearchText(search.trim()) : ''
+  const visibleOptions = options.filter((option) => (
+    (option.value !== '' || !value || option.label !== selectedOption?.label)
+    && (!searchQuery || Boolean(option.value) && normalizeSearchText(option.label).includes(searchQuery))
+  ))
   const groupHeaderCount = visibleOptions.reduce((count, option, index) => (
     option.group && option.group !== visibleOptions[index - 1]?.group ? count + 1 : count
   ), 0)
@@ -51,7 +60,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
     if (!root) return
 
     const rect = root.getBoundingClientRect()
-    const menuHeight = Math.min(visibleOptions.length * 38 + groupHeaderCount * 28 + 10, 240)
+    const menuHeight = searchLabel ? 240 : Math.min(visibleOptions.length * 38 + groupHeaderCount * 28 + 10, 240)
     const spaceBelow = window.innerHeight - rect.bottom
     const spaceAbove = rect.top
     const shouldOpenUpward = menuPlacement === 'top' || (
@@ -77,7 +86,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
         maxHeight: renderedHeight,
       })
     }
-  }, [groupHeaderCount, menuPlacement, menuPortal, visibleOptions.length])
+  }, [groupHeaderCount, menuPlacement, menuPortal, searchLabel, visibleOptions.length])
 
   useEffect(() => {
     if (!isOpen) return
@@ -98,6 +107,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
       if (event.key === 'Escape') {
         setIsOpen(false)
         onBlur?.()
+        if (searchLabel) triggerRef.current?.focus()
       }
     }
 
@@ -111,7 +121,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
       window.removeEventListener('resize', updateMenuDirection)
       window.removeEventListener('scroll', updateMenuDirection, true)
     }
-  }, [isOpen, onBlur, setIsOpen, updateMenuDirection])
+  }, [isOpen, onBlur, searchLabel, setIsOpen, updateMenuDirection])
 
   function focusOption(index: number) {
     const nextIndex = (index + visibleOptions.length) % visibleOptions.length
@@ -120,21 +130,26 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
 
   function openMenu() {
     if (disabled) return
+    if (searchLabel) setSearch('')
     updateMenuDirection()
     setIsOpen(true)
-    window.requestAnimationFrame(() => optionRefs.current[selectedIndex]?.focus())
+    window.requestAnimationFrame(() => {
+      if (searchLabel) searchRef.current?.focus()
+      else optionRefs.current[selectedIndex]?.focus()
+    })
   }
 
   function selectOption(option: FilterSelectOption) {
     onChange(option.value)
     setIsOpen(false)
+    if (searchLabel) triggerRef.current?.focus()
   }
 
   function handleTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       openMenu()
-      window.requestAnimationFrame(() => focusOption(event.key === 'ArrowDown' ? selectedIndex + 1 : selectedIndex - 1))
+      if (!searchLabel) window.requestAnimationFrame(() => focusOption(event.key === 'ArrowDown' ? selectedIndex + 1 : selectedIndex - 1))
     }
   }
 
@@ -165,16 +180,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
     }
   }
 
-  const menu = isOpen ? (
-    <div
-      className={menuPortal ? 'filter-select-menu is-portal' : 'filter-select-menu'}
-      id={listboxId}
-      role="listbox"
-      aria-label={ariaLabel}
-      ref={menuRef}
-      style={menuPortal ? portalStyle : undefined}
-    >
-      {visibleOptions.length === 0 ? (
+  const menuOptions = !isOpen ? null : visibleOptions.length === 0 ? (
         <div className="searchable-filter-state">Không có lựa chọn khả dụng.</div>
       ) : visibleOptions.map((option, index) => {
         const showGroupLabel = Boolean(option.group && option.group !== visibleOptions[index - 1]?.group)
@@ -208,13 +214,32 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
             </button>
           </Fragment>
         )
-      })}
+      })
+
+  const menu = isOpen ? (
+    <div
+      className={menuPortal ? 'filter-select-menu is-portal' : 'filter-select-menu'}
+      ref={menuRef}
+      id={searchLabel ? undefined : listboxId}
+      role={searchLabel ? undefined : 'listbox'}
+      aria-label={searchLabel ? undefined : ariaLabel}
+      style={menuPortal ? portalStyle : undefined}
+    >
+      {searchLabel ? <>
+        <input className="filter-select-search" ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchLabel} value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            focusOption(0)
+          }
+        }} />
+        <div id={listboxId} role="listbox" aria-label={ariaLabel}>{menuOptions}</div>
+      </> : menuOptions}
     </div>
   ) : null
 
   return (
     <div className={["filter-select", isOpen ? 'is-open' : '', invalid ? 'is-invalid' : '', opensUpward ? 'opens-upward' : '', className ?? ''].filter(Boolean).join(' ')} ref={rootRef}>
-      <button className="filter-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-expanded={isOpen} aria-controls={listboxId} aria-invalid={invalid || undefined} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : openMenu()} onBlur={() => { if (!isOpen) onBlur?.() }} onKeyDown={handleTriggerKeyDown}>{selectedOption?.badge ? <span className="filter-select-trigger-value"><span className="filter-select-trigger-label">{selectedOption.label}</span><span className="filter-select-badge">{selectedOption.badge}</span></span> : <span className={!selectedOption && placeholder ? 'is-placeholder' : undefined}>{selectedOption?.label ?? placeholder ?? ''}</span>}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
+      <button ref={triggerRef} className="filter-select-trigger" type="button" role="combobox" aria-label={ariaLabel} aria-expanded={isOpen} aria-controls={listboxId} aria-invalid={invalid || undefined} disabled={disabled} onClick={() => isOpen ? setIsOpen(false) : openMenu()} onBlur={() => { if (!isOpen) onBlur?.() }} onKeyDown={handleTriggerKeyDown}>{selectedOption?.badge ? <span className="filter-select-trigger-value"><span className="filter-select-trigger-label">{selectedOption.label}</span><span className="filter-select-badge">{selectedOption.badge}</span></span> : <span className={!selectedOption && placeholder ? 'is-placeholder' : undefined}>{selectedOption?.label ?? placeholder ?? ''}</span>}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg></button>
       {!menuPortal && menu}
       {menuPortal && menu && createPortal(menu, document.body)}
     </div>

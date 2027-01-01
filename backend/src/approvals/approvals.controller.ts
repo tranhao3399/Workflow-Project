@@ -34,6 +34,7 @@ import {
 import {
   ApprovalTaskIdParamDto,
   ApproveTaskDto,
+  ListApprovalInboxDepartmentsDto,
   ListApprovalInboxDto,
   ReassignApprovalTaskDto,
   RequiredDecisionCommentDto,
@@ -55,6 +56,14 @@ export class ApprovalsController {
   @ApiValidationError()
   inbox(@Req() request: RequestWithContext, @Query() query: ListApprovalInboxDto) {
     return this.service.inbox(this.userId(request), query);
+  }
+
+  @Get('inbox/departments')
+  @RequirePermissions(APPROVAL_HANDLE_PERMISSION)
+  @ApiOperation({ summary: 'Phòng ban của người gửi trong hộp duyệt của người gọi' })
+  @ApiValidationError()
+  async inboxDepartments(@Req() request: RequestWithContext, @Query() query: ListApprovalInboxDepartmentsDto) {
+    return dataResponse(await this.service.inboxDepartments(this.userId(request), query.scope));
   }
 
   @Get('tasks/:id')

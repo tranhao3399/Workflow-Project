@@ -93,6 +93,7 @@ export class ApprovalsService {
 
     const requestFilter: QueryFilter<Request> = {};
     if (query.requestStatus) requestFilter.status = query.requestStatus;
+    if (query.departmentId) requestFilter['requesterSnapshot.departmentId'] = new Types.ObjectId(query.departmentId);
     let allowedRequestIds: Types.ObjectId[] | undefined;
     if (Object.keys(requestFilter).length) {
       const requests = await this.requests.find(requestFilter).select({ _id: 1 }).lean().exec();
@@ -156,57 +157,7 @@ export class ApprovalsService {
     const skip = (query.page - 1) * query.limit;
 
     const pipeline: PipelineStage[] = [
-      {
-        $match: {
-          assigneeUserId: new Types.ObjectId(userId),
-          ...(allowedRequestIds ? { requestId: { $in: allowedRequestIds } } : {}),
-        },
-      },
-      {
-        $addFields: {
-          _isPendingPriority: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] },
-          _processedRecency: { $ifNull: ['$actedAt', '$updatedAt'] },
-        },
-      },
-      {
-        $sort: {
-          _isPendingPriority: -1,
-          _processedRecency: -1,
-          updatedAt: -1,
-          assignedAt: -1,
-          _id: -1,
-        },
-      },
-      {
-        $group: {
-          _id: '$requestId',
-          task: { $first: '$$ROOT' },
-        },
-      },
-      { $replaceRoot: { newRoot: '$task' } },
-      { $unset: ['_isPendingPriority', '_processedRecency'] },
-      ...(query.scope === 'processed' ? [
-        {
-          $lookup: {
-            from: 'approval_histories',
-            let: { taskId: '$_id', taskStatus: '$status' },
-            pipeline: [
-              { $match: { $expr: { $and: [
-                { $eq: ['$$taskStatus', 'CANCELLED'] },
-                { $eq: ['$taskId', '$$taskId'] },
-                { $eq: ['$action', 'REASSIGNED'] },
-                { $eq: ['$actorUserId', new Types.ObjectId(userId)] },
-              ] } } },
-              { $limit: 1 },
-              { $project: { _id: 1 } },
-            ],
-            as: '_reassignment',
-          },
-        },
-        { $set: { processingResult: { $cond: [{ $gt: [{ $size: '$_reassignment' }, 0] }, 'REASSIGNED', '$status'] } } },
-        { $unset: '_reassignment' },
-        { $match: { processingResult: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'REASSIGNED'] } } },
-      ] satisfies PipelineStage[] : []),
+      ...this.inboxTasks(userId, query.scope, allowedRequestIds),
       { $match: postGroupMatch },
       ...(query.sortBy === 'dueAt' ? [
         { $set: { _hasDeadline: { $cond: [{ $ifNull: ['$dueAt', false] }, 1, 0] } } },
@@ -241,6 +192,85 @@ export class ApprovalsService {
       })),
       pagination: createPaginationMetadata(query.page, query.limit, total),
     };
+  }
+
+  async inboxDepartments(userId: string, scope: 'pending' | 'processed') {
+    return this.tasks.aggregate<{ id: string; name: string }>([
+      ...this.inboxTasks(userId, scope),
+      { $match: { status: { $in: SCOPE_STATUSES[scope] } } },
+      {
+        $lookup: {
+          from: this.requests.collection.name,
+          localField: 'requestId',
+          foreignField: '_id',
+          pipeline: [{ $project: { requesterSnapshot: 1 } }],
+          as: 'request',
+        },
+      },
+      { $unwind: '$request' },
+      { $match: { 'request.requesterSnapshot.departmentId': { $type: 'objectId' }, 'request.requesterSnapshot.departmentName': { $type: 'string', $ne: '' } } },
+      { $sort: { updatedAt: -1, _id: -1 } },
+      { $group: { _id: '$request.requesterSnapshot.departmentId', name: { $first: '$request.requesterSnapshot.departmentName' } } },
+      { $sort: { name: 1, _id: 1 } },
+      { $project: { _id: 0, id: { $toString: '$_id' }, name: 1 } },
+    ]).exec();
+  }
+
+  private inboxTasks(userId: string, scope: ApprovalInboxScope, allowedRequestIds?: Types.ObjectId[]): PipelineStage[] {
+    const actorId = new Types.ObjectId(userId);
+    return [
+      {
+        $match: {
+          assigneeUserId: actorId,
+          ...(allowedRequestIds ? { requestId: { $in: allowedRequestIds } } : {}),
+        },
+      },
+      {
+        $addFields: {
+          _isPendingPriority: { $cond: [{ $eq: ['$status', 'PENDING'] }, 1, 0] },
+          _processedRecency: { $ifNull: ['$actedAt', '$updatedAt'] },
+        },
+      },
+      {
+        $sort: {
+          _isPendingPriority: -1,
+          _processedRecency: -1,
+          updatedAt: -1,
+          assignedAt: -1,
+          _id: -1,
+        },
+      },
+      {
+        $group: {
+          _id: '$requestId',
+          task: { $first: '$$ROOT' },
+        },
+      },
+      { $replaceRoot: { newRoot: '$task' } },
+      { $unset: ['_isPendingPriority', '_processedRecency'] },
+      ...(scope === 'processed' ? [
+        {
+          $lookup: {
+            from: 'approval_histories',
+            let: { taskId: '$_id', taskStatus: '$status' },
+            pipeline: [
+              { $match: { $expr: { $and: [
+                { $eq: ['$$taskStatus', 'CANCELLED'] },
+                { $eq: ['$taskId', '$$taskId'] },
+                { $eq: ['$action', 'REASSIGNED'] },
+                { $eq: ['$actorUserId', actorId] },
+              ] } } },
+              { $limit: 1 },
+              { $project: { _id: 1 } },
+            ],
+            as: '_reassignment',
+          },
+        },
+        { $set: { processingResult: { $cond: [{ $gt: [{ $size: '$_reassignment' }, 0] }, 'REASSIGNED', '$status'] } } },
+        { $unset: '_reassignment' },
+        { $match: { processingResult: { $in: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'REASSIGNED'] } } },
+      ] satisfies PipelineStage[] : []),
+    ];
   }
 
   async findOne(userId: string, id: string, permissionKeys: readonly string[]) {

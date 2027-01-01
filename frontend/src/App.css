@@ -1685,6 +1685,18 @@ td strong {
   background: var(--erp-surface);
   box-shadow: var(--erp-shadow-popover);
 }
+.filter-select-menu .filter-select-search {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin-bottom: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--erp-border-strong);
+  border-radius: 6px;
+  background: var(--erp-surface);
+  color: var(--erp-text);
+  font-size: 12px;
+}
 .filter-select-menu.is-portal {
   top: auto;
   left: auto;
@@ -12067,12 +12079,6 @@ td strong,
   border-bottom-color: var(--erp-primary);
   color: var(--erp-primary);
   font-weight: 700;
-}
-.approval-inbox-row .approval-requester-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .approval-overdue-badge {
   width: fit-content;

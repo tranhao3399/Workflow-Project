@@ -1,10 +1,17 @@
-import type { ApprovalReassignCandidate, ApprovalTask, ApprovalTaskFilter, PaginatedResponse } from '../types/workflow'
+import type { ApprovalInboxScope, ApprovalReassignCandidate, ApprovalTask, ApprovalTaskFilter, PaginatedResponse } from '../types/workflow'
 import { apiClient } from './api-client'
 import type { ApiDataResponse } from './api-client'
 import { withQuery } from './query-params'
 
 export function listApprovalInbox(filter: ApprovalTaskFilter = {}, signal?: AbortSignal): Promise<PaginatedResponse<ApprovalTask>> {
   return apiClient(withQuery('/approvals/inbox', filter), { cache: 'no-store', signal })
+}
+
+export async function listApprovalInboxDepartments(scope: ApprovalInboxScope, signal: AbortSignal) {
+  const response = await apiClient<ApiDataResponse<Array<{ id: string; name: string }>>>(
+    withQuery('/approvals/inbox/departments', { scope }), { cache: 'no-store', signal },
+  )
+  return response.data
 }
 
 export async function getApprovalTask(id: string): Promise<ApprovalTask> {

@@ -418,7 +418,7 @@ export function RequestMonitoringPage({ onOpenRequest }: RequestMonitoringPagePr
                     <td>
                       <strong>{item.title}</strong>
                     </td>
-                    <td className="request-monitoring-requester">
+                    <td className="data-table-requester">
                       <strong>{fullName}</strong>
                       <small className="data-table-secondary">{departmentName?.trim() || workUnitName?.trim() || '—'}</small>
                     </td>

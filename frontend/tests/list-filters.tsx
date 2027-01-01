@@ -40,6 +40,7 @@ window.fetch = async (input, options) => {
   if (path === '/roles') return response([role])
   if (path === '/form-groups') return response({ data: [group] })
   if (path === '/requests/managed/departments') return response({ data: [{ ...unit, depth: 0 }] })
+  if (path === '/approvals/inbox/departments') return response({ data: [{ id, name: unit.name }] })
   if (path === '/workspace-modules') return response([
     { moduleKey: 'EMPLOYEES', name: 'QA employees', path: '/employees', icon: 'users', groupKey: 'ADMIN', sortOrder: 1, isEnabled: true, isCore: false },
     { moduleKey: 'MY_REQUESTS', name: 'QA requests', path: '/my-requests', icon: 'file', groupKey: 'WORKSPACE', sortOrder: 2, isEnabled: true, isCore: false },

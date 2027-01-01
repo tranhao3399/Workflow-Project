@@ -30,7 +30,7 @@
   white-space: normal;
 }
 
-.request-monitoring-table > tbody > tr > td:nth-child(3) {
+.data-table > tbody > tr > td.data-table-requester {
   padding-inline-end: 8px;
 }
 
@@ -98,7 +98,7 @@
   overflow-wrap: anywhere;
 }
 
-.request-monitoring-requester > :is(strong, small) {
+.data-table-requester > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
