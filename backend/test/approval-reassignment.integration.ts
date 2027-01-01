@@ -9,6 +9,7 @@ import { User, UserSchema } from '../src/users/schemas/user.schema.js';
 import { Role, RoleSchema } from '../src/roles/schemas/role.schema.js';
 import { Employee, EmployeeSchema } from '../src/employees/schemas/employee.schema.js';
 import { Department, DepartmentSchema } from '../src/departments/schemas/department.schema.js';
+import { DepartmentPosition, DepartmentPositionSchema } from '../src/departments/schemas/department-position.schema.js';
 import { Position, PositionSchema } from '../src/positions/schemas/position.schema.js';
 import { Request, RequestSchema } from '../src/requests/schemas/request.schema.js';
 import { ApprovalTask, ApprovalTaskSchema } from '../src/approvals/schemas/approval-task.schema.js';
@@ -35,12 +36,13 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     const employees = connection.model(Employee.name, EmployeeSchema);
     const roles = connection.model(Role.name, RoleSchema);
     const departments = connection.model(Department.name, DepartmentSchema);
+    const departmentPositions = connection.model(DepartmentPosition.name, DepartmentPositionSchema);
     const positions = connection.model(Position.name, PositionSchema);
     const tasks = connection.model<ApprovalTask>(ApprovalTask.name, ApprovalTaskSchema);
     const requests = connection.model<Request>(Request.name, RequestSchema);
     const histories = connection.model<ApprovalHistory>(ApprovalHistory.name, ApprovalHistorySchema);
     await Promise.all([users.init(), employees.init(), roles.init(), departments.init(), positions.init(), tasks.init(), requests.init()]);
-    resolver = new AssigneeResolverService(users, employees, roles, departments, positions);
+    resolver = new AssigneeResolverService(users, employees, roles, departments, positions, departmentPositions);
     const runtime = Object.create(WorkflowRuntimeService.prototype) as WorkflowRuntimeService;
     policy = new ApprovalReassignmentPolicy(resolver, runtime, new OrganizationScopeService(users, roles, employees, departments), tasks, users, employees, departments);
     afterCommit = vi.fn().mockResolvedValue(undefined);
@@ -48,7 +50,7 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
   });
   beforeEach(async () => {
     afterCommit.mockClear();
-    for (const name of ['User', 'Employee', 'Role', 'Department', 'Position', 'Request', 'ApprovalTask', 'ApprovalHistory']) await connection.model(name).deleteMany({});
+    for (const name of ['User', 'Employee', 'Role', 'Department', 'DepartmentPosition', 'Position', 'Request', 'ApprovalTask', 'ApprovalHistory']) await connection.model(name).deleteMany({});
     await connection.model(Role.name).collection.insertMany([
       { _id: ids.role, key: 'CUSTOM_APPROVER', name: 'Custom', isActive: true, permissionKeys: ['APPROVALS.HANDLE'] },
       { _id: ids.otherRole, key: 'NO_HANDLE', name: 'Other', isActive: true, permissionKeys: [] },
@@ -130,6 +132,20 @@ describe('BPMN-derived reassignment authority against MongoDB', () => {
     await configure(rule('ROLE', { roleIds: [ids.role] }));
     expect(await candidates()).toContain(ids.rolePeer.toString());
     expect(await candidates()).not.toContain(ids.unrelated.toString());
+  });
+
+  it('applies the fixed department to candidate discovery and reassign rejects a candidate after the binding changes', async () => {
+    const bindings = connection.model<DepartmentPosition>(DepartmentPosition.name);
+    await bindings.create({ departmentId: ids.otherDepartment, positionId: ids.otherPosition });
+    await configure(rule('POSITION_IN_DEPARTMENT', { departmentId: ids.otherDepartment, positionIds: [ids.otherPosition] }));
+    expect(await candidates()).toEqual([ids.unrelated.toString()]);
+    expect(await service.listReassignCandidates(ids.actor.toString(), ids.task.toString(), ['APPROVALS.HANDLE']))
+      .toEqual([expect.objectContaining({ userId: ids.unrelated.toString() })]);
+    await bindings.deleteOne({ departmentId: ids.otherDepartment, positionId: ids.otherPosition });
+    const ctx = { user: { id: ids.actor.toString() } } as RequestWithContext;
+    await expect(service.reassign(ctx, ids.actor.toString(), ids.task.toString(), ids.unrelated.toString(), 'Chuyển giao', ['APPROVALS.HANDLE']))
+      .rejects.toMatchObject({ response: { code: 'ASSIGNEE_OUTSIDE_REASSIGNMENT_AUTHORITY' } });
+    expect(await connection.model<ApprovalTask>(ApprovalTask.name).countDocuments({ status: 'PENDING' })).toBe(1);
   });
 
   it('reserves future people only on reachable branches using typed gateway conditions from the frozen request version', async () => {

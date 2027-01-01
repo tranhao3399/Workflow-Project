@@ -181,7 +181,7 @@ export class AuditLogService {
           occurredAt: 1, action: 1, description: 1, resource: 1, outcome: 1, changes: 1,
           'actor.userId': 1, 'actor.fullName': 1, 'actor.employeeCode': 1, 'actor.email': 1, 'actor.kind': 1,
           'metadata.changedDefinition': 1, 'metadata.changedSettings': 1,
-          'metadata.changedGraph': 1, 'metadata.changedDescription': 1,
+          'metadata.changedGraph': 1, 'metadata.changedLayout': 1, 'metadata.changedDescription': 1,
           'metadata.changedFormDefinition': 1,
             'metadata.source': 1,
         })

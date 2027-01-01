@@ -451,10 +451,11 @@ function models(connection) {
   }));
   const workflow = connection.model('MigrationWorkflowDefinition', WorkflowDefinitionSchema);
   const [requests, roles, positions, users, departments, employees] = ['requests', 'roles', 'positions', 'users', 'departments', 'employees'].map(model);
+  const departmentPositions = model('department_positions');
   const definitions = new WorkflowDefinitionsService(workflow, model('form_definitions'), requests,
     roles, positions, users, departments, employees,
-    compiler, undefined, connection, model('department_positions'));
-  const assignees = new AssigneeResolverService(users, employees, roles, departments, positions);
+    compiler, undefined, connection, departmentPositions);
+  const assignees = new AssigneeResolverService(users, employees, roles, departments, positions, departmentPositions);
   const actors = new RequestActorContextService(users, employees, departments, positions, requests);
   const runtime = new WorkflowRuntimeService(undefined, undefined, assignees, undefined, undefined, undefined);
   return { workflow, definitions, assignees, actors, runtime };

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../services/api-client'
 import { getDefinitionActivity, type DefinitionActivity, type DefinitionResourceType } from '../services/definition-activity.service'
-import { formatAuditSentence } from '../utils/audit-display'
+import { auditPerformerLabel, formatAuditSentence } from '../utils/audit-display'
 import { definitionHistoryPresentation } from '../utils/definition-change-display'
 import { formatDateTime } from '../utils/formatters'
 import { SurfaceCard } from './ui/SurfaceCard'
@@ -84,10 +84,14 @@ function DefinitionHistoryEntry({ log, resourceName, currentUserId }: {
   currentUserId?: string
 }) {
   const [expanded, setExpanded] = useState(false)
-  const { rows, summary, inlineChange } = definitionHistoryPresentation(log)
+  const { rows, summary, inlineChange, layoutOnly } = definitionHistoryPresentation(log)
+  const sentenceInput = { action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName }
+  const sentence = layoutOnly
+    ? [auditPerformerLabel(sentenceInput), 'Đã điều chỉnh bố cục sơ đồ quy trình'].filter(Boolean).join(' · ')
+    : formatAuditSentence(sentenceInput)
   return <article className="activity-log-row">
     <div className="definition-history-content">
-      <strong>{formatAuditSentence({ action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName })}</strong>
+      <strong>{sentence}</strong>
       {(inlineChange || summary) && <p className="definition-history-summary">Thay đổi: {inlineChange || summary}</p>}
       {!inlineChange && rows.length > 0 && <details className="definition-history-details" onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary>{expanded ? 'Thu gọn chi tiết' : `Xem chi tiết (${rows.length} thay đổi)`}</summary>

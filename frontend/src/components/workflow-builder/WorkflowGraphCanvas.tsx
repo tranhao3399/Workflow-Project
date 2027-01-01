@@ -4,6 +4,7 @@ import NavigatedViewer from 'bpmn-js/lib/NavigatedViewer'
 import 'bpmn-js/dist/assets/diagram-js.css'
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn.css'
 import type { WorkflowAssigneeRule, WorkflowGraphValidationError } from '../../types/workflow'
+import { assigneeRuleTypes } from '../../types/workflow'
 import {
   normalizeBpmnStepKey,
   selectionKindTitle,
@@ -1037,20 +1038,7 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
     allowReassign: booleanAttributeWithDefault(metadata, 'allowReassign', true),
     allowRevision: booleanAttributeWithDefault(metadata, 'allowRevision', true),
     assigneeRule: {
-      type: oneOf(textAttribute(metadata, 'assigneeRuleType'), [
-        'REQUESTER_DIRECT_MANAGER',
-        'REQUESTER_WORK_UNIT_MANAGER',
-        'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
-        'REQUESTER_PARENT_WORK_UNIT_MANAGER',
-        'REQUESTER_DEPARTMENT_MANAGER',
-        'REQUESTER_PARENT_DEPARTMENT_MANAGER',
-        'COMPANY_MANAGER',
-        'ROLE',
-        'ROLE_IN_REQUESTER_DEPARTMENT',
-        'POSITION',
-        'POSITION_IN_REQUESTER_DEPARTMENT',
-        'SPECIFIC_USER',
-      ], 'REQUESTER_DIRECT_MANAGER'),
+      type: oneOf(textAttribute(metadata, 'assigneeRuleType'), assigneeRuleTypes, 'REQUESTER_DIRECT_MANAGER'),
       roleIds: listAttribute(metadata, 'roleIds'),
       positionIds: listAttribute(metadata, 'positionIds'),
       userIds: listAttribute(metadata, 'userIds'),
@@ -1074,20 +1062,7 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
     actionType: oneOf(textAttribute(metadata, 'actionType'), ['BALANCE_DEDUCT', 'SEND_NOTIFICATION'], 'SEND_NOTIFICATION'),
     actionFieldKey: textAttribute(metadata, 'fieldKey'),
     actionAssigneeRule: {
-      type: oneOf(textAttribute(metadata, 'assigneeRuleType'), [
-        'REQUESTER_DIRECT_MANAGER',
-        'REQUESTER_WORK_UNIT_MANAGER',
-        'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
-        'REQUESTER_PARENT_WORK_UNIT_MANAGER',
-        'REQUESTER_DEPARTMENT_MANAGER',
-        'REQUESTER_PARENT_DEPARTMENT_MANAGER',
-        'COMPANY_MANAGER',
-        'ROLE',
-        'ROLE_IN_REQUESTER_DEPARTMENT',
-        'POSITION_IN_REQUESTER_DEPARTMENT',
-        'POSITION_IN_DEPARTMENT',
-        'SPECIFIC_USER',
-      ], 'REQUESTER_DIRECT_MANAGER'),
+      type: oneOf(textAttribute(metadata, 'assigneeRuleType'), assigneeRuleTypes, 'REQUESTER_DIRECT_MANAGER'),
       roleIds: listAttribute(metadata, 'roleIds'),
       positionIds: listAttribute(metadata, 'positionIds'),
       userIds: listAttribute(metadata, 'userIds'),

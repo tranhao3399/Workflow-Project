@@ -47,11 +47,13 @@ export class WorkflowUiPositionDto {
 }
 
 export class WorkflowAssigneeRuleDto {
-  @ApiProperty({ enum: assigneeRuleTypes }) @IsIn(assigneeRuleTypes) type: AssigneeRuleType;
+  @ApiProperty({ enum: assigneeRuleTypes, description: 'POSITION: toàn công ty. POSITION_IN_REQUESTER_DEPARTMENT: phòng ban người gửi. POSITION_IN_DEPARTMENT: phòng ban cụ thể.' })
+  @IsIn(assigneeRuleTypes) type: AssigneeRuleType;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayUnique() @IsMongoId({ each: true }) roleIds?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayUnique() @IsMongoId({ each: true }) positionIds?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayUnique() @IsMongoId({ each: true }) userIds?: string[];
-  @ApiPropertyOptional() @IsOptional() @IsMongoId() departmentId?: string;
+  @ApiPropertyOptional({ description: 'Bắt buộc cho POSITION_IN_DEPARTMENT, áp dụng cho cả phê duyệt và thông báo.' })
+  @IsOptional() @IsMongoId() departmentId?: string;
   @ApiProperty({ default: false }) @IsBoolean() includeInactive: boolean;
 }
 

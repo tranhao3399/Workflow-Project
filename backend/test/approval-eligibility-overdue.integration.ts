@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApprovalTask, ApprovalTaskSchema } from '../src/approvals/schemas/approval-task.schema.js';
 import { findApproverEligibleUserIds } from '../src/common/authorization/approver-eligibility.helper.js';
 import { Department, DepartmentSchema } from '../src/departments/schemas/department.schema.js';
+import { DepartmentPosition, DepartmentPositionSchema } from '../src/departments/schemas/department-position.schema.js';
 import { Employee, EmployeeSchema } from '../src/employees/schemas/employee.schema.js';
 import { FormDefinition, FormDefinitionSchema } from '../src/form-definitions/schemas/form-definition.schema.js';
 import { FormGroup, FormGroupSchema } from '../src/form-definitions/schemas/form-group.schema.js';
@@ -64,6 +65,7 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
     const groups = connection.model(FormGroup.name, FormGroupSchema);
     const workflows = connection.model(WorkflowDefinition.name, WorkflowDefinitionSchema);
     const departments = connection.model(Department.name, DepartmentSchema);
+    const departmentPositions = connection.model(DepartmentPosition.name, DepartmentPositionSchema);
     const positions = connection.model(Position.name, PositionSchema);
     await Promise.all([users.init(), employees.init(), roles.init(), tasks.init(), requests.init()]);
     await roles.create({ _id: roleId, key: 'CUSTOM_APPROVER', name: 'Custom approver', nameNormalized: 'custom approver', isActive: true, permissionKeys: ['APPROVALS.HANDLE'] });
@@ -105,7 +107,7 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
     definitions = new WorkflowDefinitionsService(
       workflows, forms, requests, roles, positions, users, departments, employees, {} as never, { record: vi.fn() } as never,
     );
-    resolver = new AssigneeResolverService(users, employees, roles, departments, positions);
+    resolver = new AssigneeResolverService(users, employees, roles, departments, positions, departmentPositions);
   });
 
   afterAll(async () => {

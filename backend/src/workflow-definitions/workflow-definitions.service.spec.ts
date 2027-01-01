@@ -32,6 +32,7 @@ function createService() {
   };
   const bpmnCompiler = {
     compile: vi.fn(),
+    hasLayoutChange: vi.fn().mockReturnValue(false),
     compileOrThrow: vi.fn().mockReturnValue({
       startStepKey: 'APPROVAL_1',
       steps: [{ stepKey: 'END_APPROVED', name: 'Đã duyệt', type: 'END', endResult: 'APPROVED' }],

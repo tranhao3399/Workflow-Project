@@ -419,7 +419,7 @@ export function FormFieldProperties({
             return (
               <div className="form-builder-rule-grid">
                 <PropertyField
-                  label="Dung lượng tối đa (MB)"
+                  label="Dung lượng tối đa"
                   error={maxFileSizeError}
                   hideErrorMessage
                 >

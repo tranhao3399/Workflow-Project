@@ -156,4 +156,61 @@ describe('Form and Workflow history presentation', () => {
     expect(definitionHistoryPresentation(legacy).rows).toEqual(definitionChangeDisplay(legacy).rows)
     expect(definitionHistoryPresentation({}).rows).toEqual([])
   })
+
+  const workflowUpdate = { resource: { type: 'WORKFLOW_DEFINITION' }, action: 'WORKFLOW.UPDATED' }
+  const step = { stepKey: 'approval', name: 'Duyệt', type: 'APPROVAL', uiPosition: { x: 100, y: 200 }, dueInHours: 24 }
+
+  it.each([
+    { before: { steps: [step] }, after: { steps: [{ ...step, uiPosition: { x: 120, y: 250 } }] } },
+    { before: { steps: [step] }, after: { steps: [{ ...step, uiSize: { width: 120, height: 60 } }] } },
+    { before: { steps: [step], waypoints: [[10, 20]] }, after: { steps: [step], waypoints: [[30, 40]] } },
+    // The current API keeps compiled steps, not the BPMN waypoints.
+    { before: { steps: [step], startStepKey: 'approval' }, after: { steps: [step], startStepKey: 'approval' } },
+  ])('summarizes a layout-only workflow update without detail rows (%#)', (changes) => {
+    expect(definitionHistoryPresentation({ ...workflowUpdate, changes, metadata: { changedGraph: true } }))
+      .toMatchObject({ layoutOnly: true, rows: [], summary: '' })
+  })
+
+  it('shows one business change in a table when the same update moves a node', () => {
+    const changes = { before: { steps: [step] }, after: { steps: [{ ...step, uiPosition: { x: 300, y: 200 }, dueInHours: 48 }] } }
+    const layout = definitionHistoryPresentation({ ...workflowUpdate, changes })
+    expect(layout).toMatchObject({ rows: [expect.objectContaining({ before: '24', after: '48' })] })
+    expect(layout.inlineChange).toBeUndefined()
+    expect(layout.layoutOnly).toBeUndefined()
+    expect(definitionChangeDisplay({ changes }).rows).toHaveLength(2)
+  })
+
+  it('retains changes to routing, assignee references, gateway values and automatic actions', () => {
+    const approval = { ...step, onApproveStepKey: 'gateway', assigneeRule: { type: 'POSITION', userIds: ['old-user'], positionIds: ['old-position'], departmentId: 'old-department' } }
+    const gateway = { stepKey: 'gateway', type: 'CONDITION', condition: { fieldKey: 'x', operator: 'GREATER_THAN', value: 100 }, onTrueStepKey: 'notify' }
+    const action = { stepKey: 'notify', type: 'ACTION', actionConfig: { actionType: 'SEND_NOTIFICATION', notificationTitle: 'Thông báo cũ' } }
+    const changes = {
+      before: { steps: [approval, gateway, action] },
+      after: { steps: [
+        { ...approval, uiPosition: { x: 300, y: 200 }, onApproveStepKey: 'notify', assigneeRule: { ...approval.assigneeRule, userIds: ['new-user'], positionIds: ['new-position'], departmentId: 'new-department' } },
+        { ...gateway, condition: { ...gateway.condition, value: 200 } },
+        { ...action, actionConfig: { ...action.actionConfig, notificationTitle: 'Thông báo mới' } },
+      ] },
+    }
+    const snapshot = JSON.stringify(changes)
+    const result = definitionHistoryPresentation({ ...workflowUpdate, changes, metadata: { changedGraph: true } })
+    expect(result.rows.map(row => row.after)).toEqual(['notify', 'new-user', 'new-position', 'new-department', '200', 'Thông báo mới'])
+    expect(JSON.stringify(changes)).toBe(snapshot)
+  })
+
+  it('retains the generic legacy graph change when it lacks before and after step details', () => {
+    const result = definitionHistoryPresentation({ ...workflowUpdate, metadata: { changedGraph: true } })
+    expect(result.rows).toHaveLength(1)
+    expect(result.layoutOnly).toBeUndefined()
+  })
+
+  it('does not label a workflow metadata edit or package activity as a layout change', () => {
+    const nameChanges = { before: { name: 'Cũ', steps: [step] }, after: { name: 'Mới', steps: [step] } }
+    const renamed = definitionHistoryPresentation({ ...workflowUpdate, changes: nameChanges, metadata: { changedGraph: true } })
+    expect(renamed.inlineChange).toBe('Tên: Cũ → Mới')
+    expect(renamed.layoutOnly).toBeUndefined()
+    const packageActivity = { resource: { type: 'DEFINITION_PACKAGE' }, action: 'DEFINITION_PACKAGE.PUBLISHED' }
+    const before = { steps: [step] }
+    expect(definitionHistoryPresentation({ ...packageActivity, changes: { before, after: before }, metadata: { changedGraph: true } }).layoutOnly).toBeUndefined()
+  })
 })

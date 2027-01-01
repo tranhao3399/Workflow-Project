@@ -511,7 +511,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       </section>
     )}
 
-    <SurfaceCard className="form-builder-info-card workflow-builder-info-card" inert={isSaving} aria-busy={isSaving}>
+    <SurfaceCard className="form-builder-info-card workflow-builder-info-card form-builder-top-card" inert={isSaving} aria-busy={isSaving}>
       <div className={`form-builder-top-header form-builder-info-heading${isInfoCollapsed ? ' is-collapsed' : ''}`}>
         <div className="form-builder-info-title"><h2>Thông tin quy trình</h2></div>
         <button className="form-builder-info-toggle" type="button" aria-expanded={!isInfoCollapsed} aria-controls="workflow-builder-general-information" onClick={() => setIsInfoCollapsed((current) => !current)}>
@@ -563,7 +563,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       </div>}
     </SurfaceCard>
 
-    <SurfaceCard className="workflow-builder-editor-card" inert={isSaving} aria-busy={isSaving}>
+    <SurfaceCard className="workflow-builder-editor-card form-builder-top-card" inert={isSaving} aria-busy={isSaving}>
       <div className="form-builder-editor-toolbar"><strong>Sơ đồ BPMN</strong>{bpmnIssues.length > 0 && <span>{`${bpmnIssues.length} lỗi cần xử lý`}</span>}</div>
       <div className="workflow-builder-editor-layout is-bpmn">
         <main className="workflow-builder-canvas-pane"><WorkflowGraphCanvas

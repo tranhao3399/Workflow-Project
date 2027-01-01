@@ -25,7 +25,7 @@ const workflow: WorkflowDefinition = {
   formDefinitionId: formId, status: 'DRAFT', bpmnXml: defaultWorkflowBpmnXml,
   startStepKey: 'START', steps: [], createdBy: 'viewer', createdAt: timestamp, updatedAt: timestamp,
 }
-let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' | 'complex' | 'mixed' = 'ok'
+let mode: 'ok' | 'error' | 'forbidden' | 'empty' | 'deferred' | 'complex' | 'mixed' | 'layout' = 'ok'
 const longDescription = 'Nội dung mô tả dài cần hiển thị đầy đủ. '.repeat(12) + '\n' + 'Chuỗikhôngcókhoảngtrắng'.repeat(30)
 const quantity = { key: 'quantity', label: 'Số lượng', type: 'NUMBER', order: 0 }
 const tableField = { key: 'items', label: 'Bảng chi tiết', type: 'TABLE', order: 0, tableConfig: { columns: [{ key: 'name', label: 'Nội dung', type: 'TEXT' }] } }
@@ -46,6 +46,14 @@ const mixedWorkflowChanges = [
   { before: { steps: [gateway] }, after: { steps: [{ ...gateway, condition: { ...gateway.condition, value: 200 } }] } },
   { before: { description: 'Mô tả cũ' }, after: { description: longDescription } },
   { before: { steps: [gateway] }, after: { steps: [{ ...gateway, onTrueStepKey: 'other-step' }] } },
+]
+const positionedStep = { ...approvalStep, uiPosition: { x: 100, y: 200 } }
+const movedStep = { ...positionedStep, uiPosition: { x: 150, y: 240 } }
+const workflowLayoutChanges = [
+  { before: { steps: [positionedStep] }, after: { steps: [movedStep] } },
+  { before: { steps: [positionedStep] }, after: { steps: [positionedStep] } },
+  { before: { steps: [positionedStep] }, after: { steps: [{ ...movedStep, dueInHours: 48 }] } },
+  undefined,
 ]
 let release: (() => void) | undefined
 const queries: URL[] = []
@@ -71,7 +79,10 @@ window.fetch = async (input) => {
     const date = { key: 'date', label: 'Ngày đề xuất', type: 'DATE', order: 20 }
     const priority = { key: 'priority', label: 'Mức độ ưu tiên', type: 'SELECT', order: 30 }
     const items = { key: 'items', label: 'Danh sách hạng mục', type: 'TABLE', order: 40, tableConfig: { columns } }
-    const displayedRecords = mode === 'mixed' ? records.map((entry, index) => ({
+    const displayedRecords = mode === 'layout' ? records.slice(0, workflowLayoutChanges.length).map((entry, index) => ({
+      ...entry, action: 'WORKFLOW.UPDATED', resource: { type: 'WORKFLOW_DEFINITION', name },
+      changes: workflowLayoutChanges[index], metadata: { changedGraph: true },
+    })) : mode === 'mixed' ? records.map((entry, index) => ({
       ...entry, action: `${isForm ? 'FORM' : 'WORKFLOW'}.UPDATED`, resource: { type: isForm ? 'FORM_DEFINITION' : 'WORKFLOW_DEFINITION', name },
       changes: (isForm ? mixedFormChanges : mixedWorkflowChanges)[index], metadata: {},
     })) : mode === 'complex' ? records.map((entry, index) => index === 0 ? {
@@ -82,7 +93,7 @@ window.fetch = async (input) => {
       },
     } : entry) : records
     const page = Number(url.searchParams.get('page'))
-    const payload = { data: displayedRecords.slice((page - 1) * 5, page * 5), pagination: { page, limit: 5, total: records.length, totalPages: Math.ceil(records.length / 5) } }
+    const payload = { data: displayedRecords.slice((page - 1) * 5, page * 5), pagination: { page, limit: 5, total: displayedRecords.length, totalPages: Math.ceil(displayedRecords.length / 5) } }
     if (mode === 'deferred' && isForm) return new Promise<Response>((resolve) => { release = () => resolve(response(payload)) })
     return response(payload)
   }
@@ -209,6 +220,20 @@ async function run() {
   assert(!disclosure.open && largeEntry.getBoundingClientRect().height < 200, 'Collapse restores the compact history row')
   await checkMixedHistory('FORM_DEFINITION')
   await checkMixedHistory('WORKFLOW_DEFINITION')
+  mode = 'layout'
+  await act(async () => root.render(history('workflow-layout', 'WORKFLOW_DEFINITION')))
+  await settle()
+  const [moved, redrawn, mixed, legacy] = document.querySelectorAll('.activity-log-row')
+  for (const row of [moved, redrawn]) {
+    assert(row?.querySelector('strong')?.textContent === 'Nguyễn Minh Anh (EMP0024) · Đã điều chỉnh bố cục sơ đồ quy trình', 'Summarize layout edits on one line with the recorded performer')
+    assert(row.querySelector('time') && !row.querySelector('p, details'), 'Preserve the timestamp without a redundant summary or disclosure')
+  }
+  const mixedDetails = mixed?.querySelector<HTMLDetailsElement>('details')
+  assert(mixedDetails?.querySelector('summary')?.textContent === 'Xem chi tiết (1 thay đổi)', 'Count only the business change in a mixed layout update')
+  await act(async () => mixedDetails!.querySelector('summary')!.click())
+  const mixedCells = [...mixedDetails!.querySelectorAll('tbody td')].map(cell => cell.textContent)
+  assert(mixedCells.length === 3 && mixedCells[1] === '24' && mixedCells[2] === '48', 'Preserve before and after SLA values without layout rows')
+  assert(legacy?.querySelector('details') && !legacy.textContent?.includes('Đã điều chỉnh bố cục'), 'Keep old graph edits with missing snapshots distinguishable')
   mode = 'ok'
 
   await act(async () => root.render(formEditor()))

@@ -1,5 +1,6 @@
 import { auditBusinessLabels, auditFieldValue, auditValue, type AuditChangesDisplay } from './audit-display'
 import { workflowStatusLabel } from './workflow-status'
+import { isPositionScope, positionScopeLabels } from '../types/workflow'
 
 export interface DefinitionChangeRow {
   id: string
@@ -45,12 +46,20 @@ const part = (path: string) => path.split('.').at(-1) ?? ''
 const join = (path: string, key: string | number) => path ? `${path}.${key}` : String(key)
 const title = (item: Record<string, unknown>, key: string) => String(item.label || item.name || item[key])
 
-export function definitionChangeDisplay(input: { changes?: AuditChangesDisplay; metadata?: Record<string, unknown> }): { rows: DefinitionChangeRow[]; summary: string } {
+type DefinitionChangeInput = { changes?: AuditChangesDisplay; metadata?: Record<string, unknown> }
+
+const workflowLayoutPaths = /^(?:(?:steps|nodes)\.\d+\.)?(?:uiPosition|uiSize|bounds|x|y|width|height|waypoints?)(?:\.|$)/
+
+function compareDefinitionChanges(input: DefinitionChangeInput, hideWorkflowLayout = false) {
   const changes = input.changes
   const rows: DefinitionChangeRow[] = []
+  let layoutChanged = false
   function display(path: string, side: 'before' | 'after', value: unknown): string {
     if (value === undefined || value === null || value === '') return '—'
     const key = part(path)
+    if (path.endsWith('.assigneeRule.type') && typeof value === 'string' && isPositionScope(value)) {
+      return positionScopeLabels[value]
+    }
     if (key === 'type' && typeof value === 'string') return typeLabels[value] ?? value
     if (key === 'source' && typeof value === 'string') return sourceLabels[value] ?? value
     if (key === 'status' && ['DRAFT', 'PUBLISHED', 'INACTIVE', 'ARCHIVED'].includes(String(value))) return workflowStatusLabel(value as 'DRAFT' | 'PUBLISHED' | 'INACTIVE' | 'ARCHIVED')
@@ -68,6 +77,10 @@ export function definitionChangeDisplay(input: { changes?: AuditChangesDisplay; 
   }
   function visit(before: unknown, after: unknown, beforePath: string, afterPath: string, labels: string[]) {
     if (equal(before, after)) return
+    if (hideWorkflowLayout && workflowLayoutPaths.test(afterPath)) {
+      layoutChanged = true
+      return
+    }
     const name = part(afterPath || beforePath)
     if (Array.isArray(before) || Array.isArray(after)) {
       const left = Array.isArray(before) ? before : [], right = Array.isArray(after) ? after : []
@@ -113,7 +126,10 @@ export function definitionChangeDisplay(input: { changes?: AuditChangesDisplay; 
       }
       return
     }
-    add(afterPath, labels.join(' / '), display(beforePath, 'before', before), display(afterPath, 'after', after))
+    const bothPositionScopes = afterPath.endsWith('.assigneeRule.type') && typeof before === 'string' && typeof after === 'string'
+      && isPositionScope(before) && isPositionScope(after)
+    const label = bothPositionScopes ? [...labels.slice(0, -1), 'Phạm vi phòng ban'] : labels
+    add(afterPath, label.join(' / '), display(beforePath, 'before', before), display(afterPath, 'after', after))
   }
   const before = changes?.before ?? {}, after = changes?.after ?? {}
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -140,16 +156,32 @@ export function definitionChangeDisplay(input: { changes?: AuditChangesDisplay; 
       summary.splice(summary.length - 1, 1, 'Cấu trúc biểu mẫu: Đã cập nhật')
     }
   }
-  return { rows, summary: summary.join(' · ') }
+  return { rows, summary: summary.join(' · '), layoutChanged }
 }
 
-/** Presentation for the Form/Workflow history only; audit comparison rows stay intact. */
-export function definitionHistoryPresentation(input: { changes?: AuditChangesDisplay; metadata?: Record<string, unknown> }): {
+export function definitionChangeDisplay(input: DefinitionChangeInput): { rows: DefinitionChangeRow[]; summary: string } {
+  const { rows, summary } = compareDefinitionChanges(input)
+  return { rows, summary }
+}
+
+export function definitionHistoryPresentation(input: DefinitionChangeInput & { resource?: { type: string }; action?: string }): {
   rows: DefinitionChangeRow[]
   summary: string
   inlineChange?: string
+  layoutOnly?: boolean
 } {
-  const display = definitionChangeDisplay(input)
+  const isWorkflow = input.resource?.type === 'WORKFLOW_DEFINITION'
+  const { rows, summary, layoutChanged: hasLayoutRows } = compareDefinitionChanges(input, isWorkflow)
+  const layoutChanged = hasLayoutRows || (isWorkflow && input.metadata?.changedLayout === true)
+  const display = { rows, summary }
+  // Waypoint, size and start-node edits are absent from the compiled step snapshots.
+  // Only use the graph flag when both snapshots exist and contain no business changes.
+  const hasGraphSnapshots = isWorkflow && input.action === 'WORKFLOW.UPDATED'
+    && input.metadata?.changedGraph === true
+    && input.metadata.changedLayout === undefined
+    && Array.isArray(input.changes?.before?.steps) && Array.isArray(input.changes?.after?.steps)
+  if (!rows.length && (layoutChanged || hasGraphSnapshots)) return { ...display, layoutOnly: true }
+  if (layoutChanged) return display
   if (display.rows.length !== 1) return display
   const [row] = display.rows
   if ([row.label, row.before, row.after].some(value => value.length > 120 || /[\r\n]/.test(value))) return display

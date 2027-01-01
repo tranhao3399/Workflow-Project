@@ -6,6 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Model, Types } from 'mongoose';
 import { Department } from '../departments/schemas/department.schema.js';
+import { DepartmentPosition } from '../departments/schemas/department-position.schema.js';
 import { OrganizationUnitType } from '../departments/enums/organization-unit-type.enum.js';
 import {
   Employee,
@@ -22,6 +23,9 @@ import type {
 } from './workflow-runtime.types.js';
 
 const MAX_ORGANIZATION_HOPS = 100;
+type AssigneeRequest = Pick<Request, 'requesterUserId'> & {
+  requesterSnapshot: Omit<Request['requesterSnapshot'], 'departmentId'> & { departmentId?: Types.ObjectId };
+};
 
 @Injectable()
 export class AssigneeResolverService {
@@ -32,10 +36,11 @@ export class AssigneeResolverService {
     @InjectModel(Department.name)
     private readonly departments: Model<Department>,
     @InjectModel(Position.name) private readonly positions: Model<Position>,
+    @InjectModel(DepartmentPosition.name) private readonly departmentPositions: Model<DepartmentPosition>,
   ) {}
 
   async resolve(
-    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session: ClientSession,
     options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
@@ -72,7 +77,7 @@ export class AssigneeResolverService {
 
   /** Resolve eligibility without assignment locks, tasks, history or notifications. */
   async resolveCandidates(
-    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
   ): Promise<ResolvedAssignee[]> {
@@ -84,7 +89,7 @@ export class AssigneeResolverService {
   }
 
   private async eligibleAssignees(
-    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
     options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
@@ -164,13 +169,11 @@ export class AssigneeResolverService {
   }
 
   async resolveNotificationRecipients(
-    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
   ): Promise<ResolvedAssignee[]> {
-    const initialUsers = rule.type === 'POSITION_IN_DEPARTMENT'
-      ? await this.resolveDepartmentNotificationUsers(rule, session)
-      : await this.resolveRuleUsers(request, rule, session);
+    const initialUsers = await this.resolveRuleUsers(request, rule, session);
     const uniqueUsers = new Map(
       initialUsers.map((user) => [user._id.toString(), user]),
     );
@@ -203,22 +206,36 @@ export class AssigneeResolverService {
     );
   }
 
-  private async resolveDepartmentNotificationUsers(rule: RuntimeAssigneeRule, session?: ClientSession): Promise<UserDocument[]> {
-    if (!rule.departmentId || !rule.positionIds?.length) return [];
-    const department = await this.departments.exists({ _id: rule.departmentId, isActive: true }).session(session ?? null).exec();
-    if (!department) return [];
-    const positionIds = await this.activeRulePositionIds(rule.positionIds, session);
+  private async resolvePositionUsers(rule: RuntimeAssigneeRule, requesterDepartmentId?: Types.ObjectId, session?: ClientSession): Promise<UserDocument[]> {
+    const fixedDepartment = rule.type === 'POSITION_IN_DEPARTMENT';
+    const departmentId = fixedDepartment ? rule.departmentId : requesterDepartmentId;
+    if (rule.type !== 'POSITION' && !departmentId) return [];
+    if (rule.type !== 'POSITION_IN_DEPARTMENT' && rule.departmentId) return [];
+
+    let positionIds = await this.activeRulePositionIds(rule.positionIds, session);
     if (!positionIds.length) return [];
-    const employeeIds = await this.activeEmployeeIds(
-      { departmentId: rule.departmentId, positionId: { $in: positionIds } },
-      session,
-    );
-    if (!employeeIds.length) return [];
-    return this.users.find({ employeeId: { $in: employeeIds }, isActive: true }).session(session ?? null).exec();
+    const departments = await this.departments.find({
+      isActive: true, ...(rule.type !== 'POSITION' ? { _id: departmentId } : {}),
+    }).select({ _id: 1 }).session(session ?? null).exec();
+    if (!departments.length) return [];
+
+    if (fixedDepartment) {
+      const bindings = await this.departmentPositions.find({
+        departmentId, positionId: { $in: positionIds },
+      }).select({ positionId: 1 }).session(session ?? null).exec();
+      positionIds = bindings.map((binding) => binding.positionId);
+      if (!positionIds.length) return [];
+    }
+
+    const employeeIds = await this.activeEmployeeIds({
+      departmentId: { $in: departments.map((department) => department._id) },
+      positionId: { $in: positionIds },
+    }, session);
+    return this.usersForEmployeeIds(employeeIds, session);
   }
 
   private async resolveRuleUsers(
-    request: Pick<Request, 'requesterUserId' | 'requesterSnapshot'>,
+    request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
   ): Promise<UserDocument[]> {
@@ -351,23 +368,9 @@ export class AssigneeResolverService {
           .exec();
       }
       case 'POSITION':
-      case 'POSITION_IN_REQUESTER_DEPARTMENT': {
-        const positionIds = await this.activeRulePositionIds(
-          rule.positionIds,
-          session,
-        );
-        if (!positionIds.length) return [];
-        const departmentId = request.requesterSnapshot.departmentId;
-        if (rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && !departmentId) return [];
-        const employeeIds = await this.activeEmployeeIds(
-          {
-            ...(rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && { departmentId }),
-            positionId: { $in: positionIds },
-          },
-          session,
-        );
-        return this.usersForEmployeeIds(employeeIds, session);
-      }
+      case 'POSITION_IN_REQUESTER_DEPARTMENT':
+      case 'POSITION_IN_DEPARTMENT':
+        return this.resolvePositionUsers(rule, requesterDepartmentId, session);
       case 'SPECIFIC_USER':
         if (!rule.userIds?.length) return [];
         return this.users

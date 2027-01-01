@@ -520,6 +520,104 @@ describe('Workflow business integration', () => {
     expect(await resolve('POSITION')).toEqual([]);
   });
 
+  it.each(['POSITION', 'POSITION_IN_REQUESTER_DEPARTMENT', 'POSITION_IN_DEPARTMENT'] as const)(
+    'publishes both task kinds with %s, assigns eligible approvers and sends one notice per current recipient',
+    async (type) => {
+      const fixture = await seedPublishedFixture();
+      const employees = model<Employee>(Employee.name);
+      const users = model<User>(User.name);
+      const departments = model<Department>(Department.name);
+      const manager = await employees.findById(fixture.approver.employeeId).orFail();
+      const requester = await employees.findById(fixture.requester.employeeId).orFail();
+      const external = await departments.create({ code: 'EXTERNAL', name: 'External', nameNormalized: 'external', isActive: true });
+      const closed = await departments.create({ code: 'CLOSED', name: 'Closed', nameNormalized: 'closed', isActive: false });
+      const otherPosition = await model<Position>(Position.name).create({ code: 'ALT_ROLE', name: 'Alternate', nameNormalized: 'alternate', isActive: true });
+      const approver = await users.findById(fixture.approverUserId).orFail();
+      const requesterAccount = await users.findById(fixture.requesterUserId).orFail();
+      const createStaff = async (code: string, departmentId: Types.ObjectId, positionId: Types.ObjectId, canApprove: boolean, isActive = true) => {
+        const employee = await employees.create({
+          ...manager.toObject(), _id: new Types.ObjectId(), employeeCode: code, departmentId, positionId,
+          fullName: code, fullNameNormalized: code.toLowerCase(), workEmail: `${code.toLowerCase()}@example.test`, isActive: true,
+        });
+        return users.create({ email: employee.workEmail, employeeId: employee._id, displayName: code, passwordHash: 'test-hash',
+          roleIds: canApprove ? approver.roleIds : requesterAccount.roleIds, isActive });
+      };
+      const second = await createStaff('QA-SECOND', manager.departmentId, otherPosition._id, true);
+      const remote = await createStaff('QA-REMOTE', external._id, manager.positionId, true);
+      const withoutPermission = await createStaff('QA-NO-PERM', manager.departmentId, otherPosition._id, false);
+      const wrongPosition = await createStaff('QA-WRONG-TITLE', manager.departmentId, requester.positionId, true);
+      const inactiveUser = await createStaff('QA-INACTIVE-USER', manager.departmentId, manager.positionId, true, false);
+      const inactiveDepartment = await createStaff('QA-INACTIVE-DEPT', closed._id, manager.positionId, true);
+      const bindings = model<DepartmentPosition>(DepartmentPosition.name);
+      const chosenPositions = [manager.positionId, otherPosition._id];
+      const xmlRule = `assigneeRuleType="${type}" positionIds="${chosenPositions.join(',')}"${type === 'POSITION_IN_DEPARTMENT' ? ` departmentId="${manager.departmentId}"` : ''}`;
+      const xml = validBpmnXml()
+        .replace('assigneeRuleType="REQUESTER_DIRECT_MANAGER"', xmlRule)
+        .replace('<bpmn:endEvent id="End_Approved"', `<bpmn:serviceTask id="Notify" name="Tiếp nhận"><bpmn:extensionElements>
+          <wf:action stepKey="NOTIFY" actionType="SEND_NOTIFICATION" ${xmlRule} nextFlow="Flow_Notify" />
+        </bpmn:extensionElements></bpmn:serviceTask><bpmn:endEvent id="End_Approved"`)
+        .replace('sourceRef="Task_Manager" targetRef="End_Approved" />',
+          'sourceRef="Task_Manager" targetRef="Notify" /><bpmn:sequenceFlow id="Flow_Notify" sourceRef="Notify" targetRef="End_Approved" />');
+      const definitions = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+      const ctx = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
+      const input = { code: 'EQUIPMENT_APPROVAL', name: 'Shared scope', formDefinitionId: fixture.formId, bpmnXml: xml };
+      if (type === 'POSITION_IN_DEPARTMENT') {
+        await expect(definitions.create(ctx, input)).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
+        await expect(definitions.create(ctx, { ...input, bpmnXml: xml.replace(` departmentId="${manager.departmentId}"`, '') }))
+          .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ elementId: 'Task_Manager', path: expect.stringMatching(/departmentId$/) })]) } });
+      }
+      await expect(definitions.create(ctx, { ...input, bpmnXml: xml.replace(`positionIds="${chosenPositions.join(',')}"`, '') }))
+        .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ elementId: 'Task_Manager', path: 'bpmnXml.positionIds' })]) } });
+      await bindings.updateOne({ departmentId: manager.departmentId, positionId: otherPosition._id }, { $setOnInsert: { departmentId: manager.departmentId, positionId: otherPosition._id } }, { upsert: true });
+      await bindings.updateOne({ departmentId: manager.departmentId, positionId: manager.positionId }, { $setOnInsert: { departmentId: manager.departmentId, positionId: manager.positionId } }, { upsert: true });
+      const draft = await definitions.create(ctx, input);
+      const saved = await definitions.update(ctx, draft.id, { expectedRevision: draft.revision, name: 'Shared scope updated', bpmnXml: xml });
+      const reopened = await definitions.findOne(saved.id);
+      expect(reopened.name).toBe('Shared scope updated');
+      expect(reopened.steps[0].assigneeRule?.type).toBe(type);
+      expect(reopened.steps[1].actionConfig?.assigneeRule?.type).toBe(type);
+      await publishingService.publish(ctx, { formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY' });
+
+      const submitted = await createSubmittedRequest(fixture);
+      const tasks = model<ApprovalTask>(ApprovalTask.name);
+      const assigned = await tasks.find({ requestId: submitted.requestId, status: 'PENDING' });
+      const outsideIds = type === 'POSITION' ? [remote.id] : [];
+      expect(assigned.map((task) => task.assigneeUserId.toString()).sort()).toEqual([fixture.approverUserId, second.id, ...outsideIds].sort());
+      const request = await model<Request>(Request.name).findById(submitted.requestId).orFail();
+      const resolver = moduleRef.get(AssigneeResolverService, { strict: false });
+      const rule = { type, positionIds: chosenPositions, includeInactive: false, ...(type === 'POSITION_IN_DEPARTMENT' ? { departmentId: manager.departmentId } : {}) };
+      if (type === 'POSITION_IN_REQUESTER_DEPARTMENT') {
+        const withoutDepartment = { requesterUserId: request.requesterUserId, requesterSnapshot: { ...request.requesterSnapshot, departmentId: undefined } };
+        expect(await resolver.resolveNotificationRecipients(withoutDepartment, rule)).toEqual([]);
+        await expect(resolver.resolveCandidates(withoutDepartment, rule)).rejects.toMatchObject({ response: { code: 'REQUESTER_DEPARTMENT_REQUIRED' } });
+      }
+      const actingTask = assigned.find((task) => task.assigneeUserId.equals(approver._id))!;
+      const approve = () => approvalsService.approve(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'),
+        fixture.approverUserId, actingTask.id, undefined, APPROVAL_PERMISSIONS);
+      const both = await Promise.allSettled([approve(), approve()]);
+      expect(both.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(await tasks.countDocuments({ requestId: request._id })).toBe(assigned.length);
+      const notices = await model<Notification>(Notification.name).find({ 'resource.id': request._id, 'data.actionType': 'SEND_NOTIFICATION' });
+      expect(notices.map((notice) => notice.recipientUserId?.toString()).sort())
+        .toEqual([fixture.approverUserId, second.id, withoutPermission.id, ...outsideIds].sort());
+      expect(notices.every((notice) => ![wrongPosition.id, inactiveUser.id, inactiveDepartment.id].includes(String(notice.recipientUserId)))).toBe(true);
+      const read = await requestsService.findOne(withoutPermission.id, request.id, []);
+      expect(read).toMatchObject({ status: 'APPROVED', availableActions: { canApprove: false } });
+      const cloned = await definitions.clone(ctx, draft.id, {});
+      expect(cloned).toMatchObject({ version: reopened.version + 1, status: 'DRAFT' });
+      expect(cloned.steps[0].assigneeRule?.type).toBe(type);
+      expect(cloned.steps[1].actionConfig?.assigneeRule?.type).toBe(type);
+
+      const ownerContext = requestContext(fixture.requester, [], 'POST', '/requests');
+      const pendingDraft = await requestsService.create(ownerContext, fixture.requesterUserId, { formDefinitionId: fixture.formId, formData: { reason: 'Rollback scope fixture' } });
+      await model<Position>(Position.name).updateMany({ _id: { $in: chosenPositions } }, { $set: { isActive: false } });
+      await expect(requestsService.submit(ownerContext, fixture.requesterUserId, pendingDraft.id, [], pendingDraft.version))
+        .rejects.toMatchObject({ response: { code: 'NO_APPROVER_FOUND' } });
+      expect(await model<Request>(Request.name).findById(pendingDraft.id).orFail()).toMatchObject({ status: 'DRAFT' });
+      expect(await tasks.countDocuments({ requestId: pendingDraft.id })).toBe(0);
+    },
+  );
+
   it('uses the deciding revision task for comments and returns to current assignees after a real resubmission', async () => {
     const fixture = await seedPublishedFixture();
     const submitted = await createSubmittedRequest(fixture);

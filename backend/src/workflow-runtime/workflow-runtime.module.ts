@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ApprovalHistory, ApprovalHistorySchema } from '../approvals/schemas/approval-history.schema.js';
 import { ApprovalTask, ApprovalTaskSchema } from '../approvals/schemas/approval-task.schema.js';
 import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
+import { DepartmentPosition, DepartmentPositionSchema } from '../departments/schemas/department-position.schema.js';
 import { Employee, EmployeeSchema } from '../employees/schemas/employee.schema.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { Position, PositionSchema } from '../positions/schemas/position.schema.js';
@@ -25,6 +26,7 @@ import { WorkflowRuntimeService } from './workflow-runtime.service.js';
       { name: Employee.name, schema: EmployeeSchema },
       { name: Role.name, schema: RoleSchema },
       { name: Department.name, schema: DepartmentSchema },
+      { name: DepartmentPosition.name, schema: DepartmentPositionSchema },
       { name: Position.name, schema: PositionSchema },
     ]),
   ],

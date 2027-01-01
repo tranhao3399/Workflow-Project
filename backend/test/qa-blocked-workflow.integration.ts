@@ -11,6 +11,7 @@ import type { RequestWithContext } from '../src/common/http/request-context.inte
 import { DefinitionPublishingService } from '../src/definition-packages/definition-publishing.service.js';
 import { OrganizationUnitType } from '../src/departments/enums/organization-unit-type.enum.js';
 import { DepartmentSchema } from '../src/departments/schemas/department.schema.js';
+import { DepartmentPosition, DepartmentPositionSchema } from '../src/departments/schemas/department-position.schema.js';
 import { EmployeeSchema } from '../src/employees/schemas/employee.schema.js';
 import { DynamicFormValidatorService } from '../src/form-definitions/dynamic-form-validator.service.js';
 import { FormDefinitionSchema, type FormDefinition, type FormField } from '../src/form-definitions/schemas/form-definition.schema.js';
@@ -53,6 +54,7 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
     const users = connection.model('User', UserSchema);
     const employees = connection.model('Employee', EmployeeSchema);
     const departments = connection.model('Department', DepartmentSchema);
+    const departmentPositions = connection.model(DepartmentPosition.name, DepartmentPositionSchema);
     const positions = connection.model('Position', PositionSchema);
     const roles = connection.model('Role', RoleSchema);
     const tasks = connection.model('ApprovalTask', ApprovalTaskSchema);
@@ -68,8 +70,9 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
     const mail = { isRequestNotificationEmailEnabled: () => true, sendRequestNotification: async (input: Parameters<MailService['sendRequestNotification']>[0]) => { sentMail.push(input); return true; } };
     const notifier = new NotificationsService(notifications, reads, audit, undefined, mail as never, users, employees, requests, departments, undefined, connection, tasks);
     history = new WorkflowHistoryService(requests, histories);
-    runtime = new WorkflowRuntimeService(tasks, employees, new AssigneeResolverService(users, employees, roles, departments, positions), new ConditionEvaluatorService(), history, notifier, requests);
-    approvals = new ApprovalsService(connection, tasks, histories, requests, users, roles, employees, departments, positions, runtime, history, audit, notifier, new ApprovalReassignmentPolicy(new AssigneeResolverService(users, employees, roles, departments, positions), runtime, new OrganizationScopeService(users, roles, employees, departments), tasks, users, employees, departments));
+    const resolver = new AssigneeResolverService(users, employees, roles, departments, positions, departmentPositions);
+    runtime = new WorkflowRuntimeService(tasks, employees, resolver, new ConditionEvaluatorService(), history, notifier, requests);
+    approvals = new ApprovalsService(connection, tasks, histories, requests, users, roles, employees, departments, positions, runtime, history, audit, notifier, new ApprovalReassignmentPolicy(resolver, runtime, new OrganizationScopeService(users, roles, employees, departments), tasks, users, employees, departments));
     const validator = new WorkflowGraphValidatorService();
     publishing = new DefinitionPublishingService(connection, forms, workflows, new DynamicFormValidatorService(), new BpmnWorkflowCompilerService(validator), validator, audit);
     const role = await roles.create({ key: 'QA_APPROVER', name: 'QA approver', nameNormalized: 'qa approver', isActive: true, permissionKeys: ['APPROVALS.HANDLE'] });

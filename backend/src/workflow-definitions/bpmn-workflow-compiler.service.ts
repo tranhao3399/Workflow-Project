@@ -1,10 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { isDeepStrictEqual } from 'node:util';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { FormField } from '../form-definitions/schemas/form-definition.schema.js';
 import {
   approvalModes,
   assigneeRuleTypes,
+  isPositionAssigneeRule,
   MAX_BPMN_XML_BYTES,
   workflowActionTypes,
   workflowConditionOperators,
@@ -97,6 +99,26 @@ export class BpmnWorkflowCompilerService {
   });
 
   constructor(private readonly graphValidator: WorkflowGraphValidatorService) {}
+
+  /** Compare diagram interchange data for audit presentation without storing more XML. */
+  hasLayoutChange(before: string | undefined, after: string): boolean | undefined {
+    if (before === after) return false;
+    const layout = (xml: string | undefined) => {
+      if (!xml || /<!DOCTYPE|<!ENTITY/i.test(xml)) return undefined;
+      const parsed = this.record(this.parser.parse(xml));
+      const definition = parsed && this.record(this.children(parsed).find((item) => this.localName(item.qualifiedName) === 'definitions')?.value);
+      if (!definition) return undefined;
+      const namespaces = this.namespaceContext(definition);
+      return this.elementChildren(definition, 'BPMNDiagram', namespaces.bpmnDiPrefixes, false);
+    };
+    try {
+      const previous = layout(before);
+      const next = layout(after);
+      return previous && next ? !isDeepStrictEqual(previous, next) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   compile(
     bpmnXml: string,
@@ -552,8 +574,11 @@ export class BpmnWorkflowCompilerService {
     if ((type === 'ROLE' || type === 'ROLE_IN_REQUESTER_DEPARTMENT') && !roleIds?.length) {
       this.add(errors, 'BPMN_ASSIGNEE_ROLE_REQUIRED', 'bpmnXml.roleIds', elementId, `${type} cần ít nhất một roleIds.`);
     }
-    if ((type === 'POSITION' || type === 'POSITION_IN_REQUESTER_DEPARTMENT') && !positionIds?.length) {
+    if (isPositionAssigneeRule(type) && !positionIds?.length) {
       this.add(errors, 'BPMN_ASSIGNEE_POSITION_REQUIRED', 'bpmnXml.positionIds', elementId, 'Vui lòng chọn ít nhất một chức danh.');
+    }
+    if (isPositionAssigneeRule(type) && type !== 'POSITION_IN_DEPARTMENT' && departmentValue) {
+      this.add(errors, 'BPMN_ASSIGNEE_SCOPE_INVALID', 'bpmnXml.assigneeRuleType', elementId, 'Chỉ phạm vi Phòng ban cụ thể được chọn phòng ban.');
     }
     if (type === 'SPECIFIC_USER' && !userIds?.length) {
       this.add(errors, 'BPMN_ASSIGNEE_USER_REQUIRED', 'bpmnXml.userIds', elementId, 'SPECIFIC_USER cần ít nhất một userIds.');

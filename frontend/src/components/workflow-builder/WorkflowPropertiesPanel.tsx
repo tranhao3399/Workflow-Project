@@ -4,13 +4,14 @@ import type {
   AssigneeRuleType,
   FormDefinition,
   FormField,
+  PositionScope,
   WorkflowActionType,
   WorkflowAssigneeRule,
   WorkflowBuilderReferenceData,
   WorkflowDefinition,
   WorkflowGraphValidationError,
 } from '../../types/workflow'
-import { legacyAssigneeRuleTypes, selectableAssigneeRuleTypes, workflowActionTypes } from '../../types/workflow'
+import { isPositionScope, legacyAssigneeRuleTypes, positionScopeLabels, selectableAssigneeRuleTypes, workflowActionTypes } from '../../types/workflow'
 import { normalizeSearchText } from '../../utils/formatters'
 import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
@@ -425,7 +426,7 @@ function ActionProperties({ selection, form, error, disabled, options, reference
             label="Người nhận thông báo"
             ariaLabel="Quy tắc người nhận thông báo"
             roleLabel="Vai trò nhận thông báo"
-            positionLabel="Chức danh nhận thông báo"
+            positionLabel="Chức danh"
             userLabel="Người dùng nhận thông báo"
             rule={selection.actionAssigneeRule}
             error={error}
@@ -763,12 +764,11 @@ function AssigneeRuleFieldset({
   onChange: (rule: WorkflowAssigneeRule) => void
 }) {
   const isRoleRule = rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT'
-  const scopedApprovalPosition = !notification && rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT'
-  const isApprovalPosition = !notification && (rule.type === 'POSITION' || scopedApprovalPosition)
-  const selectValue = scopedApprovalPosition ? 'POSITION' : rule.type
+  const selectValue = isPositionScope(rule.type) ? 'POSITION' : rule.type
+  const scopeError = isPositionScope(rule.type) ? error('assigneeRule.type') ?? error('assigneeRuleType') : undefined
   const assigneeRuleOptions = [
-    ...(legacyAssigneeRuleTypes.includes(rule.type as never) && !scopedApprovalPosition ? [rule.type] : []),
-    ...selectableAssigneeRuleTypes.map((type) => notification && type === 'POSITION' ? 'POSITION_IN_DEPARTMENT' as const : type),
+    ...(legacyAssigneeRuleTypes.includes(rule.type as never) ? [rule.type] : []),
+    ...selectableAssigneeRuleTypes,
   ].map((type) => ({ value: type, label: assigneeRuleLabels[type] }))
 
   const setRule = (patch: Partial<WorkflowAssigneeRule>) =>
@@ -776,7 +776,7 @@ function AssigneeRuleFieldset({
 
   return (
     <>
-      <PropertyField label={label} required error={error('assigneeRule') ?? error('assigneeRule.type') ?? error('assigneeRuleType')}>
+      <PropertyField label={label} required error={error('assigneeRule') ?? (!isPositionScope(rule.type) ? error('assigneeRule.type') ?? error('assigneeRuleType') : undefined)}>
         <FilterSelect
           disabled={disabled}
           menuPortal
@@ -791,27 +791,9 @@ function AssigneeRuleFieldset({
         />
       </PropertyField>
 
-      {isApprovalPosition && (
-        <>
-          <SwitchRow
-            label="Chỉ trong phòng ban của người gửi"
-            checked={scopedApprovalPosition}
-            disabled={disabled}
-            onChange={(scoped) =>
-              setRule({ type: scoped ? 'POSITION_IN_REQUESTER_DEPARTMENT' : 'POSITION' })
-            }
-          />
-          <CheckboxCollection
-            label={positionLabel}
-            required
-            error={error('positionIds')}
-            items={referenceData.positions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
-            selected={rule.positionIds ?? []}
-            disabled={disabled}
-            searchPlaceholder="Tìm theo tên hoặc mã chức danh..."
-            onChange={(positionIds) => setRule({ positionIds })}
-          />
-        </>
+      {isPositionScope(rule.type) && (
+        <PositionScopeFields scope={rule.type} rule={rule} referenceData={referenceData} disabled={disabled}
+          positionLabel={positionLabel} notification={notification} scopeError={scopeError} error={error} onChange={onChange} />
       )}
 
       {isRoleRule && (
@@ -823,22 +805,6 @@ function AssigneeRuleFieldset({
           disabled
           searchPlaceholder="Tìm theo tên hoặc mã vai trò..."
           onChange={() => {}}
-        />
-      )}
-
-      {notification && rule.type === 'POSITION_IN_DEPARTMENT' && (
-        <NotificationPositionFields rule={rule} referenceData={referenceData} disabled={disabled} error={error} onChange={setRule} />
-      )}
-
-      {notification && rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT' && (
-        <CheckboxCollection
-          label={positionLabel}
-          error={error('positionIds')}
-          items={referenceData.positions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
-          selected={rule.positionIds ?? []}
-          disabled={disabled}
-          searchPlaceholder="Tìm theo tên hoặc mã chức danh..."
-          onChange={(positionIds) => setRule({ positionIds })}
         />
       )}
 
@@ -872,44 +838,67 @@ function SwitchRow({ label, checked, disabled, onChange }: {
   )
 }
 
-function NotificationPositionFields({ rule, referenceData, disabled, error, onChange }: {
+const scopeOptions = Object.entries(positionScopeLabels).map(([value, label]) => ({ value, label }))
+
+function PositionScopeFields({ scope, rule, referenceData, disabled, positionLabel, notification, scopeError, error, onChange }: {
+  scope: PositionScope
   rule: WorkflowAssigneeRule
   referenceData: WorkflowBuilderReferenceData
   disabled: boolean
+  positionLabel: string
+  notification: boolean
+  scopeError?: string
   error: (field: string) => string | undefined
-  onChange: (patch: Partial<WorkflowAssigneeRule>) => void
+  onChange: (rule: WorkflowAssigneeRule) => void
 }) {
   const departments = referenceData.departments ?? []
   const selectedDepartment = departments.find((department) => department.id === rule.departmentId)
-  const positionIds = new Set(selectedDepartment?.notificationPositionIds)
+  const fixedDepartment = scope === 'POSITION_IN_DEPARTMENT'
   const departmentError = error('departmentId')
+  const availablePositions = (type: PositionScope, department?: typeof selectedDepartment) => {
+    if (type !== 'POSITION_IN_DEPARTMENT') return referenceData.positions
+    const ids = new Set(department?.notificationPositionIds)
+    return referenceData.positions.filter((item) => ids.has(item.id))
+  }
+  const update = (type: PositionScope, departmentId?: string, positionIds = rule.positionIds ?? []) => {
+    const department = departments.find((item) => item.id === departmentId)
+    const validIds = new Set(availablePositions(type, department).map((item) => item.id))
+    onChange({ type, ...(type === 'POSITION_IN_DEPARTMENT' && departmentId ? { departmentId } : {}),
+      positionIds: positionIds.filter((id) => validIds.has(id)), includeInactive: false })
+  }
+  const scopedPositions = availablePositions(scope, selectedDepartment)
   return (
     <>
-      <PropertyField label="Phòng ban" required error={departmentError}>
+      <PropertyField label="Phạm vi phòng ban" required error={scopeError}>
+        <FilterSelect ariaLabel="Phạm vi phòng ban" menuPortal menuPlacement="auto" value={scope} options={scopeOptions}
+          disabled={disabled} invalid={Boolean(scopeError)} onChange={(value) => {
+            if (value !== scope && isPositionScope(value)) update(value)
+          }} />
+      </PropertyField>
+      {fixedDepartment && <PropertyField label="Phòng ban" required error={departmentError}>
         <FilterSelect
-          ariaLabel="Phòng ban nhận thông báo"
-          placeholder="Chọn phòng ban"
+          ariaLabel={notification ? 'Phòng ban nhận thông báo' : 'Phòng ban phê duyệt'}
+          placeholder={rule.departmentId && !selectedDepartment ? 'Phòng ban không còn khả dụng' : 'Chọn phòng ban'}
+          searchLabel="Tìm phòng ban"
           menuPortal
           menuPlacement="auto"
           value={rule.departmentId ?? ''}
           disabled={disabled}
           invalid={Boolean(departmentError)}
           options={departments.map((department) => ({ value: department.id, label: department.name }))}
-          onChange={(departmentId) => {
-            const validIds = new Set(departments.find((department) => department.id === departmentId)?.notificationPositionIds)
-            onChange({ departmentId, positionIds: (rule.positionIds ?? []).filter((id) => validIds.has(id)) })
-          }}
+          onChange={(departmentId) => update(scope, departmentId)}
         />
-      </PropertyField>
+      </PropertyField>}
       <CheckboxCollection
-        label="Chức danh nhận thông báo"
+        label={positionLabel}
         required
-        items={referenceData.positions.filter((item) => positionIds.has(item.id)).map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
+        items={scopedPositions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
         selected={rule.positionIds ?? []}
-        disabled={disabled || !selectedDepartment}
+        disabled={disabled || (fixedDepartment && !selectedDepartment)}
+        emptyText={fixedDepartment && !selectedDepartment ? 'Chọn phòng ban để xem chức danh.' : undefined}
         error={error('positionIds')}
         searchPlaceholder="Tìm theo tên hoặc mã chức danh..."
-        onChange={(positionIds) => onChange({ positionIds })}
+        onChange={(positionIds) => update(scope, rule.departmentId, positionIds)}
       />
     </>
   )
@@ -922,6 +911,7 @@ function CheckboxCollection({
   selected,
   disabled,
   error,
+  emptyText = 'Không có dữ liệu phù hợp.',
   searchPlaceholder = 'Tìm nhanh...',
   onChange,
 }: {
@@ -931,6 +921,7 @@ function CheckboxCollection({
   selected: readonly string[]
   disabled: boolean
   error?: string
+  emptyText?: string
   searchPlaceholder?: string
   onChange: (ids: string[]) => void
 }) {
@@ -987,7 +978,7 @@ function CheckboxCollection({
             </label>
           ))
         ) : (
-          <p>Không có dữ liệu phù hợp.</p>
+          <p>{emptyText}</p>
         )}
       </div>
       {error && <small id={errorId} className="field-error">{error}</small>}

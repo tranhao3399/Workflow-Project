@@ -27,6 +27,9 @@ export const assigneeRuleTypes = [
   'SPECIFIC_USER',
 ] as const;
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number];
+export function isPositionAssigneeRule(type: AssigneeRuleType) {
+  return type === 'POSITION' || type === 'POSITION_IN_REQUESTER_DEPARTMENT' || type === 'POSITION_IN_DEPARTMENT';
+}
 export const workflowConditionSources = ['FORM_FIELD', 'REQUESTER_ATTRIBUTE', 'APPROVAL_OUTCOME'] as const;
 export type WorkflowConditionSource = (typeof workflowConditionSources)[number];
 export const workflowConditionOperators = [
@@ -200,16 +203,13 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
     if (step.type !== 'ACTION' && step.actionConfig !== undefined) {
       this.invalidate(`steps.${index}.actionConfig`, 'actionConfig is only allowed for ACTION steps');
     }
-    if (step.assigneeRule?.type === 'POSITION_IN_DEPARTMENT') {
-      this.invalidate(`steps.${index}.assigneeRule.type`, 'POSITION_IN_DEPARTMENT is only allowed for notification actions');
-    }
-    const recipientRule = step.actionConfig?.assigneeRule;
-    if (recipientRule?.type === 'POSITION') {
-      this.invalidate(`steps.${index}.actionConfig.assigneeRule.type`, 'POSITION is only allowed for approval steps');
-    }
-    if (recipientRule?.type === 'POSITION_IN_DEPARTMENT' &&
-        (step.actionConfig?.actionType !== 'SEND_NOTIFICATION' || !recipientRule.departmentId || !recipientRule.positionIds?.length)) {
-      this.invalidate(`steps.${index}.actionConfig.assigneeRule`, 'POSITION_IN_DEPARTMENT requires a notification action, departmentId and positionIds');
+    const rule = step.type === 'ACTION' ? step.actionConfig?.assigneeRule : step.assigneeRule;
+    if (rule && isPositionAssigneeRule(rule.type)) {
+      const path = `steps.${index}.${step.type === 'ACTION' ? 'actionConfig.' : ''}assigneeRule`;
+      if (!rule.positionIds?.length) this.invalidate(`${path}.positionIds`, 'Position rules require positionIds');
+      if ((rule.type === 'POSITION_IN_DEPARTMENT') !== Boolean(rule.departmentId)) {
+        this.invalidate(`${path}.departmentId`, 'Only POSITION_IN_DEPARTMENT requires departmentId');
+      }
     }
     if (step.type !== 'END' && step.endResult !== undefined) {
       this.invalidate(`steps.${index}.endResult`, 'endResult is only allowed for END steps');
@@ -227,9 +227,6 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
       const rule = step.assigneeRule;
       if (rule?.type === 'ROLE' || rule?.type === 'ROLE_IN_REQUESTER_DEPARTMENT') {
         if (!rule.roleIds?.length) this.invalidate(`steps.${index}.assigneeRule.roleIds`, `${rule.type} requires roleIds`);
-      }
-      if ((rule?.type === 'POSITION' || rule?.type === 'POSITION_IN_REQUESTER_DEPARTMENT') && !rule.positionIds?.length) {
-        this.invalidate(`steps.${index}.assigneeRule.positionIds`, `${rule.type} requires positionIds`);
       }
       if (rule?.type === 'SPECIFIC_USER' && !rule.userIds?.length) {
         this.invalidate(`steps.${index}.assigneeRule.userIds`, 'SPECIFIC_USER requires userIds');

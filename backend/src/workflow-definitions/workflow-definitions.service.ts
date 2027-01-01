@@ -26,7 +26,7 @@ import {
   UpdateWorkflowDefinitionDto,
   ValidateWorkflowDefinitionDto,
 } from './dto/workflow-definition.dto.js';
-import { WorkflowDefinition, type WorkflowDefinitionDocument, type WorkflowStep } from './schemas/workflow-definition.schema.js';
+import { isPositionAssigneeRule, WorkflowDefinition, type WorkflowDefinitionDocument, type WorkflowStep } from './schemas/workflow-definition.schema.js';
 import { APPROVAL_HANDLE_PERMISSION } from '../roles/permission-registry.js';
 import { Role } from '../roles/schemas/role.schema.js';
 import { Position } from '../positions/schemas/position.schema.js';
@@ -174,36 +174,46 @@ export class WorkflowDefinitionsService {
   }
 
   private async validateNotificationRecipients(steps: readonly WorkflowStep[], session?: ClientSession): Promise<WorkflowGraphValidationError[]> {
+    return this.validatePositionRules(steps, 'notification', session);
+  }
+
+  private async validatePositionRules(steps: readonly WorkflowStep[], kind: 'approval' | 'notification', session?: ClientSession): Promise<WorkflowGraphValidationError[]> {
     const targets = steps.flatMap((step) => {
-      const rule = step.actionConfig?.assigneeRule;
-      return step.actionConfig?.actionType === 'SEND_NOTIFICATION' && rule?.type === 'POSITION_IN_DEPARTMENT'
-        && rule.departmentId && rule.positionIds?.length
-        ? [{ step, departmentId: rule.departmentId, positionIds: rule.positionIds }]
-        : [];
+      const rule = kind === 'approval'
+        ? step.type === 'APPROVAL' ? step.assigneeRule : undefined
+        : step.actionConfig?.actionType === 'SEND_NOTIFICATION' ? step.actionConfig.assigneeRule : undefined;
+      if (!rule || !isPositionAssigneeRule(rule.type)) return [];
+      return [{ step, departmentId: rule.type === 'POSITION_IN_DEPARTMENT' ? rule.departmentId : undefined, positionIds: rule.positionIds ?? [] }];
     });
     if (!targets.length) return [];
 
-    const departments = await queryWithSession(this.departments.find({
-      _id: { $in: targets.map((target) => target.departmentId) }, isActive: true,
-    }), session).select({ _id: 1 }).lean().exec();
+    const scoped = targets.filter((target) => target.departmentId);
+    const departments = scoped.length ? await queryWithSession(this.departments.find({
+      _id: { $in: scoped.map((target) => target.departmentId) }, isActive: true,
+    }), session).select({ _id: 1 }).lean().exec() : [];
     const positions = await queryWithSession(this.positions.find({
       _id: { $in: targets.flatMap((target) => target.positionIds) }, isActive: true,
     }), session).select({ _id: 1 }).lean().exec();
-    const assignments = await queryWithSession(this.departmentPositions!.find({
-      $or: targets.map(({ departmentId, positionIds }) => ({ departmentId, positionId: { $in: positionIds } })),
-    }), session).select({ departmentId: 1, positionId: 1 }).lean().exec();
+    const assignments = scoped.length ? await queryWithSession(this.departmentPositions!.find({
+      $or: scoped.map(({ departmentId, positionIds }) => ({ departmentId, positionId: { $in: positionIds } })),
+    }), session).select({ departmentId: 1, positionId: 1 }).lean().exec() : [];
     const departmentIds = new Set(departments.map((department) => department._id.toString()));
     const positionIds = new Set(positions.map((position) => position._id.toString()));
     const assigned = new Set(assignments.map((mapping) => `${mapping.departmentId}:${mapping.positionId}`));
+    const codePrefix = kind === 'notification' ? 'NOTIFICATION' : 'APPROVER';
     return targets.flatMap(({ step, departmentId, positionIds: selected }) => {
-      const path = `steps.${step.stepKey}.actionConfig.assigneeRule`;
-      if (!departmentIds.has(departmentId.toString())) {
-        return [{ code: 'NOTIFICATION_DEPARTMENT_INVALID', path: `${path}.departmentId`, stepKey: step.stepKey,
-          message: `Phòng ban nhận thông báo ở bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` }];
+      const path = `steps.${step.stepKey}.${kind === 'notification' ? 'actionConfig.' : ''}assigneeRule`;
+      if (departmentId && !departmentIds.has(departmentId.toString())) {
+        return [{ code: `${codePrefix}_DEPARTMENT_INVALID`, path: `${path}.departmentId`, stepKey: step.stepKey,
+          message: `Phòng ban ở bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` }];
       }
-      if (selected.some((id) => !positionIds.has(id.toString()) || !assigned.has(`${departmentId}:${id}`))) {
-        return [{ code: 'NOTIFICATION_POSITION_INVALID', path: `${path}.positionIds`, stepKey: step.stepKey,
-          message: `Hãy chọn chức danh đang hoạt động và được gán cho phòng ban nhận thông báo ở bước "${step.name}".` }];
+      if (departmentId && selected.some((id) => !assigned.has(`${departmentId}:${id}`))) {
+        return [{ code: `${codePrefix}_POSITION_INVALID`, path: `${path}.positionIds`, stepKey: step.stepKey,
+          message: 'Chức danh đã chọn không còn thuộc phòng ban này. Vui lòng chọn lại.' }];
+      }
+      if (selected.some((id) => !positionIds.has(id.toString()))) {
+        return [{ code: `${codePrefix}_POSITION_INVALID`, path: `${path}.positionIds`, stepKey: step.stepKey,
+          message: `Chức danh ở bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` }];
       }
       return [];
     });
@@ -214,34 +224,17 @@ export class WorkflowDefinitionsService {
     if (!approvalSteps.length) return [];
 
     const roleIdsToCheck = new Set<string>();
-    const positionIdsToCheck = new Set<Types.ObjectId>();
     const userIdsToCheck = new Set<string>();
     for (const step of approvalSteps) {
       const rule = step.assigneeRule!;
       if (rule.type === 'ROLE' || rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT') {
         for (const id of rule.roleIds ?? []) roleIdsToCheck.add(id.toString());
-      } else if (rule.type === 'POSITION' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT') {
-        for (const id of rule.positionIds ?? []) positionIdsToCheck.add(id);
       } else if (rule.type === 'SPECIFIC_USER') {
         for (const id of rule.userIds ?? []) userIdsToCheck.add(id.toString());
       }
     }
 
-    const errors: WorkflowGraphValidationError[] = [];
-    if (positionIdsToCheck.size) {
-      const positions = await queryWithSession(this.positions.find({
-        _id: { $in: [...positionIdsToCheck] }, isActive: true,
-      }), session).select({ _id: 1 }).lean().exec();
-      const activePositionIds = new Set(positions.map((position) => position._id.toString()));
-      for (const step of approvalSteps) {
-        const rule = step.assigneeRule!;
-        if ((rule.type === 'POSITION' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT')
-          && rule.positionIds?.some((id) => !activePositionIds.has(id.toString()))) {
-          errors.push({ code: 'APPROVER_POSITION_INVALID', path: `steps.${step.stepKey}.assigneeRule.positionIds`,
-            stepKey: step.stepKey, message: `Chức danh phê duyệt tại bước "${step.name}" không tồn tại hoặc đã ngưng hoạt động.` });
-        }
-      }
-    }
+    const errors = await this.validatePositionRules(approvalSteps, 'approval', session);
     if (roleIdsToCheck.size > 0 && typeof this.roles?.find === 'function') {
       const eligibleRoles = await queryWithSession(this.roles
         .find({
@@ -396,6 +389,7 @@ export class WorkflowDefinitionsService {
         update.startStepKey = compiled.startStepKey;
         update.steps = compiled.steps;
       } else {
+        await this.assertApprovalStepAssigneesAuthorized(current.steps, session);
         await this.assertNotificationRecipientsValid(current.steps, session);
       }
       const item = await this.workflows.findOneAndUpdate(
@@ -405,6 +399,8 @@ export class WorkflowDefinitionsService {
       ).exec();
       if (!item) await this.throwConcurrentOrState(current._id, 'DRAFT', session);
       const updated = item!;
+      const changedLayout = input.bpmnXml === undefined ? undefined
+        : this.bpmnCompiler.hasLayoutChange(current.bpmnXml, input.bpmnXml);
       await this.auditLogs.record(request, {
         action: 'WORKFLOW.UPDATED', description: 'Đã cập nhật Workflow nháp.', outcome: AuditOutcome.SUCCESS,
         resource: { type: 'WORKFLOW_DEFINITION', id: updated._id.toString(), code: updated.code, name: updated.name },
@@ -434,6 +430,7 @@ export class WorkflowDefinitionsService {
           changedCode: codeChanged,
           changedFormDefinition: formChanged,
           changedGraph: input.bpmnXml !== undefined,
+          ...(changedLayout !== undefined ? { changedLayout } : {}),
           changedDescription: input.description !== undefined,
         },
       }, session);

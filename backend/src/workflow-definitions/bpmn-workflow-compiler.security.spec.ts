@@ -34,6 +34,15 @@ function conditionXml(): string {
 describe('BpmnWorkflowCompilerService kiểm tra đầu vào và liên kết sơ đồ', () => {
   const compiler = new BpmnWorkflowCompilerService(new WorkflowGraphValidatorService());
 
+  it('distinguishes diagram size and waypoint edits from business changes for history', () => {
+    const xml = approvalXml()
+      .replace('<bpmn:definitions ', '<bpmn:definitions xmlns:d="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" ')
+      .replace('</bpmn:definitions>', '<d:BPMNDiagram id="Diagram"><d:BPMNPlane bpmnElement="Process"><d:BPMNShape bpmnElement="Task"><dc:Bounds x="10" y="20" width="50" height="30"/></d:BPMNShape><d:BPMNEdge bpmnElement="Flow_End"><di:waypoint x="10" y="20"/></d:BPMNEdge></d:BPMNPlane></d:BPMNDiagram></bpmn:definitions>');
+    expect(compiler.hasLayoutChange(xml, xml.replace('width="50"', 'width="60"'))).toBe(true);
+    expect(compiler.hasLayoutChange(xml, xml.replace('<di:waypoint x="10"', '<di:waypoint x="40"'))).toBe(true);
+    expect(compiler.hasLayoutChange(xml, xml.replace('approvalMode="ANY"', 'approvalMode="ALL"'))).toBe(false);
+  });
+
   it('UT-BPMN-001 Biên dịch sơ đồ duyệt hợp lệ thành đúng điểm bắt đầu và bước tiếp theo', () => {
     const result = compiler.compileOrThrow(approvalXml(), []);
     expect(result.startStepKey).toBe('APPROVAL_1');

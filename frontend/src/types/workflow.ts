@@ -237,12 +237,22 @@ export const assigneeRuleTypes = [
 ] as const
 export type AssigneeRuleType = (typeof assigneeRuleTypes)[number]
 
+// These existing BPMN rule values also encode the three position scopes.
+export const positionScopeLabels = {
+  POSITION: 'Toàn công ty',
+  POSITION_IN_REQUESTER_DEPARTMENT: 'Phòng ban của người gửi',
+  POSITION_IN_DEPARTMENT: 'Phòng ban cụ thể',
+} as const
+export type PositionScope = keyof typeof positionScopeLabels
+export function isPositionScope(type: string): type is PositionScope {
+  return Object.hasOwn(positionScopeLabels, type)
+}
+
 // Legacy/advanced rules remain readable for existing workflow definitions, but are hidden from the streamlined dropdown.
 export const legacyAssigneeRuleTypes = [
   'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
   'COMPANY_MANAGER',
   'REQUESTER_PARENT_WORK_UNIT_MANAGER',
-  'POSITION_IN_REQUESTER_DEPARTMENT',
   'REQUESTER_DEPARTMENT_MANAGER',
   'REQUESTER_PARENT_DEPARTMENT_MANAGER',
 ] as const

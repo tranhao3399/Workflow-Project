@@ -61,6 +61,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       {} as never,
       departments as never,
       {} as never,
+      {} as never,
     );
 
     const resolved = await (
@@ -104,6 +105,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       employees as never,
       {} as never,
       departments as never,
+      {} as never,
       {} as never,
     );
 
@@ -157,6 +159,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       employees as never,
       {} as never,
       departments as never,
+      {} as never,
       {} as never,
     );
 
@@ -227,6 +230,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       {} as never,
       departments as never,
       {} as never,
+      {} as never,
     );
 
     const resolved = await (
@@ -248,6 +252,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
   it('given a requester without a functional department, when the functional-department-manager rule is resolved, then a specific business error is returned', async () => {
     const service = new AssigneeResolverService(
       withUserLock({} as never) as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
@@ -285,6 +290,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       {} as never,
       {} as never,
       departments as never,
+      {} as never,
       {} as never,
     );
 
@@ -348,6 +354,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       roles as never,
       departments as never,
       positions as never,
+      {} as never,
     );
 
     const resolved = await service.resolve(
@@ -375,6 +382,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       withUserLock({} as never) as never,
       employees as never,
       roles as never,
+      {} as never,
       {} as never,
       {} as never,
     );

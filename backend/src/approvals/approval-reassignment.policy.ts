@@ -78,7 +78,7 @@ export class ApprovalReassignmentPolicy {
       }
       return allowed;
     }
-    // ROLE and SPECIFIC_USER are explicit BPMN authority, rather than an inferred peer match.
+    // Explicit BPMN rules already constrain the set, including a fixed department.
     return exact;
   }
 

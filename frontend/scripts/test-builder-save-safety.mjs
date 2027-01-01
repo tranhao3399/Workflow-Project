@@ -14,13 +14,17 @@ const sectionDividersOnly = process.argv.includes('--section-dividers')
 const dragVisualsOnly = process.argv.includes('--drag-visuals')
 const workflowInfoOnly = process.argv.includes('--workflow-info')
 const tableConfigLayoutOnly = process.argv.includes('--table-config-layout')
+const builderLayout = process.argv.includes('--builder-layout')
+const beforeLayout = process.argv.includes('--before')
+const scopeStep = process.argv.find((argument) => argument.startsWith('--scope-step='))?.split('=')[1]
 const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
 const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
 if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
 const viewport = viewportMatch
   ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) }
   : inspectorScrollOnly || builderUiOnly || sectionDividersOnly || dragVisualsOnly ? { width: 1440, height: 900 } : undefined
-const outputName = tableConfigLayoutOnly ? 'form-table-config-responsive.png' : workflowInfoOnly ? 'workflow-info-responsive.png' : dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
+const outputName = scopeStep ? `workflow-position-scopes/${scopeStep}-${viewportArgument?.split('=')[1] ?? 'default'}.png`
+  : tableConfigLayoutOnly ? 'form-table-config-responsive.png' : workflowInfoOnly ? 'workflow-info-responsive.png' : dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
 const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
 const profileRoot = resolve(tmpdir())
@@ -74,15 +78,26 @@ try {
   await command('Emulation.setFocusEmulationEnabled', { enabled: true })
   if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
   const scenarioQuery = dragVisualsOnly ? '?scenario=drag-visuals' : sectionDividersOnly ? '?scenario=section-dividers' : builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
-  const matrices = workflowInfoOnly || tableConfigLayoutOnly
+  const matrices = workflowInfoOnly || tableConfigLayoutOnly || builderLayout
     ? [[1366, 768], [1536, 864], [1920, 1080]].flatMap(([width, height]) => [1, 1.25, 1.5].map((scale) => ({ width, height, scale })))
     : [null]
-  for (const mode of matrices) {
+  const scenarios = builderLayout
+    ? [{ name: 'attachment-layout' }, ...['draft', 'create', 'published'].map((mode) => ({ name: 'workflow-card-layout', mode }))]
+    : [null]
+  for (const { mode, scenario } of matrices.flatMap((mode) => scenarios.map((scenario) => ({ mode, scenario })))) {
+    if (builderLayout && beforeLayout && (mode.width !== 1366 || mode.scale !== 1 || scenario.mode === 'published' || scenario.mode === 'create')) continue
     let query = scenarioQuery
+    if (scopeStep) query = `?scopeStep=${scopeStep}`
     if (mode) {
       const { width, height, scale } = mode
       await command('Emulation.setDeviceMetricsOverride', { width: Math.floor(width / scale), height: Math.floor(height / scale), deviceScaleFactor: scale, mobile: false })
       query = `?scenario=${tableConfigLayoutOnly ? 'table-config-layout' : 'workflow-info'}&screen=${width}x${height}&scale=${scale}`
+      if (scenario) {
+        const params = new URLSearchParams({ scenario: scenario.name, screen: `${width}x${height}`, scale: String(scale) })
+        if (scenario.mode) params.set('mode', scenario.mode)
+        if (beforeLayout) params.set('before', 'true')
+        query = `?${params}`
+      }
     }
     await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/builder-save-safety.html${query}` })
     let result
@@ -102,10 +117,20 @@ try {
     }
     if (result?.status !== 'passed') throw new Error(result?.text ?? 'Browser did not finish the regression.')
     console.log(result.text)
+    if (builderLayout && mode.width === 1366 && mode.scale === 1 && (!scenario.mode || scenario.mode === 'draft')) {
+      const evidenceDir = join(dirname(output), 'builder-layout')
+      await mkdir(evidenceDir, { recursive: true })
+      const path = join(evidenceDir, `${scenario.name}-${beforeLayout ? 'before' : 'after'}.png`)
+      const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      await writeFile(path, Buffer.from(screenshot.data, 'base64'))
+      console.log(`Screenshot: ${path}`)
+    }
   }
-  const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
-  await writeFile(output, Buffer.from(screenshot.data, 'base64'))
-  console.log(`Screenshot: ${output}`)
+  if (!builderLayout) {
+    const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
+    await writeFile(output, Buffer.from(screenshot.data, 'base64'))
+    console.log(`Screenshot: ${output}`)
+  }
 } finally {
   if (command && socket?.readyState === WebSocket.OPEN) await command('Browser.close').catch(() => undefined)
   socket?.close()

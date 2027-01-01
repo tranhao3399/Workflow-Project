@@ -9614,9 +9614,16 @@ td strong,
 }
 .form-builder-rule-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Keep at most two columns, each at least 100px when side by side. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(100px, (100% - 10px) / 2)), 1fr));
   gap: 10px;
-  align-items: start;
+}
+.form-builder-rule-grid > .form-builder-property-field {
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+}
+.form-builder-rule-grid > .form-builder-property-field > span {
+  overflow-wrap: anywhere;
 }
 .form-builder-rule-grid .form-builder-property-field input,
 .form-builder-visibility-fields .form-builder-property-field input {
