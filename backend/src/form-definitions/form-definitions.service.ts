@@ -519,7 +519,7 @@ export class FormDefinitionsService {
             status: cloned.status,
           },
         },
-        metadata: { sourceFormDefinitionId: source._id.toString(), sourceVersion: source.version, targetVersion: cloned.version },
+        metadata: { sourceFormDefinitionId: source._id.toString(), sourceName: source.name, sourceVersion: source.version, targetVersion: cloned.version },
       }, session);
       const groups = await this.resolveGroups([cloned], session);
       return this.toResponse(cloned, new Map(), groups);

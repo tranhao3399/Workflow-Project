@@ -5,6 +5,7 @@ import { Model, Types, type QueryFilter } from 'mongoose';
 import { ApprovalTask } from '../approvals/schemas/approval-task.schema.js';
 import { AuditLog } from '../audit-logs/schemas/audit-log.schema.js';
 import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
+import { definitionAuditMetadataKeys } from '../audit-logs/definition-audit-metadata.js';
 import { auditActorName } from '../audit-logs/audit-history-identity.js';
 import { OrganizationScopeService } from '../common/organization/organization-scope.service.js';
 import { Department } from '../departments/schemas/department.schema.js';
@@ -81,7 +82,8 @@ export interface DashboardAuditEvent {
   description: string;
   actor: string;
   actorDetails?: { userId?: string; fullName?: string; employeeCode?: string; email?: string; kind?: 'USER' | 'SYSTEM' | 'UNKNOWN' };
-  metadata?: { source?: string };
+  metadata?: Record<string, unknown>;
+  changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> };
   target?: string;
   resourceType?: string;
   resourceCode?: string;
@@ -621,6 +623,12 @@ export class DashboardService {
         readNonEmptyString(event.resource?.code) ??
         readNonEmptyString(event.actor?.email);
 
+      const definition = ['FORM_DEFINITION', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE'].includes(event.resource?.type);
+      const metadata = Object.fromEntries(['source', ...(definition ? definitionAuditMetadataKeys : [])]
+        .filter((key) => event.metadata?.[key] !== undefined).map((key) => [key, event.metadata?.[key]]));
+      const summary = (snapshot?: Record<string, unknown>) => snapshot ? {
+        name: snapshot.name, version: snapshot.version, status: snapshot.status,
+      } : undefined;
       return {
         id: event._id.toString(),
         action: event.action,
@@ -633,7 +641,10 @@ export class DashboardService {
           ...(event.actor?.email ? { email: event.actor.email } : {}),
           ...(event.actor?.kind ? { kind: event.actor.kind } : {}),
         },
-        ...(typeof event.metadata?.source === 'string' ? { metadata: { source: event.metadata.source } } : {}),
+        ...(Object.keys(metadata).length ? { metadata } : {}),
+        ...(definition && event.changes ? {
+          changes: { before: summary(event.changes.before), after: summary(event.changes.after) },
+        } : {}),
         ...(target ? { target } : {}),
         ...(event.resource?.type ? { resourceType: event.resource.type } : {}),
         ...(event.resource?.code ? { resourceCode: event.resource.code } : {}),

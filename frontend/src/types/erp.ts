@@ -86,7 +86,8 @@ export interface DashboardSecurityEvent {
   description: string
   actor: string
   actorDetails?: { userId?: string; fullName?: string; employeeCode?: string; email?: string; kind?: 'USER' | 'SYSTEM' | 'UNKNOWN' }
-  metadata?: { source?: string }
+  metadata?: Record<string, unknown>
+  changes?: { before?: Record<string, unknown>; after?: Record<string, unknown> }
   target?: string
   resourceType?: string
   resourceCode?: string

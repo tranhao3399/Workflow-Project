@@ -22,6 +22,7 @@ import { isApiErrorCode } from '../../utils/api-errors'
 import { DefinitionStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { BuilderDraftDialog } from '../ui/BuilderDraftDialog'
 import { FilterSelect } from '../ui/FilterSelect'
 import { SurfaceCard } from '../ui/SurfaceCard'
 import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
@@ -343,7 +344,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     setIsCloning(true)
     try {
       const cloned = await cloneWorkflowDefinition(definition.id)
-      onNotify(`Đã tạo bản nháp quy trình phiên bản ${cloned.version}.`)
+      onNotify('Đã tạo bản nháp quy trình mới.')
       onOpen(cloned.id)
     } catch (error) {
       const existing = getDefinitionDraftConflict(error, 'WORKFLOW_DRAFT_EXISTS')
@@ -683,8 +684,11 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         }}
       />
     )}
-    {confirmAction === 'DELETE' && <ConfirmDialog title="Xóa bản nháp quy trình?" description={`Bản nháp ${definition?.name} (v${definition?.version}) sẽ bị xóa. Thao tác này không thể hoàn tác.`} confirmLabel="Xóa bản nháp" tone="danger" onCancel={() => setConfirmAction(null)} onConfirm={() => void remove()} isConfirming={isDeleting} confirmingLabel="Đang xóa..." compact />}
-    {confirmAction === 'CLONE' && <ConfirmDialog title="Tạo phiên bản quy trình mới?" description={`Hệ thống sẽ sao chép quy trình phiên bản ${definition?.version} thành bản nháp mới và giữ nguyên biểu mẫu liên kết. Quy trình đang phát hành vẫn tiếp tục được sử dụng.`} confirmLabel="Tạo phiên bản mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion()} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
+    {confirmAction === 'DELETE' && definition && <BuilderDraftDialog kind="workflow" action="delete"
+      name={definition.name} version={definition.version}
+      onCancel={() => setConfirmAction(null)} onConfirm={() => void remove()} isConfirming={isDeleting} />}
+    {confirmAction === 'CLONE' && <BuilderDraftDialog kind="workflow" action="clone"
+      onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion()} isConfirming={isCloning} />}
     {existingDraft && <ConfirmDialog title="Đã có bản nháp" description={`${existingDraft.name} đã có bản nháp phiên bản ${existingDraft.version}. Bạn có muốn mở bản nháp này để tiếp tục chỉnh sửa?`} confirmLabel="Mở bản nháp" onCancel={() => setExistingDraft(undefined)} onConfirm={() => onOpen(existingDraft.id)} />}
     {confirmAction === 'PUBLISH' && <ConfirmDialog title={publishMode === 'FULL_PACKAGE' ? 'Phát hành biểu mẫu và quy trình?' : 'Phát hành quy trình?'} description={publishDescription + (currentRelease?.hasDraftRequests ? ' Một số phiếu nháp đang sử dụng phiên bản cũ sẽ cần được tạo lại theo phiên bản mới trước khi gửi.' : '')} confirmLabel="Phát hành" onCancel={() => setConfirmAction(null)} onConfirm={() => void publish()} isConfirming={isPublishing} confirmingLabel="Đang phát hành..." />}
     {confirmAction === 'REVERT' && <ConfirmDialog title="Thu hồi về nháp?" description={`Quy trình v${definition?.version} và biểu mẫu liên kết sẽ chuyển về trạng thái Nháp. Trong lúc chỉnh sửa, nhân viên sẽ tạm thời không thấy biểu mẫu này để tạo phiếu cho tới khi bạn phát hành lại.`} confirmLabel="Thu hồi về nháp" onCancel={() => { if (!isReverting) setConfirmAction(null) }} onConfirm={() => void revertToDraft()} isConfirming={isReverting} confirmingLabel="Đang thu hồi..." />}

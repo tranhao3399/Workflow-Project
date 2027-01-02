@@ -78,6 +78,30 @@ try {
   if (result?.status !== 'passed') throw new Error(result?.text ?? 'Browser did not finish the regression.')
   console.log(result.text)
   console.log(`Screenshot: ${output}`)
+  await command('Emulation.setDeviceMetricsOverride', { width: 910, height: 512, deviceScaleFactor: 1.5, mobile: false })
+  for (const view of ['narrow', 'narrow-collapsed']) {
+    await command('Page.navigate', { url: `http://127.0.0.1:${port}/tests/audit-deep-link.html?view=${view}` })
+    // Wait for the new document before reading its result marker.
+    await waitForAuditResult(view)
+    console.log(`Passed audit clipping regression (${view}, 910 × 512 CSS px).`)
+  }
+
+  async function waitForAuditResult(view) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
+      const response = await command('Runtime.evaluate', {
+        expression: '({search: location.search, status: document.getElementById("result")?.dataset.result, text: document.getElementById("result")?.textContent})',
+        returnByValue: true,
+      })
+      const current = response.result.value
+      if (current?.search.startsWith(`?view=${view}&`) && current.status) {
+        if (current.status !== 'passed') throw new Error(current.text)
+        return
+      }
+      if (browserErrors.length) throw new Error(browserErrors.join('\n'))
+      await pause(100)
+    }
+    throw new Error(`Audit clipping regression did not finish (${view}).`)
+  }
 } finally {
   if (command && socket?.readyState === WebSocket.OPEN) await command('Browser.close').catch(() => undefined)
   socket?.close()

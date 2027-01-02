@@ -14,13 +14,19 @@ const layouts = {
   monitoredRequests: { minWidth: 960, columns: ['19%', '22%', '20%', '12%', '14%', '13%'] },
   pendingApprovals: { minWidth: 820, columns: ['19%', '30%', '22%', '15%', '14%'] },
   processedApprovals: { minWidth: 1010, columns: ['19%', '23%', '20%', '14%', '12%', '12%'] },
-  auditLog: { minWidth: 920, columns: ['132px', 'auto', '116px', '196px', '100px'] },
+  auditLog: {
+    minWidth: 'var(--audit-table-min-width, 920px)',
+    columns: [
+      'var(--audit-time-width, 132px)', 'auto', 'var(--audit-outcome-width, 116px)',
+      'var(--audit-module-width, 196px)', 'var(--audit-actions-width, 100px)',
+    ],
+  },
   positionAssignments: { minWidth: 520, columns: ['56px', '30%', 'auto'] },
   positionAssignmentsEdit: { minWidth: 520, columns: ['48px', '56px', '30%', 'auto'] },
   codeNamePicker: { minWidth: 300, columns: ['44px', '35%', 'auto'] },
   roleAssignments: { minWidth: 360, columns: ['35%', '65%'] },
   roleAssignmentsEdit: { minWidth: 360, columns: ['35%', 'auto', '56px'] },
-} satisfies Record<string, { minWidth: number; columns: string[] }>
+} satisfies Record<string, { minWidth: number | string; columns: string[] }>
 
 interface DataTableProps {
   children: ReactNode

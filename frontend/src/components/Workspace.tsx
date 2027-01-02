@@ -1005,7 +1005,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setPublishingForm(true)
     setFormPublicationError('')
     try {
-      const result = await publishDefinitionPackage({
+      await publishDefinitionPackage({
         publishMode: 'FORM_ONLY',
         formDefinitionId: preview.form.id,
         workflowDefinitionId: preview.workflow.id,
@@ -1015,7 +1015,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
       })
       setFormPublication(null)
       setFormEditorRevision((revision) => revision + 1)
-      notify(`Đã phát hành biểu mẫu phiên bản ${result.formDefinition.version} và tiếp tục sử dụng quy trình phiên bản ${result.workflowDefinition.version}.`)
+      notify('Đã phát hành biểu mẫu.')
     } catch (error) {
       setFormPublicationError(error instanceof Error ? error.message : 'Không thể phát hành biểu mẫu. Vui lòng kiểm tra lại.')
     } finally {
@@ -1038,6 +1038,7 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     setFormPublicationError('')
     try {
       const clone = await cloneWorkflowDefinition(preview.workflow.id)
+      notify('Đã tạo bản nháp quy trình mới.')
       setFormPublication(null)
       openWorkflowDefinition(clone.id)
     } catch (error) {

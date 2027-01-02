@@ -5,7 +5,7 @@ import { motion } from 'motion/react'
 
 interface ConfirmDialogProps {
   title: string
-  description: string
+  description: ReactNode
   confirmLabel: string
   cancelLabel?: string
   onCancel: () => void

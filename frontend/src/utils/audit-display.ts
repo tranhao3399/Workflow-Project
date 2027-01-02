@@ -1,3 +1,4 @@
+import { definitionAuditPhrase } from './definition-audit'
 import { formatDate } from './formatters'
 
 export interface AuditActorDisplay {
@@ -137,6 +138,8 @@ export interface AuditSentenceInput {
   resourceName: string
   resourceCode?: string
   metadata?: Record<string, unknown>
+  changes?: AuditChangesDisplay
+  outcome?: string
   actor?: AuditActorDisplay
   actorLabel?: string
   currentUserId?: string
@@ -399,6 +402,8 @@ export function formatAuditSentence({
   resourceName,
   resourceCode,
   metadata,
+  changes,
+  outcome,
   actor,
   actorLabel,
   currentUserId = '',
@@ -408,6 +413,12 @@ export function formatAuditSentence({
   const phrase = auditActionPhrases[normalizedAction]
     ?? auditActionPhrases[operation]
     ?? 'đã thực hiện thao tác với'
+  const definitionPhrase = definitionAuditPhrase({ action: normalizedAction, resourceName, resourceType, metadata, changes, outcome })
+  if (definitionPhrase) {
+    const performer = auditPerformerLabel({ actorLabel, actor, metadata, currentUserId })
+    if (!isMaintenanceAudit({ actor, metadata })) return `${performer} ${definitionPhrase}.`
+    return `${definitionPhrase.charAt(0).toLocaleUpperCase('vi-VN')}${definitionPhrase.slice(1)}.`
+  }
   if (isMaintenanceAudit({ actor, metadata })) {
     const objectName = resourceName.trim()
     const sentence = `${phrase} ${auditResourceLabel(resourceType)}${isTechnicalValue(objectName) ? '' : ` "${objectName.replaceAll('"', "'")}"`}.`.trim()

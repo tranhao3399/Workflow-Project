@@ -99,8 +99,8 @@ export class DefinitionPublishingService {
       }
       if (auditContext.form) await this.recordVersionPublication(request, 'FORM', auditContext.form, 'PUBLISHED', pair.form, session);
       if (auditContext.workflow) await this.recordVersionPublication(request, 'WORKFLOW', auditContext.workflow, 'PUBLISHED', pair.workflow, session);
-      if (mode === 'FULL_PACKAGE') await this.recordVersionPublication(request, 'FORM', pair.form, 'DRAFT', auditContext.form, session);
-      await this.recordVersionPublication(request, 'WORKFLOW', pair.workflow, 'DRAFT', auditContext.workflow, session);
+      if (mode === 'FULL_PACKAGE') await this.recordVersionPublication(request, 'FORM', pair.form, 'DRAFT', auditContext.form, session, { pair, mode });
+      await this.recordVersionPublication(request, 'WORKFLOW', pair.workflow, 'DRAFT', auditContext.workflow, session, { pair, mode });
       await this.recordPackageAudit(request, pair, 'PUBLISH', 'DRAFT', session, {
         mode,
         previousFormVersion: mode === 'WORKFLOW_ONLY' ? pair.form.version : auditContext.form?.version,
@@ -183,14 +183,15 @@ export class DefinitionPublishingService {
     const pair = { form, workflow };
     await this.saveBinding(pair, session);
     await this.recordVersionPublication(request, 'FORM', current.form, 'PUBLISHED', form, session);
-    await this.recordVersionPublication(request, 'FORM', form, 'DRAFT', current.form, session);
+    await this.recordVersionPublication(request, 'FORM', form, 'DRAFT', current.form, session, { pair, mode: 'FORM_ONLY' });
     await this.auditLogs.record(request, {
       action: 'WORKFLOW.REUSED',
       description: `Tiếp tục sử dụng quy trình phiên bản ${workflow.version} với biểu mẫu phiên bản ${form.version}.`,
       outcome: AuditOutcome.SUCCESS,
       resource: { type: 'WORKFLOW_DEFINITION', id: workflow._id.toString(), code: workflow.code, name: workflow.name },
       metadata: { previousFormId: current.form._id.toString(), formDefinitionId: form._id.toString(),
-        previousFormVersion: current.form.version, formVersion: form.version, workflowVersion: workflow.version },
+        previousFormName: current.form.name, previousFormVersion: current.form.version,
+        formName: form.name, formVersion: form.version, workflowVersion: workflow.version },
     }, session);
     await this.recordPackageAudit(request, pair, 'PUBLISH', 'PUBLISHED', session, {
       mode: 'FORM_ONLY', previousFormVersion: current.form.version, previousWorkflowVersion: workflow.version,
@@ -522,6 +523,7 @@ export class DefinitionPublishingService {
     before: 'DRAFT' | 'PUBLISHED',
     related: FormDefinitionDocument | WorkflowDefinitionDocument | undefined,
     session: ClientSession,
+    publication?: { pair: DefinitionPair; mode: DefinitionPackagePublishMode },
   ): Promise<void> {
     const publishing = before === 'DRAFT';
     const noun = kind === 'FORM' ? 'biểu mẫu' : 'quy trình';
@@ -534,8 +536,18 @@ export class DefinitionPublishingService {
       metadata: {
         sourceVersion: publishing ? related?.version : version.version,
         targetVersion: publishing ? version.version : related?.version,
+        ...(publication ? { ...this.publicationMetadata(publication.pair), publishMode: publication.mode } : {}),
       },
     }, session);
+  }
+
+  private publicationMetadata(pair: DefinitionPair) {
+    return {
+      formName: pair.form.name,
+      formVersion: pair.form.version,
+      workflowName: pair.workflow.name,
+      workflowVersion: pair.workflow.version,
+    };
   }
 
   private async recordPackageAudit(
@@ -586,9 +598,8 @@ export class DefinitionPublishingService {
       },
       metadata: {
         formDefinitionId: pair.form._id.toString(),
-        formVersion: pair.form.version,
         workflowDefinitionId: pair.workflow._id.toString(),
-        workflowVersion: pair.workflow.version,
+        ...this.publicationMetadata(pair),
         ...(publishContext ? {
           componentAuditsRecorded: true,
           publishMode: publishContext.mode,

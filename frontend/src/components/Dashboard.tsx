@@ -19,6 +19,7 @@ import type {
   NavigationItem,
   NavigationKey,
 } from '../types/erp'
+import { isDefinitionAudit } from '../utils/definition-audit'
 import { auditModuleLabel, formatAuditSentence, isMaintenanceAudit } from '../utils/audit-display'
 import { formatDateTime } from '../utils/formatters'
 import { getDashboard } from '../services/dashboard.service'
@@ -449,11 +450,14 @@ export function OverviewDashboard({
                 {recentAuditEvents.slice(0, 5).map((event) => {
                   const isFailed = event.outcome !== 'SUCCESS'
                   const moduleName = event.resourceType ? auditModuleLabel(event.action, event.resourceType) : ''
+                  const definition = isDefinitionAudit(event.resourceType ?? '')
                   const maintenance = isMaintenanceAudit({ actor: event.actorDetails, metadata: event.metadata })
                   const sentence = formatAuditSentence({
                     action: event.action,
                     resourceType: event.resourceType ?? '',
-                    resourceName: event.resourceName ?? event.target ?? '',
+                    resourceName: event.resourceName ?? (definition ? '' : event.target ?? ''),
+                    changes: event.changes,
+                    outcome: event.outcome,
                     resourceCode: event.resourceCode,
                     actor: event.actorDetails ?? (event.actor ? { fullName: event.actor } : undefined),
                     actorLabel: event.actorDetails ? undefined : event.actor,
@@ -471,8 +475,8 @@ export function OverviewDashboard({
                         : <Activity size={17} aria-hidden="true" />}
                     </span>
                     <span className="dashboard-row-copy">
-                      <b>{sentence}</b>
-                      <small>{maintenance
+                      <b className={definition ? 'dashboard-definition-audit-sentence' : undefined}>{sentence}</b>
+                      <small>{maintenance || definition
                         ? moduleName : <>{moduleName ? `${moduleName} · ` : ''}{event.description}</>}</small>
                     </span>
                     <span className="dashboard-row-meta">

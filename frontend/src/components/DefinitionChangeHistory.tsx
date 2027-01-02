@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../services/api-client'
 import { getDefinitionActivity, type DefinitionActivity, type DefinitionResourceType } from '../services/definition-activity.service'
 import { auditPerformerLabel, formatAuditSentence } from '../utils/audit-display'
+import { definitionAuditHeading } from '../utils/definition-audit'
 import { definitionHistoryPresentation } from '../utils/definition-change-display'
 import { formatDateTime } from '../utils/formatters'
 import { SurfaceCard } from './ui/SurfaceCard'
@@ -26,7 +27,7 @@ interface HistoryState {
 const initialHistory: HistoryState = { source: '', items: [], page: 0, totalPages: 0, isLoading: true, error: null }
 
 
-export function DefinitionChangeHistory({ resourceType, resourceId, resourceName, currentUserId, refreshKey }: DefinitionChangeHistoryProps) {
+export function DefinitionChangeHistory({ resourceType, resourceId, currentUserId, refreshKey }: DefinitionChangeHistoryProps) {
   const [retry, setRetry] = useState(0)
   const source = JSON.stringify([resourceType, resourceId, refreshKey, retry])
   const [history, setHistory] = useState(initialHistory)
@@ -66,7 +67,7 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
     <div className="employee-activity-heading"><div><h2>Lịch sử</h2></div></div>
     <SurfaceCard className="employee-activity-card">
       {items.length > 0 && <div className="employee-activity-list">{items.map((log) => (
-        <DefinitionHistoryEntry key={`${source}:${log._id}`} log={log} resourceName={resourceName} currentUserId={currentUserId} />
+        <DefinitionHistoryEntry key={`${source}:${log._id}`} log={log} currentUserId={currentUserId} />
       ))}</div>}
       {isLoading && items.length === 0 && <p className="employee-activity-empty" role="status">Đang tải lịch sử thay đổi...</p>}
       {!isLoading && !error && items.length === 0 && <p className="employee-activity-empty">Chưa có lịch sử thay đổi</p>}
@@ -78,28 +79,38 @@ export function DefinitionChangeHistory({ resourceType, resourceId, resourceName
   </section>
 }
 
-function DefinitionHistoryEntry({ log, resourceName, currentUserId }: {
+function DefinitionHistoryEntry({ log, currentUserId }: {
   log: DefinitionActivity
-  resourceName: string
   currentUserId?: string
 }) {
   const [expanded, setExpanded] = useState(false)
   const { rows, summary, inlineChange, layoutOnly } = definitionHistoryPresentation(log)
-  const sentenceInput = { action: log.action, metadata: log.metadata, actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name || resourceName }
-  const sentence = layoutOnly
-    ? [auditPerformerLabel(sentenceInput), 'Đã điều chỉnh bố cục sơ đồ quy trình'].filter(Boolean).join(' · ')
-    : formatAuditSentence(sentenceInput)
+  const sentence = layoutOnly && log.outcome === 'SUCCESS'
+    ? [auditPerformerLabel({ actor: log.actor, metadata: log.metadata, currentUserId }), 'Đã điều chỉnh bố cục sơ đồ quy trình'].filter(Boolean).join(' · ')
+    : formatAuditSentence({
+      action: log.action, metadata: log.metadata, changes: log.changes, outcome: log.outcome,
+      actor: log.actor, currentUserId, resourceType: log.resource.type, resourceName: log.resource.name ?? '',
+    })
+  const mode = log.action.endsWith('.DELETED') ? 'delete'
+    : !log.changes?.before && log.changes?.after ? 'create' : 'update'
+  const heading = definitionAuditHeading(log.action, mode)
+  const compares = mode === 'update' && Boolean(log.changes?.before && log.changes?.after)
+  const oneSided = mode !== 'update'
   return <article className="activity-log-row">
     <div className="definition-history-content">
-      <strong>{sentence}</strong>
-      {(inlineChange || summary) && <p className="definition-history-summary">Thay đổi: {inlineChange || summary}</p>}
-      {!inlineChange && rows.length > 0 && <details className="definition-history-details" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-        <summary>{expanded ? 'Thu gọn chi tiết' : `Xem chi tiết (${rows.length} thay đổi)`}</summary>
+      <p className="definition-history-sentence">{sentence}</p>
+      {heading === 'Nội dung thay đổi' && (inlineChange || summary) && <p className="definition-history-summary">Thay đổi: {inlineChange || summary}</p>}
+      {(!inlineChange || heading !== 'Nội dung thay đổi') && rows.length > 0 && <details className="definition-history-details" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary>{expanded ? 'Thu gọn chi tiết' : 'Xem chi tiết'}</summary>
+        <p className="definition-history-detail-heading">{heading}{compares && heading === 'Nội dung thay đổi' ? ` · ${rows.length} thay đổi` : ''}</p>
         <div className="definition-history-detail-scroll" role="region" aria-label="Chi tiết thay đổi" tabIndex={0}>
-          <table aria-label="Bảng so sánh thay đổi">
-            <colgroup><col /><col /><col /></colgroup>
-            <thead><tr><th scope="col">Nội dung</th><th scope="col">Trước</th><th scope="col">Sau</th></tr></thead>
-            <tbody>{rows.map(row => <tr key={row.id}><td>{row.label}</td><td>{row.before}</td><td>{row.after}</td></tr>)}</tbody>
+          <table aria-label={oneSided ? heading : 'Bảng so sánh thay đổi'}>
+            {!oneSided && <colgroup><col /><col /><col /></colgroup>}
+            <thead><tr><th scope="col">Nội dung</th>{oneSided ? <th scope="col">Giá trị</th>
+              : <><th scope="col">Trước</th><th scope="col">Sau</th></>}</tr></thead>
+            <tbody>{rows.map(row => <tr key={row.id}><td>{row.label}</td>{oneSided
+              ? <td>{mode === 'create' ? row.after : row.before}</td>
+              : <><td>{row.before}</td><td>{row.after}</td></>}</tr>)}</tbody>
           </table>
         </div>
       </details>}

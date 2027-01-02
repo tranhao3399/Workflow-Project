@@ -1,5 +1,5 @@
 import { auditBusinessLabels, auditFieldValue, auditValue, type AuditChangesDisplay } from './audit-display'
-import { workflowStatusLabel } from './workflow-status'
+import { definitionLinkedForm, definitionStatusValue } from './definition-audit'
 import { isPositionScope, positionScopeLabels } from '../types/workflow'
 
 export interface DefinitionChangeRow {
@@ -32,6 +32,27 @@ const sourceLabels: Record<string, string> = {
   REQUESTER_FULL_NAME: 'Họ tên người tạo', REQUESTER_DEPARTMENT_NAME: 'Phòng ban người tạo',
   REQUESTER_POSITION_NAME: 'Chức danh người tạo', REQUESTER_ANNUAL_LEAVE_DAYS: 'Quỹ phép năm người tạo',
 }
+const operatorLabels: Record<string, string> = {
+  EQUALS: 'Bằng', NOT_EQUALS: 'Khác', IN: 'Thuộc danh sách', GREATER_THAN: 'Lớn hơn',
+  GREATER_THAN_OR_EQUALS: 'Lớn hơn hoặc bằng', LESS_THAN: 'Nhỏ hơn', LESS_THAN_OR_EQUALS: 'Nhỏ hơn hoặc bằng',
+}
+const assigneeLabels: Record<string, string> = {
+  REQUESTER_DIRECT_MANAGER: 'Quản lý trực tiếp của người gửi', REQUESTER_WORK_UNIT_MANAGER: 'Quản lý đơn vị làm việc',
+  REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER: 'Quản lý phòng ban', REQUESTER_PARENT_WORK_UNIT_MANAGER: 'Quản lý đơn vị cấp trên',
+  REQUESTER_DEPARTMENT_MANAGER: 'Quản lý phòng ban người gửi', REQUESTER_PARENT_DEPARTMENT_MANAGER: 'Quản lý phòng ban cấp trên',
+  COMPANY_MANAGER: 'Quản lý công ty', SPECIFIC_USER: 'Người dùng cụ thể', ROLE: 'Theo vai trò',
+  ROLE_IN_REQUESTER_DEPARTMENT: 'Theo vai trò trong phòng ban người gửi',
+}
+function definitionEnumValue(path: string, value: string): string | undefined {
+  if (/^steps\.\d+\.type$/.test(path)) return ({ APPROVAL: 'Phê duyệt', CONDITION: 'Điều kiện', ACTION: 'Hành động tự động', END: 'Kết thúc' } as Record<string, string>)[value]
+  if (path.endsWith('.assigneeRule.type')) return assigneeLabels[value]
+  if (path.endsWith('.operator')) return operatorLabels[value]
+  if (path.endsWith('.condition.source')) return ({ FORM_FIELD: 'Trường biểu mẫu', REQUESTER_ATTRIBUTE: 'Thông tin người gửi', APPROVAL_OUTCOME: 'Kết quả phê duyệt' } as Record<string, string>)[value]
+  if (path.endsWith('.approvalMode')) return ({ ANY: 'Một người duyệt', ALL: 'Tất cả cùng duyệt', MAJORITY: 'Đa số duyệt' } as Record<string, string>)[value]
+  if (path.endsWith('.actionType')) return ({ BALANCE_DEDUCT: 'Trừ phép năm', SEND_NOTIFICATION: 'Gửi thông báo' } as Record<string, string>)[value]
+  if (path.endsWith('.endResult')) return ({ APPROVED: 'Đã phê duyệt', REJECTED: 'Đã từ chối' } as Record<string, string>)[value]
+  if (path === 'settings.accessScope') return ({ ALL: 'Toàn công ty', RESTRICTED: 'Phạm vi cụ thể' } as Record<string, string>)[value]
+}
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const equal = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true
@@ -46,9 +67,10 @@ const part = (path: string) => path.split('.').at(-1) ?? ''
 const join = (path: string, key: string | number) => path ? `${path}.${key}` : String(key)
 const title = (item: Record<string, unknown>, key: string) => String(item.label || item.name || item[key])
 
-type DefinitionChangeInput = { changes?: AuditChangesDisplay; metadata?: Record<string, unknown> }
+type DefinitionChangeInput = { changes?: AuditChangesDisplay; metadata?: Record<string, unknown>; action?: string }
 
-const workflowLayoutPaths = /^(?:(?:steps|nodes)\.\d+\.)?(?:uiPosition|uiSize|bounds|x|y|width|height|waypoints?)(?:\.|$)/
+const workflowLayoutPaths = /^(?:(?:steps|nodes|edges|flows|connections|sequenceFlows)\.\d+\.)?(?:uiPosition|uiSize|bounds|x|y|width|height|waypoints?)(?:\.|$)/
+const technicalDefinitionPaths = /(?:^|\.)(?:_id|__v|bpmnXml|referenceRevision|packageUsageVersion|createdAt|updatedAt|createdBy|updatedBy)(?:\.|$)/
 
 function compareDefinitionChanges(input: DefinitionChangeInput, hideWorkflowLayout = false) {
   const changes = input.changes
@@ -62,7 +84,12 @@ function compareDefinitionChanges(input: DefinitionChangeInput, hideWorkflowLayo
     }
     if (key === 'type' && typeof value === 'string') return typeLabels[value] ?? value
     if (key === 'source' && typeof value === 'string') return sourceLabels[value] ?? value
-    if (key === 'status' && ['DRAFT', 'PUBLISHED', 'INACTIVE', 'ARCHIVED'].includes(String(value))) return workflowStatusLabel(value as 'DRAFT' | 'PUBLISHED' | 'INACTIVE' | 'ARCHIVED')
+    if (path === 'status') return definitionStatusValue(value) ?? auditValue(value)
+    if (path === 'formDefinitionId') return definitionLinkedForm(input.metadata, side) ?? auditFieldValue(changes, path, side, value)
+    if (typeof value === 'string') {
+      const translated = definitionEnumValue(path, value)
+      if (translated) return translated
+    }
     if (key === 'columnSpan' && typeof value === 'number') return `${value}/12 cột`
     if (key === 'maxFileSizeBytes' && typeof value === 'number') return `${value / 1024 / 1024} MB`
     return auditFieldValue(changes, path, side, value, item => {
@@ -76,7 +103,7 @@ function compareDefinitionChanges(input: DefinitionChangeInput, hideWorkflowLayo
     rows.push({ id: `${path}:${kind}`, label, before, after, category: categories[root] ?? auditBusinessLabels[root] ?? root, kind, entity })
   }
   function visit(before: unknown, after: unknown, beforePath: string, afterPath: string, labels: string[]) {
-    if (equal(before, after)) return
+    if (equal(before, after) || technicalDefinitionPaths.test(afterPath)) return
     if (hideWorkflowLayout && workflowLayoutPaths.test(afterPath)) {
       layoutChanged = true
       return
@@ -141,6 +168,11 @@ function compareDefinitionChanges(input: DefinitionChangeInput, hideWorkflowLayo
   ]
   for (const [flag, key] of flags) {
     if (input.metadata?.[flag] === true && !Object.hasOwn(before, key) && !Object.hasOwn(after, key)) add(key, categories[key], '—', 'Đã cập nhật')
+  }
+  if (input.action === 'WORKFLOW.REUSED') {
+    const prior = definitionLinkedForm(input.metadata, 'before', true)
+    const current = definitionLinkedForm(input.metadata, 'after', true)
+    if (prior || current) add('formDefinitionId', 'Biểu mẫu áp dụng', prior ?? '—', current ?? '—')
   }
   const summary: string[] = []
   for (const category of new Set(rows.map(row => row.category))) {

@@ -15,6 +15,7 @@ import { DefinitionActivityQueryDto } from './dto/definition-activity-query.dto.
 import { AuditOutcome } from './enums/audit-outcome.enum.js';
 import { AuditReferenceService } from './audit-reference.service.js';
 import { AuditActorSnapshotService } from './audit-actor-snapshot.service.js';
+import { definitionAuditMetadataKeys } from './definition-audit-metadata.js';
 import { recordedReferenceChanges } from './audit-history-identity.js';
 import {
   AuditActor,
@@ -183,7 +184,8 @@ export class AuditLogService {
           'metadata.changedDefinition': 1, 'metadata.changedSettings': 1,
           'metadata.changedGraph': 1, 'metadata.changedLayout': 1, 'metadata.changedDescription': 1,
           'metadata.changedFormDefinition': 1,
-            'metadata.source': 1,
+          'metadata.source': 1,
+          ...Object.fromEntries(definitionAuditMetadataKeys.map((key) => [`metadata.${key}`, 1])),
         })
         .sort({ occurredAt: -1, _id: -1 })
         .skip((query.page - 1) * query.limit)

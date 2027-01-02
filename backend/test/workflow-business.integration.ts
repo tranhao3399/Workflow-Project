@@ -1809,6 +1809,19 @@ describe('Workflow business integration', () => {
     expect(await digest('requests', [new Types.ObjectId(draft.id)])).toEqual([baselineDraft]);
     expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'WORKFLOW.REUSED' })).toBe(2);
     expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'WORKFLOW.PUBLISHED' })).toBe(0);
+    const activity = Object.assign(new DefinitionActivityQueryDto(), { limit: 10 });
+    expect((await formService.activity(next.id, activity)).data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'FORM.PUBLISHED', metadata: expect.objectContaining({
+        publishMode: 'FORM_ONLY', formName: next.name, formVersion: 3, workflowVersion: 1,
+        workflowName: 'Quy trình duyệt thiết bị',
+      }) }),
+      expect.objectContaining({ action: 'FORM.CLONED', metadata: expect.objectContaining({ sourceName: initial.name, sourceVersion: 2 }) }),
+    ]));
+    expect((await workflowService.activity(fixture.workflowId, activity)).data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'WORKFLOW.REUSED', metadata: expect.objectContaining({
+        previousFormName: initial.name, previousFormVersion: 2, formName: next.name, formVersion: 3,
+      }) }),
+    ]));
 
     const workflowDraft = await workflowService.clone(publisher, fixture.workflowId, {});
     expect(workflowDraft.formDefinitionId).toBe(next.id);
@@ -1826,6 +1839,13 @@ describe('Workflow business integration', () => {
     expect(await forms.countDocuments({ status: 'PUBLISHED' })).toBe(1);
     expect(await requests.findById((await createSubmittedRequest({ ...fixture, formId: finalForm.id })).requestId).lean().orFail())
       .toMatchObject({ formVersion: 4, workflowVersion: 3 });
+    const publishedAudit = await workflowService.activity(finalWorkflow.id, activity);
+    expect(publishedAudit.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'WORKFLOW.PUBLISHED', metadata: expect.objectContaining({
+        publishMode: 'FULL_PACKAGE', formName: finalForm.name, workflowName: finalWorkflow.name, formVersion: 4, workflowVersion: 3,
+      }) }),
+    ]));
+    expect(publishedAudit.data.every((entry) => !Object.hasOwn(entry, 'context'))).toBe(true);
   });
 
   it('guards form-only publication against stale confirmations, permission errors and transaction rollback', async () => {

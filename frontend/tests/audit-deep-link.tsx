@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OverviewDashboard } from '../src/components/Dashboard'
+import { AppShell } from '../src/components/ui/AppShell'
 import { AuditLogCatalogPage } from '../src/components/AuditLogCatalogPage'
 import type { DashboardData, NavigationItem } from '../src/types/erp'
 import '../src/index.css'
@@ -104,7 +105,50 @@ async function enterSearch(value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+function assertVisibleAuditText(element: HTMLElement, wrap: HTMLElement) {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  const clip = wrap.getBoundingClientRect()
+  const lines = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.bottom > 0 && rect.top < innerHeight)
+  check(lines.length > 0, 'Expected audit text inside the viewport')
+  for (const line of lines) {
+    check(line.left >= clip.left - 1 && line.right <= clip.right + 1, 'Audit text was clipped by the table')
+    const x = (line.left + line.right) / 2
+    const y = Math.min(innerHeight - 1, Math.max(1, (line.top + line.bottom) / 2))
+    check(element.contains(document.elementFromPoint(x, y)), 'Audit text was covered by another element')
+  }
+}
+
+async function checkNarrowAuditTable(collapsed: boolean) {
+  const params = new URLSearchParams(location.search)
+  params.set('auditLogId', id(16))
+  history.replaceState(null, '', `/audit-logs?${params}`)
+  await act(async () => root.render(<AppShell sidebar={<div>Điều hướng</div>} topBar={null} isSidebarCollapsed={collapsed}>
+    <AuditLogCatalogPage />
+  </AppShell>))
+  await waitFor(() => Boolean(row(16)?.classList.contains('is-expanded')))
+  const target = row(16)!
+  const wrap = document.querySelector<HTMLElement>('.audit-log-catalog .data-table-wrap')!
+  const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect()
+  const main = document.querySelector('.workspace-main')!.getBoundingClientRect()
+  check(main.left >= sidebar.right, 'Main content overlaps the sidebar')
+  check(document.documentElement.scrollWidth <= document.documentElement.clientWidth, 'Audit page overflows horizontally')
+  const toggle = target.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  toggle.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+  check(window.scrollX === 0 && wrap.scrollLeft === 0, 'Scrolling to the audit action hid the first columns')
+  assertVisibleAuditText(target.querySelector('td:first-child strong')!, wrap)
+  assertVisibleAuditText(target.querySelector('.audit-log-entry-sentence')!, wrap)
+  const label = document.querySelector<HTMLElement>('.audit-log-change-item strong')!
+  label.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+  assertVisibleAuditText(label, wrap)
+}
+
 async function run() {
+  const view = new URLSearchParams(location.search).get('view')
+  if (view === 'narrow' || view === 'narrow-collapsed') {
+    await checkNarrowAuditTable(view === 'narrow-collapsed')
+    return
+  }
   if (new URLSearchParams(location.search).get('view') === 'definition') {
     history.replaceState(null, '', '/audit-logs?auditLogId=' + id(16))
     await act(async () => root.render(<AuditLogCatalogPage />))

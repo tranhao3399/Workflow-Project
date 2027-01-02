@@ -4,7 +4,8 @@ import { listAuditLogs } from '../services/audit-logs.service'
 import type { AuditLogQuery, AuditLogRecord, AuditModuleFilter, AuditOutcome } from '../types/audit-logs'
 import { auditFieldLabel, auditFieldValue, flattenAuditSnapshot, auditModuleLabel, auditObjectName, auditPerformerLabel, auditPermissionLabel, auditValue, formatAuditSentenceParts } from '../utils/audit-display'
 import { formatDate, formatRole } from '../utils/formatters'
-import { definitionChangeDisplay } from '../utils/definition-change-display'
+import { definitionHistoryPresentation } from '../utils/definition-change-display'
+import { definitionAuditHeading, definitionStatusValue, isDefinitionAudit } from '../utils/definition-audit'
 import { ErrorState, LoadingState } from './DataStates'
 import { AdvancedFilterPanel } from './ui/AdvancedFilterPanel'
 import { DataTable, EmptyTableRow } from './ui/DataTable'
@@ -95,7 +96,7 @@ function snapshotString(snapshot: Record<string, unknown> | undefined, keys: rea
 function resourceName(log: AuditLogRecord): string {
   const snapshotCandidate = snapshotString(log.changes?.after, ['name', 'fullName', 'title'])
     ?? snapshotString(log.changes?.before, ['name', 'fullName', 'title'])
-  const candidates = [log.resource.name, snapshotCandidate, log.resource.code, log.resource.id]
+  const candidates = [log.resource.name, snapshotCandidate, ...(isDefinitionAudit(log.resource.type) ? [] : [log.resource.code, log.resource.id])]
   const valid = candidates.find((candidate) => !isTechnicalReference(candidate))
   return valid ? auditObjectName(log.resource.type, valid) : ''
 }
@@ -246,7 +247,8 @@ function booleanStatusTone(key: string, value: unknown): AuditStatusTone | undef
   return value ? 'active' : 'inactive'
 }
 
-function displayFieldValue(key: string, value: unknown): string {
+function displayFieldValue(resourceType: string, key: string, value: unknown): string {
+  if (key === 'status' && isDefinitionAudit(resourceType)) return definitionStatusValue(value) ?? displayValue(value)
   if ((key === 'isActive' || key === 'isEnabled') && typeof value === 'boolean') {
     return value ? 'Hoạt động' : 'Ngưng hoạt động'
   }
@@ -264,9 +266,9 @@ function displayValue(value: unknown): string {
   return auditValue(value)
 }
 
-function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChangeEntry[] {
-  if (mode === 'update' && ['FORM_DEFINITION', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE'].includes(log.resource.type)) {
-    return definitionChangeDisplay(log).rows.map(row => ({
+function changeEntries(log: AuditLogRecord, mode: AuditOperationMode, definition?: ReturnType<typeof definitionHistoryPresentation>): AuditChangeEntry[] {
+  if (mode === 'update' && definition) {
+    return definition.rows.map(row => ({
       kind: 'scalar', fieldKey: row.id, label: row.label, before: row.before, after: row.after,
     }))
   }
@@ -307,7 +309,7 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
         kind: 'singleScalar',
         fieldKey: key,
         label: fieldLabels[key] ?? auditFieldLabel(key),
-        value: auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(key, value)),
+        value: auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(log.resource.type, key, value)),
         tone: booleanStatusTone(key, beforeValue),
       }]
     }
@@ -318,13 +320,13 @@ function changeEntries(log: AuditLogRecord, mode: AuditOperationMode): AuditChan
         kind: 'singleScalar',
         fieldKey: key,
         label: fieldLabels[key] ?? auditFieldLabel(key),
-        value: auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(key, value)),
+        value: auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(log.resource.type, key, value)),
         tone: booleanStatusTone(key, afterValue),
       }]
     }
 
-    const formattedBefore = auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(key, value))
-    const formattedAfter = auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(key, value))
+    const formattedBefore = auditFieldValue(log.changes, key, 'before', beforeValue, (value) => displayFieldValue(log.resource.type, key, value))
+    const formattedAfter = auditFieldValue(log.changes, key, 'after', afterValue, (value) => displayFieldValue(log.resource.type, key, value))
     if (Object.is(beforeValue, afterValue)) return []
     return [{
       kind: 'scalar',
@@ -593,25 +595,24 @@ export function AuditLogCatalogPage() {
         {items.length === 0 ? <EmptyTableRow colSpan={5} message="Không có nhật ký phù hợp với điều kiện tra cứu." /> : items.map((log) => {
           const isExpanded = expandedId === log._id
           const operationMode = auditOperationMode(log)
-          const changes = changeEntries(log, operationMode)
+          const definition = isDefinitionAudit(log.resource.type) ? definitionHistoryPresentation(log) : undefined
+          const layoutOnly = log.outcome === 'SUCCESS' && definition?.layoutOnly
+          const changes = layoutOnly ? [] : changeEntries(log, operationMode, definition)
           const businessDetails = businessMetadataEntries(log)
-          const definitionSummary = operationMode === 'update' && ['FORM_DEFINITION', 'WORKFLOW_DEFINITION', 'DEFINITION_PACKAGE'].includes(log.resource.type)
-            ? definitionChangeDisplay(log).summary
-            : ''
+          const showCount = operationMode === 'update' && Boolean(log.changes?.before && log.changes?.after)
+          const definitionSummary = showCount && !layoutOnly ? definition?.summary : undefined
           const sentenceParts = formatAuditSentenceParts({
             action: log.action,
             resourceType: log.resource.type,
             resourceName: resourceName(log),
             resourceCode: log.resource.code,
             metadata: log.metadata,
+            changes: log.changes,
+            outcome: log.outcome,
             actor: log.actor,
           })
           const hasBusinessSection = changes.length > 0 || businessDetails.length > 0
-          const changeSectionTitle = operationMode === 'delete' && changes.length > 0
-            ? (businessDetails.length > 0 ? 'Chi tiết nghiệp vụ & dữ liệu trước khi xóa' : 'Dữ liệu trước khi xóa')
-            : operationMode === 'create' && changes.length > 0
-              ? (businessDetails.length > 0 ? 'Chi tiết nghiệp vụ & dữ liệu được tạo' : 'Dữ liệu được tạo')
-              : 'Chi tiết nghiệp vụ & dữ liệu thay đổi'
+          const changeSectionTitle = definitionAuditHeading(log.action, operationMode)
           const module = auditModuleLabel(log.action, log.resource.type)
           const reference = resourceReference(log)
           const internalResourceId = log.resource.id && log.resource.id !== 'unknown' ? log.resource.id : undefined
@@ -619,11 +620,11 @@ export function AuditLogCatalogPage() {
           const endpoint = log.context?.method && log.context.path ? `${log.context.method} ${log.context.path}` : 'Tác vụ nội bộ'
           const requestCopyKey = `${log._id}:requestId`
           const resourceCopyKey = `${log._id}:resourceId`
-          return <Fragment key={log._id}><tr id={`audit-log-${log._id}`} className={`audit-log-row${isExpanded ? ' is-expanded' : ''}${highlightedId === log._id ? ' is-highlighted' : ''}`}><td><strong>{formatDate(log.occurredAt)}</strong><small className="data-table-secondary">{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p>{definitionSummary && <p className="audit-log-entry-summary">Thay đổi: {definitionSummary}</p>}<div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td className="data-table-center"><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td className="data-table-center"><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
+          return <Fragment key={log._id}><tr id={`audit-log-${log._id}`} className={`audit-log-row${isExpanded ? ' is-expanded' : ''}${highlightedId === log._id ? ' is-highlighted' : ''}`}><td><strong>{formatDate(log.occurredAt)}</strong><small className="data-table-secondary">{timeOnly(log.occurredAt)}</small></td><td><div className="audit-log-entry"><p className="audit-log-entry-sentence">{layoutOnly ? [sentenceParts.actor, 'Đã điều chỉnh bố cục sơ đồ quy trình'].filter(Boolean).join(' · ') : sentenceParts.actor ? <>{sentenceParts.prefix}<strong>{sentenceParts.actor}</strong>{sentenceParts.suffix}</> : sentenceParts.suffix}</p>{definitionSummary && <p className="audit-log-entry-summary">Thay đổi: {definitionSummary}</p>}<div><span className="audit-log-action-code">{log.action}</span>{reference && <><span aria-hidden="true">·</span><span>{reference}</span></>}</div></div></td><td className="data-table-center"><span className={`audit-outcome-badge audit-outcome-${log.outcome.toLowerCase()}`}>{outcomeLabel(log.outcome)}</span></td><td><span className="audit-module-tag">{module}</span></td><td className="data-table-center"><button className="audit-log-detail-toggle" type="button" aria-expanded={isExpanded} onClick={() => setExpandedId(isExpanded ? null : log._id)}><span>{isExpanded ? 'Thu gọn' : 'Xem'}</span>{isExpanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}</button></td></tr>
             {isExpanded && <tr className="audit-log-detail-row"><td colSpan={5}><div className="audit-log-detail-panel">
               {hasBusinessSection && (
                 <div className="audit-log-change-list">
-                  <h3>{changeSectionTitle}{changes.length > 0 && <span className="audit-log-change-count">{changes.length} thay đổi</span>}</h3>
+                  <h3>{changeSectionTitle}{showCount && changeSectionTitle === 'Nội dung thay đổi' && changes.length > 0 && <span className="audit-log-change-count">{changes.length} thay đổi</span>}</h3>
                   {businessDetails.map((detail) => (
                     <div className="audit-log-business-item" key={detail.label}>
                       <strong>{detail.label}</strong>

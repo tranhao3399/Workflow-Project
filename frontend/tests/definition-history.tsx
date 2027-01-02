@@ -124,14 +124,14 @@ async function checkMixedHistory(type: DefinitionResourceType) {
   const entries = [...document.querySelectorAll<HTMLElement>('.activity-log-row')]
   assert(entries.length === 5, 'Mixed history keeps server pagination')
   const simpleIndexes = isForm ? [0, 1, 2] : [0, 1]
-  for (const index of simpleIndexes) assert(!entries[index].querySelector('details') && entries[index].querySelector('p')?.textContent?.startsWith('Thay đổi:'), 'Simple changes must be readable without opening a table')
-  assert(entries[0].querySelector('p')?.textContent?.includes(isForm ? 'Đề nghị mua sắm thiết bị → Đề nghị mua sắm' : 'SLA: 24 giờ → 48 giờ'), 'Show both values inline, with units for SLA')
+  for (const index of simpleIndexes) assert(!entries[index].querySelector('details') && entries[index].querySelector('.definition-history-summary')?.textContent?.startsWith('Thay đổi:'), 'Simple changes must be readable without opening a table')
+  assert(entries[0].querySelector('.definition-history-summary')?.textContent?.includes(isForm ? 'Đề nghị mua sắm thiết bị → Đề nghị mua sắm' : 'SLA: 24 giờ → 48 giờ'), 'Show both values inline, with units for SLA')
   if (isForm) {
-    assert(entries[1].querySelector('p')?.textContent?.includes('Đã thêm trường “Số lượng”'), 'Show an added field by label')
-    assert(entries[2].querySelector('p')?.textContent?.includes('Đã xóa trường “Bảng chi tiết”'), 'Show a removed field by label')
+    assert(entries[1].querySelector('.definition-history-summary')?.textContent?.includes('Đã thêm trường “Số lượng”'), 'Show an added field by label')
+    assert(entries[2].querySelector('.definition-history-summary')?.textContent?.includes('Đã xóa trường “Bảng chi tiết”'), 'Show a removed field by label')
   }
   const disclosures = [...document.querySelectorAll<HTMLDetailsElement>('.definition-history-details')]
-  assert(disclosures.length >= 2 && disclosures.every(detail => !detail.open && detail.querySelector('summary')?.textContent?.startsWith('Xem chi tiết (')), 'Complex changes start collapsed')
+  assert(disclosures.length >= 2 && disclosures.every(detail => !detail.open && detail.querySelector('summary')?.textContent?.startsWith('Xem chi tiết')), 'Complex changes start collapsed')
   for (const detail of disclosures.slice(0, 2)) await act(async () => { detail.querySelector('summary')!.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
   assert(disclosures[0].open && disclosures[1].open && disclosures[0].querySelector('summary')?.textContent === 'Thu gọn chi tiết', 'Each record expands independently and updates its label')
   for (const detail of disclosures.slice(0, 2)) {
@@ -167,8 +167,8 @@ async function run() {
   await act(async () => release!())
   await settle()
   assert(document.querySelectorAll('.activity-log-row').length === 5, 'Initially show five events')
-  assert(document.querySelector('.activity-log-row strong')?.textContent?.startsWith('Nguyễn Minh Anh (EMP0024)'), 'Use the recorded actor name and employee code')
-  assert(document.querySelector('.activity-log-row p')?.textContent?.includes('Cấu trúc biểu mẫu: Đã cập nhật'), 'Show actual builder change categories')
+  assert(document.querySelector('.activity-log-row .definition-history-sentence')?.textContent?.startsWith('Nguyễn Minh Anh (EMP0024)'), 'Use the recorded actor name and employee code')
+  assert(document.querySelector('.activity-log-row .definition-history-summary')?.textContent?.includes('Cấu trúc biểu mẫu: Đã cập nhật'), 'Show actual builder change categories')
   assert(document.querySelector('.activity-log-row time')?.getAttribute('datetime') === timestamp, 'Show the newest event timestamp')
   await act(async () => document.querySelector<HTMLButtonElement>('.employee-activity-more button')!.click())
   await settle()
@@ -199,7 +199,7 @@ async function run() {
   mode = 'ok'
   await act(async () => release!())
   await settle()
-  assert([...document.querySelectorAll('.activity-log-row strong')].every((node) => node.textContent?.includes(workflow.name)), 'Ignore a previous definition response after switching resources')
+  assert([...document.querySelectorAll('.activity-log-row .definition-history-sentence')].every((node) => node.textContent?.includes('quy trình') && !node.textContent?.includes(form.name)), 'Ignore a previous definition response after switching resources')
   assert(queries.some((url) => url.pathname.endsWith(`/workflow-definitions/${workflowId}/activity`)), 'Use the scoped workflow history endpoint')
 
   mode = 'complex'
@@ -208,8 +208,8 @@ async function run() {
   const largeEntry = document.querySelector<HTMLElement>('.activity-log-row')!
   const disclosure = largeEntry.querySelector<HTMLDetailsElement>('.definition-history-details')!
   assert(!disclosure.open && largeEntry.getBoundingClientRect().height < 200, 'A large change must remain compact and collapsed by default')
-  assert((largeEntry.querySelector('p')?.textContent?.length ?? 0) < 220, 'Show a short change summary rather than all property paths')
-  assert(largeEntry.querySelector('p')?.textContent?.includes('Xóa 1 trường'), 'Summarize the actual removed field')
+  assert((largeEntry.querySelector('.definition-history-summary')?.textContent?.length ?? 0) < 220, 'Show a short change summary rather than all property paths')
+  assert(largeEntry.querySelector('.definition-history-summary')?.textContent?.includes('Xóa 1 trường'), 'Summarize the actual removed field')
   await act(async () => disclosure.querySelector('summary')!.click())
   await settle()
   const detailScroll = disclosure.querySelector<HTMLElement>('.definition-history-detail-scroll')!
@@ -226,11 +226,11 @@ async function run() {
   await settle()
   const [moved, redrawn, mixed, legacy] = document.querySelectorAll('.activity-log-row')
   for (const row of [moved, redrawn]) {
-    assert(row?.querySelector('strong')?.textContent === 'Nguyễn Minh Anh (EMP0024) · Đã điều chỉnh bố cục sơ đồ quy trình', 'Summarize layout edits on one line with the recorded performer')
-    assert(row.querySelector('time') && !row.querySelector('p, details'), 'Preserve the timestamp without a redundant summary or disclosure')
+    assert(row?.querySelector('.definition-history-sentence')?.textContent === 'Nguyễn Minh Anh (EMP0024) · Đã điều chỉnh bố cục sơ đồ quy trình', 'Summarize layout edits on one line with the recorded performer')
+    assert(row.querySelector('time') && !row.querySelector('.definition-history-summary, details'), 'Preserve the timestamp without a redundant summary or disclosure')
   }
   const mixedDetails = mixed?.querySelector<HTMLDetailsElement>('details')
-  assert(mixedDetails?.querySelector('summary')?.textContent === 'Xem chi tiết (1 thay đổi)', 'Count only the business change in a mixed layout update')
+  assert(mixedDetails?.querySelector('.definition-history-detail-heading')?.textContent === 'Nội dung thay đổi · 1 thay đổi', 'Count only the business change in a mixed layout update')
   await act(async () => mixedDetails!.querySelector('summary')!.click())
   const mixedCells = [...mixedDetails!.querySelectorAll('tbody td')].map(cell => cell.textContent)
   assert(mixedCells.length === 3 && mixedCells[1] === '24' && mixedCells[2] === '48', 'Preserve before and after SLA values without layout rows')

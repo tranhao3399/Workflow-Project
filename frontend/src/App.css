@@ -2812,6 +2812,38 @@ td strong {
   justify-content: flex-end;
   margin-top: 24px;
 }
+.builder-draft-dialog {
+  width: min(100%, 470px);
+  padding: 24px;
+}
+.builder-draft-dialog h2 {
+  margin: 0;
+  line-height: 1.35;
+}
+.builder-draft-dialog > p:not(.state-kicker) {
+  margin: 12px 0 0;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.builder-draft-dialog > p strong {
+  color: var(--erp-text);
+  font-weight: 600;
+}
+.builder-draft-dialog .modal-actions {
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.builder-draft-dialog .modal-actions button:focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .builder-draft-dialog {
+    padding: 20px;
+  }
+}
 .danger-button {
   border: 1px solid #a84040;
   border-radius: 5px;
@@ -15719,6 +15751,11 @@ label.role-permission-button-item:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dashboard-row-copy .dashboard-definition-audit-sentence {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .dashboard-row-copy .dashboard-request-title {
   min-width: 0;
   overflow: hidden;
@@ -16019,6 +16056,9 @@ label.role-permission-button-item:hover {
 }
 
 /* System audit log */
+.audit-log-catalog {
+  container: audit-catalog / inline-size;
+}
 .audit-log-catalog .list-toolbar {
   position: relative;
   z-index: 3;
@@ -16206,6 +16246,7 @@ label.role-permission-button-item:hover {
   gap: 7px;
 }
 .audit-log-entry-sentence {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--erp-text);
   font-size: inherit;
@@ -16478,12 +16519,29 @@ label.role-permission-button-item:hover {
   color: var(--erp-muted);
   font-size: 12px;
 }
-@media (max-width: 980px) {
-  .audit-log-detail-meta {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container audit-catalog (width < 920px) {
+  .audit-log-table {
+    --audit-table-min-width: 440px;
+    --audit-time-width: clamp(84px, 14cqw, 132px);
+    --audit-outcome-width: clamp(78px, 12cqw, 116px);
+    --audit-module-width: clamp(102px, 19cqw, 196px);
+    --audit-actions-width: clamp(90px, 14cqw, 100px);
+  }
+  .audit-log-table > :is(thead, tbody) > tr > :is(th, td):not([colspan]) {
+    padding-inline: 8px;
+  }
+  .audit-log-table .audit-outcome-badge {
+    min-width: 0;
+    padding-inline: 4px;
+    text-align: center;
+  }
+  .audit-log-table .audit-module-tag {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }
-@media (max-width: 680px) {
+@container audit-catalog (width < 520px) {
   .audit-log-detail-meta,
   .audit-log-business-item,
   .audit-log-change-item,
@@ -18121,8 +18179,14 @@ label.role-permission-button-item:hover {
 .definition-history-summary {
   overflow-wrap: anywhere;
 }
-.definition-history-content > strong {
+.activity-log-row .definition-history-sentence {
+  margin: 0;
+  color: var(--erp-text);
+  font-weight: 400;
   overflow-wrap: anywhere;
+}
+.definition-history-detail-heading {
+  font-weight: 600;
 }
 .definition-history-details {
   margin-top: 8px;

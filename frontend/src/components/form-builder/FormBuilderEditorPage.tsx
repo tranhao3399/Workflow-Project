@@ -101,6 +101,7 @@ import { ORGANIZATION_UNIT_TYPE_LABELS } from '../../utils/organization-tree';
 import { DefinitionStatusBadge } from '../StatusBadge';
 import { ErrorState, LoadingState } from '../DataStates';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { BuilderDraftDialog } from '../ui/BuilderDraftDialog';
 import type { AuthUser } from '../../types/auth';
 import { FilterSelect } from '../ui/FilterSelect';
 import { SurfaceCard } from '../ui/SurfaceCard';
@@ -1169,7 +1170,7 @@ export function FormBuilderEditorPage({
     setIsCloning(true);
     try {
       const cloned = await cloneFormDefinition(definition.id);
-      onNotify(`Đã tạo bản nháp biểu mẫu phiên bản ${cloned.version}.`);
+      onNotify('Đã tạo bản nháp biểu mẫu mới.');
       onOpen(cloned.id);
     } catch (error) {
       const existing = getDefinitionDraftConflict(error, 'FORM_DRAFT_EXISTS');
@@ -2504,28 +2505,24 @@ export function FormBuilderEditorPage({
 
       {definition && <DefinitionChangeHistory key={definition.id} resourceType="FORM_DEFINITION" resourceId={definition.id} resourceName={definition.name} currentUserId={currentUser?.id} refreshKey={definition.updatedAt} />}
 
-      {confirmation === 'DELETE' && (
-        <ConfirmDialog
-          title="Xóa bản nháp biểu mẫu?"
-          description={`Bản nháp ${definition?.name} (v${definition?.version}) sẽ bị xóa. Thao tác này không thể hoàn tác.`}
-          confirmLabel="Xóa bản nháp"
-          tone="danger"
+      {confirmation === 'DELETE' && definition && (
+        <BuilderDraftDialog
+          kind="form"
+          action="delete"
+          name={definition.name}
+          version={definition.version}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void removeDraft()}
           isConfirming={isDeleting}
-          confirmingLabel="Đang xóa..."
-          compact
         />
       )}
       {confirmation === 'CLONE' && (
-        <ConfirmDialog
-          title="Tạo phiên bản biểu mẫu mới?"
-          description={`Hệ thống sẽ sao chép biểu mẫu phiên bản ${definition?.version} thành bản nháp mới. Biểu mẫu và quy trình đang sử dụng vẫn được giữ nguyên.`}
-          confirmLabel="Tạo phiên bản mới"
+        <BuilderDraftDialog
+          kind="form"
+          action="clone"
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void cloneVersion()}
           isConfirming={isCloning}
-          confirmingLabel="Đang tạo..."
         />
       )}
       {existingDraft && (

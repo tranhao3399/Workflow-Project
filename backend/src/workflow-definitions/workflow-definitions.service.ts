@@ -616,7 +616,7 @@ export class WorkflowDefinitionsService {
           action: 'WORKFLOW.CLONED', description: 'Đã sao chép Workflow thành phiên bản nháp mới.', outcome: AuditOutcome.SUCCESS,
           resource: { type: 'WORKFLOW_DEFINITION', id: cloned._id.toString(), code: cloned.code, name: cloned.name },
           changes: { after: { code: cloned.code, name: cloned.name, version: cloned.version, status: cloned.status } },
-          metadata: { sourceWorkflowDefinitionId: source._id.toString(), sourceVersion: source.version, targetFormDefinitionId: targetForm._id.toString(), targetVersion: cloned.version },
+          metadata: { sourceWorkflowDefinitionId: source._id.toString(), sourceName: source.name, sourceVersion: source.version, targetFormDefinitionId: targetForm._id.toString(), targetVersion: cloned.version },
         }, session);
         return this.toResponse(cloned, new Map([[targetForm._id.toString(), targetForm as StoredForm]]));
       } catch (error) {
