@@ -1,6 +1,8 @@
 import { Types } from 'mongoose';
 import mongoose from 'mongoose';
 import { BpmnWorkflowCompilerService } from '../dist/workflow-definitions/bpmn-workflow-compiler.service.js';
+import { removeRetiredBpmnAttributes, withoutRetiredStepMetadata } from '../dist/workflow-definitions/retired-workflow-metadata.js';
+import { withoutRetiredFormSettings } from '../dist/form-definitions/retired-form-settings.js';
 import { WorkflowGraphValidatorService } from '../dist/workflow-definitions/workflow-graph-validator.service.js';
 
 function parseArgs(argv) {
@@ -134,7 +136,7 @@ async function loadFromApi({ apiUrl, email, password }) {
       version: form.version,
       status: form.status,
       fields: form.fields ?? [],
-      settings: form.settings ?? { allowSaveDraft: true, allowCancelAfterSubmit: false },
+      settings: form.settings ?? {},
       ...(form.previousVersionId ? { previousVersionId: new Types.ObjectId(form.previousVersionId) } : {}),
       publishedAt: form.publishedAt ? new Date(form.publishedAt) : undefined,
       archivedAt: form.archivedAt ? new Date(form.archivedAt) : undefined,
@@ -210,8 +212,8 @@ function remapCsvAttribute(xml, attrName, mapId) {
 }
 
 function normalizeFormSettings(settings, mapDepartmentId) {
-  if (!settings) return { allowSaveDraft: true, allowCancelAfterSubmit: false };
-  const next = { ...settings };
+  if (!settings) return {};
+  const next = withoutRetiredFormSettings(settings);
   if (Array.isArray(settings.allowedDepartmentIds)) {
     next.allowedDepartmentIds = settings.allowedDepartmentIds
       .map((id) => mapDepartmentId(String(id)))
@@ -346,9 +348,9 @@ async function main() {
         formDefinitionId: wf.formDefinitionId instanceof Types.ObjectId ? wf.formDefinitionId : new Types.ObjectId(wf.formDefinitionId),
         formVersion: wf.formVersion,
         status: wf.status,
-        bpmnXml: xml,
+        bpmnXml: compiled.valid ? removeRetiredBpmnAttributes(xml) : xml,
         startStepKey: compiled.compiled?.startStepKey ?? wf.startStepKey,
-        steps: compiled.compiled?.steps ?? wf.steps ?? [],
+        steps: compiled.compiled?.steps ?? withoutRetiredStepMetadata(wf.steps ?? []),
         ...(wf.previousVersionId ? { previousVersionId: wf.previousVersionId instanceof Types.ObjectId ? wf.previousVersionId : new Types.ObjectId(wf.previousVersionId) } : {}),
         ...(wf.publishedAt ? { publishedAt: new Date(wf.publishedAt) } : {}),
         ...(wf.archivedAt ? { archivedAt: new Date(wf.archivedAt) } : {}),

@@ -73,7 +73,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
           workUnitId: storeId,
         },
       },
-      { type: 'REQUESTER_PARENT_WORK_UNIT_MANAGER', includeInactive: false },
+      { type: 'REQUESTER_PARENT_WORK_UNIT_MANAGER' },
       {},
     );
 
@@ -118,7 +118,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
           workUnitId: storeId,
         },
       },
-      { type: 'REQUESTER_WORK_UNIT_MANAGER', includeInactive: false },
+      { type: 'REQUESTER_WORK_UNIT_MANAGER' },
       {},
     );
 
@@ -174,7 +174,6 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
       },
       {
         type: 'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
-        includeInactive: false,
       },
       {},
     );
@@ -242,7 +241,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
           workUnitId: storeId,
         },
       },
-      { type: 'COMPANY_MANAGER', includeInactive: false },
+      { type: 'COMPANY_MANAGER' },
       {},
     );
 
@@ -264,7 +263,6 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
         { requesterSnapshot: {} },
         {
           type: 'REQUESTER_FUNCTIONAL_DEPARTMENT_MANAGER',
-          includeInactive: false,
         },
         {},
       ),
@@ -297,7 +295,7 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
     await expect(
       (service as unknown as RuleResolver).resolveRuleUsers(
         { requesterSnapshot: { departmentId: firstId } },
-        { type: 'COMPANY_MANAGER', includeInactive: false },
+        { type: 'COMPANY_MANAGER' },
         {},
       ),
     ).rejects.toMatchObject({
@@ -362,9 +360,8 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
         requesterUserId,
         requesterSnapshot: { departmentId: deptId },
       } as never,
-      { type: ruleType, roleIds: [roleId], userIds: [accountantUser1Id, accountantUser2Id], includeInactive: false },
+      { type: ruleType, roleIds: [roleId], userIds: [accountantUser1Id, accountantUser2Id] },
       {} as never,
-      { allowSelfApproval: false },
     );
 
     expect(resolved.map((item) => item.userId.toString())).toEqual(
@@ -393,9 +390,8 @@ describe('AssigneeResolverService organization hierarchy rules', () => {
           requesterUserId: new Types.ObjectId(),
           requesterSnapshot: { departmentId: deptId },
         } as never,
-        { type: 'ROLE_IN_REQUESTER_DEPARTMENT', roleIds: [roleId], includeInactive: false },
+        { type: 'ROLE_IN_REQUESTER_DEPARTMENT', roleIds: [roleId] },
         {} as never,
-        { allowSelfApproval: false },
       ),
     ).rejects.toMatchObject({
       response: {

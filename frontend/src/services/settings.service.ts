@@ -7,12 +7,11 @@ import type {
   SystemSettings,
   EmailEventSettings,
 } from '../types/settings'
-import type { DashboardView } from '../types/erp'
 import { apiClient } from './api-client'
 import { configurePasswordPolicy } from '../utils/password-policy'
 
 export interface UpdateSystemSettingsInput {
-  general?: Partial<Pick<GeneralSystemSettings, 'companyName' | 'systemName' | 'companyTagline' | 'supportEmail' | 'dateFormat'>>
+  general?: Partial<Pick<GeneralSystemSettings, 'companyName' | 'systemName' | 'companyTagline' | 'supportEmail'>>
   email?: {
     enabled?: boolean
     smtpHost?: string
@@ -30,11 +29,6 @@ export interface UpdateSystemSettingsInput {
 
 export interface UpdatePersonalPreferencesInput {
   emailNotifications?: Partial<EmailEventSettings>
-  workspace?: {
-    defaultDashboardView?: DashboardView | ''
-    defaultPageSize?: 10 | 20 | 50
-    sidebarCollapsedByDefault?: boolean
-  }
 }
 
 export async function getPublicSettings(): Promise<PublicSystemSettings> {

@@ -21,9 +21,6 @@ export class PasswordResetRequest {
   @Prop({ required: true, default: 0, min: 0 })
   attemptCount: number;
 
-  @Prop({ required: true, min: 1 })
-  maxAttempts: number;
-
   @Prop({ required: true })
   lastSentAt: Date;
 

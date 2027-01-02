@@ -1350,7 +1350,7 @@ export function FormFieldProperties({
             </summary>
             <div className="form-builder-advanced-section-body">
               <PropertyField
-                label="Mã biến (Field ID)"
+                label="Mã biến"
                 required={!isLockedKey}
                 error={keyError}
               >

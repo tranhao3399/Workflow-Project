@@ -206,6 +206,23 @@ describe('ApprovalsService conflict context', () => {
 });
 
 describe('ApprovalsService reassign candidate security and self-approval', () => {
+  it('rejects the requester deciding a legacy self-assigned task before any mutation', async () => {
+    const requesterUserId = new Types.ObjectId();
+    const requestId = new Types.ObjectId();
+    const taskId = new Types.ObjectId();
+    const { service } = createServiceHarness({
+      inTxTask: { _id: taskId, requestId, assigneeUserId: requesterUserId, stepKey: 'REVIEW', stepRunNo: 1, status: 'PENDING' },
+      outTxRequest: {
+        _id: requestId, requesterUserId, status: 'IN_PROGRESS', currentStepKey: 'REVIEW', currentStepRunNo: 1,
+        workflowSnapshot: { steps: [{ stepKey: 'REVIEW', allowSelfApproval: true }] },
+      },
+      outTxTask: null,
+      decidedTask: null,
+    });
+    await expect(service.approve(dummyContext, requesterUserId.toString(), taskId.toString(), undefined, ['APPROVALS.HANDLE']))
+      .rejects.toMatchObject({ status: 403, response: { code: 'SELF_APPROVAL_NOT_ALLOWED' } });
+  });
+
   it('given scoped reassignment policy results, when listing candidates, then returns only those candidates with business labels', async () => {
     const taskId = new Types.ObjectId();
     const requestId = new Types.ObjectId();

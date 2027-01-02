@@ -43,7 +43,7 @@ export class AssigneeResolverService {
     request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session: ClientSession,
-    options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
+    options?: { directManagerEmployeeId?: string | null },
   ): Promise<ResolvedAssignee[]> {
     const { snapshots, approverRoles } = await this.eligibleAssignees(request, rule, session, options);
     if (!snapshots.length) {
@@ -92,7 +92,7 @@ export class AssigneeResolverService {
     request: AssigneeRequest,
     rule: RuntimeAssigneeRule,
     session?: ClientSession,
-    options?: { allowSelfApproval?: boolean; directManagerEmployeeId?: string | null },
+    options?: { directManagerEmployeeId?: string | null },
   ) {
     const directManagerId = options?.directManagerEmployeeId;
     const routingRequest = directManagerId !== undefined && rule.type === 'REQUESTER_DIRECT_MANAGER'
@@ -139,9 +139,8 @@ export class AssigneeResolverService {
       approverRoles.map((role) => role._id.toString()),
     );
 
-    const excludeSelf = options?.allowSelfApproval !== true;
     const eligible = candidates.filter((user) => {
-      if (excludeSelf && request.requesterUserId && user._id.equals(request.requesterUserId)) {
+      if (request.requesterUserId && user._id.equals(request.requesterUserId)) {
         return false;
       }
       if (!user.employeeId || !employeesById.has(user.employeeId.toString()))

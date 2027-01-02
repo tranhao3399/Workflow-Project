@@ -10,11 +10,6 @@ export interface UserPreferences {
     decisionCompleted?: boolean;
     slaOverdue?: boolean;
   };
-  workspace?: {
-    defaultDashboardView?: 'MY_WORK' | 'HR' | 'SYSTEM';
-    defaultPageSize?: 10 | 20 | 50;
-    sidebarCollapsedByDefault?: boolean;
-  };
 }
 
 @Schema({ timestamps: true, collection: 'users' })

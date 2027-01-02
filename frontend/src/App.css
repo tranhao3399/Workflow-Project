@@ -2915,7 +2915,7 @@ td strong {
 
 @media (max-width: 1080px) {
   .topbar {
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 420px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 420px) minmax(max-content, 1fr);
     padding: 0 24px;
   }
   .document-scrollbar-absent .workspace-main .topbar {
@@ -3615,6 +3615,8 @@ kbd {
   top: calc(100% + 8px);
   right: 0;
   width: min(410px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--erp-border);
   border-radius: 10px;
@@ -3622,6 +3624,7 @@ kbd {
   box-shadow: var(--erp-shadow-popover);
 }
 .notification-popover-header {
+  flex: 0 0 auto;
   min-height: 58px;
   display: flex;
   align-items: center;
@@ -3653,6 +3656,9 @@ kbd {
 }
 .notification-list {
   display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 .notification-item {
   position: relative;
@@ -3741,6 +3747,7 @@ kbd {
   text-align: left;
 }
 .notification-popover-footer {
+  flex: 0 0 auto;
   padding: 8px;
   border-top: 1px solid var(--erp-border);
 }
@@ -8558,6 +8565,7 @@ td strong,
 .form-builder-editor-card {
   margin-top: 0;
   overflow: visible;
+  container-type: inline-size;
 }
 .form-builder-editor-toolbar {
   min-height: 54px;
@@ -8884,12 +8892,35 @@ td strong,
   font-weight: 750;
   line-height: 1.35;
 }
-.form-builder-sheet.is-drop-sheet-end::after {
-  content: "";
-  display: block;
-  height: 3px;
-  border-radius: 999px;
+.form-builder-drop-indicator {
+  position: absolute;
+  z-index: 5;
+  border-radius: 1px;
   background: var(--erp-primary);
+  pointer-events: none;
+}
+.form-builder-empty-drag-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.form-builder-drag-preview {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1100;
+  max-width: min(240px, 50vw);
+  padding: 8px 12px;
+  border: 1px solid var(--erp-border-strong);
+  border-radius: 8px;
+  background: var(--erp-surface);
+  box-shadow: var(--erp-shadow);
+  color: var(--erp-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 .form-builder-canvas-list {
   display: grid;
@@ -8930,61 +8961,20 @@ td strong,
 .form-builder-canvas-field.is-dragging > .form-builder-field-preview-trigger {
   opacity: 0.42;
 }
-:is(.form-builder-canvas-list.is-dragging-active, .form-builder-canvas-content[data-dragging="true"]) .form-builder-field-preview-trigger {
+.form-builder-canvas-content[data-dragging="true"] .form-builder-field-preview-trigger {
   pointer-events: none;
 }
-:is(.form-builder-canvas-list.is-dragging-active, .form-builder-canvas-content[data-dragging="true"]) .form-builder-field-floating-actions {
+.form-builder-canvas-content[data-dragging="true"] .form-builder-field-floating-actions {
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
-.form-builder-canvas-field.is-drop-before-row::before,
-.form-builder-canvas-field.is-drop-after-row::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 5;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--erp-primary);
-  pointer-events: none;
-}
-.form-builder-canvas-field.is-drop-before-row.is-row-bridge-right::before,
-.form-builder-canvas-field.is-drop-after-row.is-row-bridge-right::after {
-  /* Bridge the grid gap, both card borders and the next line's rounded cap. */
-  right: -18px;
-}
-.form-builder-canvas-field.is-drop-before-row::before {
-  top: -8px;
-}
-.form-builder-canvas-field.is-drop-after-row::after {
-  bottom: -8px;
-}
-:is(.form-builder-canvas-list.is-dragging-active, .form-builder-canvas-content[data-dragging="true"]) .form-builder-canvas-field,
-:is(.form-builder-canvas-list.is-dragging-active, .form-builder-canvas-content[data-dragging="true"]) .form-builder-canvas-field:hover {
+.form-builder-canvas-content[data-dragging="true"] .form-builder-canvas-field,
+.form-builder-canvas-content[data-dragging="true"] .form-builder-canvas-field:hover {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
   transition: none;
-}
-.form-builder-canvas-field.is-drop-before-col::before,
-.form-builder-canvas-field.is-drop-after-col::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  z-index: 5;
-  width: 3px;
-  border-radius: 999px;
-  background: var(--erp-primary);
-  pointer-events: none;
-}
-.form-builder-canvas-field.is-drop-before-col::before {
-  left: -9px;
-}
-.form-builder-canvas-field.is-drop-after-col::after {
-  right: -9px;
 }
 .form-builder-field-floating-actions {
   position: absolute;
@@ -9065,6 +9055,7 @@ td strong,
   width: 100%;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 7px;
   padding: 0;
@@ -9318,8 +9309,7 @@ td strong,
   font: inherit;
   font-size: 12.5px;
 }
-.form-builder-empty-canvas:hover:not(:disabled),
-.form-builder-empty-canvas.is-drag-over {
+.form-builder-canvas-content:not([data-dragging]) .form-builder-empty-canvas:hover:not(:disabled) {
   border-color: var(--erp-primary);
   color: var(--erp-primary);
   background: var(--erp-primary-tint);
@@ -9901,7 +9891,7 @@ td strong,
     grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
   }
 }
-@media (max-width: 860px) {
+@container (max-width: 700px) {
   .form-builder-editor-layout {
     height: auto;
     grid-template-columns: 1fr;

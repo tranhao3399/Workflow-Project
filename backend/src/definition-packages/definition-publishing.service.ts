@@ -15,6 +15,7 @@ import { AuditOutcome } from '../audit-logs/enums/audit-outcome.enum.js';
 import { isMongoDuplicateKeyError } from '../common/database/mongo-errors.js';
 import type { RequestWithContext } from '../common/http/request-context.interface.js';
 import { DynamicFormValidatorService } from '../form-definitions/dynamic-form-validator.service.js';
+import { withoutRetiredFormSettings } from '../form-definitions/retired-form-settings.js';
 import {
   FormDefinition,
   type FormDefinitionDocument,
@@ -31,6 +32,7 @@ import {
 } from './dto/definition-package.dto.js';
 import { WorkflowGraphValidatorService } from '../workflow-definitions/workflow-graph-validator.service.js';
 import { BpmnWorkflowCompilerService } from '../workflow-definitions/bpmn-workflow-compiler.service.js';
+import { removeRetiredBpmnAttributes } from '../workflow-definitions/retired-workflow-metadata.js';
 import { WorkflowDefinitionsService } from '../workflow-definitions/workflow-definitions.service.js';
 
 type PackageOperation = 'PUBLISH' | 'DEACTIVATE' | 'REACTIVATE' | 'ARCHIVE';
@@ -68,8 +70,9 @@ export class DefinitionPublishingService {
 
       const now = new Date();
       this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
+      if (mode === 'FULL_PACKAGE') pair.form.settings = withoutRetiredFormSettings(pair.form.settings ?? {});
       this.prepareForPublish(pair, actorId, now, true, mode);
-      await this.validateForPublish(pair, session);
+      await this.validateForPublish(pair, session, 'publish');
       const auditContext = mode === 'FULL_PACKAGE'
         ? await this.archivePublishedPackage(pair, actorId, session)
         : await this.archivePublishedWorkflow(pair, actorId, session);
@@ -123,7 +126,7 @@ export class DefinitionPublishingService {
       const now = new Date();
       this.formValidator.assertDefinitionValid(pair.form.fields, pair.form.settings);
       this.prepareForPublish(pair, actorId, now, false);
-      await this.validateForPublish(pair, session);
+      await this.validateForPublish(pair, session, 'reactivate');
       await pair.form.save({ session });
       await pair.workflow.save({ session });
       await this.recordPackageAudit(request, pair, 'REACTIVATE', 'INACTIVE', session);
@@ -328,12 +331,16 @@ export class DefinitionPublishingService {
     pair.workflow.publishedAt = resetPublication || !pair.workflow.publishedAt ? now : pair.workflow.publishedAt;
   }
 
-  private async validateForPublish(pair: DefinitionPair, session: ClientSession): Promise<void> {
+  private async validateForPublish(pair: DefinitionPair, session: ClientSession, action: 'publish' | 'reactivate'): Promise<void> {
     try {
-      const compiled = this.bpmnCompiler.compileOrThrow(pair.workflow.bpmnXml ?? '', pair.form.fields);
-      pair.workflow.startStepKey = compiled.startStepKey;
-      pair.workflow.steps = compiled.steps;
-      const graphValidation = this.workflowValidator.validate(pair.workflow.startStepKey, pair.workflow.steps, pair.form.fields);
+      const compiled = this.bpmnCompiler.compileOrThrow(pair.workflow.bpmnXml ?? '', pair.form.fields,
+        action === 'publish' ? { legacyRequesterDepartmentScope: 'deny' } : undefined);
+      if (action === 'publish') {
+        pair.workflow.startStepKey = compiled.startStepKey;
+        pair.workflow.steps = compiled.steps;
+        pair.workflow.bpmnXml = removeRetiredBpmnAttributes(pair.workflow.bpmnXml ?? '');
+      }
+      const graphValidation = this.workflowValidator.validate(compiled.startStepKey, compiled.steps, pair.form.fields);
       if (!graphValidation.valid) {
         throw new BadRequestException({
           code: 'WORKFLOW_INVALID',
@@ -341,8 +348,8 @@ export class DefinitionPublishingService {
           field: graphValidation.errors[0]?.path,
         });
       }
-      await this.workflowDefinitions?.assertApprovalStepAssigneesAuthorized(pair.workflow.steps, session);
-      await this.workflowDefinitions?.assertNotificationRecipientsValid(pair.workflow.steps, session);
+      await this.workflowDefinitions?.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
+      await this.workflowDefinitions?.assertNotificationRecipientsValid(compiled.steps, session);
       await pair.form.validate();
       await pair.workflow.validate();
     } catch (error) {

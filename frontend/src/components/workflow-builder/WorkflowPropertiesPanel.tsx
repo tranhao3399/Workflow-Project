@@ -772,7 +772,7 @@ function AssigneeRuleFieldset({
   ].map((type) => ({ value: type, label: assigneeRuleLabels[type] }))
 
   const setRule = (patch: Partial<WorkflowAssigneeRule>) =>
-    onChange({ ...rule, ...patch, includeInactive: false })
+    onChange({ ...rule, ...patch })
 
   return (
     <>
@@ -786,7 +786,7 @@ function AssigneeRuleFieldset({
           placeholder={isRoleRule ? `${assigneeRuleLabels[rule.type]} (cấu hình cũ)` : undefined}
           options={assigneeRuleOptions}
           onChange={(value) => {
-            if (value !== selectValue) onChange({ type: value as AssigneeRuleType, includeInactive: false })
+            if (value !== selectValue) onChange({ type: value as AssigneeRuleType })
           }}
         />
       </PropertyField>
@@ -838,7 +838,8 @@ function SwitchRow({ label, checked, disabled, onChange }: {
   )
 }
 
-const scopeOptions = Object.entries(positionScopeLabels).map(([value, label]) => ({ value, label }))
+const configurableScopes = ['POSITION', 'POSITION_IN_DEPARTMENT'] as const satisfies readonly PositionScope[]
+const scopeOptions = configurableScopes.map((value) => ({ value, label: positionScopeLabels[value] }))
 
 function PositionScopeFields({ scope, rule, referenceData, disabled, positionLabel, notification, scopeError, error, onChange }: {
   scope: PositionScope
@@ -854,6 +855,7 @@ function PositionScopeFields({ scope, rule, referenceData, disabled, positionLab
   const departments = referenceData.departments ?? []
   const selectedDepartment = departments.find((department) => department.id === rule.departmentId)
   const fixedDepartment = scope === 'POSITION_IN_DEPARTMENT'
+  const legacyScope = scope === 'POSITION_IN_REQUESTER_DEPARTMENT'
   const departmentError = error('departmentId')
   const availablePositions = (type: PositionScope, department?: typeof selectedDepartment) => {
     if (type !== 'POSITION_IN_DEPARTMENT') return referenceData.positions
@@ -864,16 +866,18 @@ function PositionScopeFields({ scope, rule, referenceData, disabled, positionLab
     const department = departments.find((item) => item.id === departmentId)
     const validIds = new Set(availablePositions(type, department).map((item) => item.id))
     onChange({ type, ...(type === 'POSITION_IN_DEPARTMENT' && departmentId ? { departmentId } : {}),
-      positionIds: positionIds.filter((id) => validIds.has(id)), includeInactive: false })
+      positionIds: positionIds.filter((id) => validIds.has(id)) })
   }
   const scopedPositions = availablePositions(scope, selectedDepartment)
   return (
     <>
       <PropertyField label="Phạm vi phòng ban" required error={scopeError}>
         <FilterSelect ariaLabel="Phạm vi phòng ban" menuPortal menuPlacement="auto" value={scope} options={scopeOptions}
+          placeholder={legacyScope ? `${positionScopeLabels[scope]} (cấu hình cũ)` : undefined}
           disabled={disabled} invalid={Boolean(scopeError)} onChange={(value) => {
-            if (value !== scope && isPositionScope(value)) update(value)
+            if (value !== scope && (value === 'POSITION' || value === 'POSITION_IN_DEPARTMENT')) update(value)
           }} />
+        {legacyScope && !disabled && !scopeError && <WorkflowFieldHint>Chọn Toàn công ty hoặc Phòng ban cụ thể trước khi phát hành.</WorkflowFieldHint>}
       </PropertyField>
       {fixedDepartment && <PropertyField label="Phòng ban" required error={departmentError}>
         <FilterSelect
@@ -894,7 +898,7 @@ function PositionScopeFields({ scope, rule, referenceData, disabled, positionLab
         required
         items={scopedPositions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
         selected={rule.positionIds ?? []}
-        disabled={disabled || (fixedDepartment && !selectedDepartment)}
+        disabled={disabled || legacyScope || (fixedDepartment && !selectedDepartment)}
         emptyText={fixedDepartment && !selectedDepartment ? 'Chọn phòng ban để xem chức danh.' : undefined}
         error={error('positionIds')}
         searchPlaceholder="Tìm theo tên hoặc mã chức danh..."

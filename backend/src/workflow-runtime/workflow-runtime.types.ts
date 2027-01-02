@@ -16,7 +16,6 @@ export interface RuntimeAssigneeRule {
   positionIds?: Types.ObjectId[];
   userIds?: Types.ObjectId[];
   departmentId?: Types.ObjectId;
-  includeInactive: boolean;
 }
 
 export interface RuntimeCondition {
@@ -40,7 +39,6 @@ export interface RuntimeWorkflowStep {
   type: WorkflowStepType;
   assigneeRule?: RuntimeAssigneeRule;
   approvalMode?: ApprovalMode;
-  allowSelfApproval?: boolean;
   dueInHours?: number;
   condition?: RuntimeCondition;
   actionConfig?: RuntimeActionConfig;

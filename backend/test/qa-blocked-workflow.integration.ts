@@ -178,7 +178,7 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
     const org = await organization();
     const manager = type === 'REQUESTER_DEPARTMENT_MANAGER' ? org.childManager : org.parentManager;
     if (!available) await connection.model('User').updateOne({ _id: manager.user._id }, { $set: { isActive: false } });
-    const request = await draft(org, { startStepKey: 'REVIEW', steps: [{ stepKey: 'REVIEW', name: 'Historical manager approval', type: 'APPROVAL', assigneeRule: { type, includeInactive: false }, approvalMode: 'ANY', onNextStepKey: 'END' }, endStep] });
+    const request = await draft(org, { startStepKey: 'REVIEW', steps: [{ stepKey: 'REVIEW', name: 'Historical manager approval', type: 'APPROVAL', assigneeRule: { type }, approvalMode: 'ANY', onNextStepKey: 'END' }, endStep] });
     expect(request.requesterSnapshot.workUnitId).toBeUndefined();
     if (available) {
       await expect(start(request.id)).resolves.toMatchObject({ state: 'AWAITING_APPROVAL', requestStatus: 'IN_PROGRESS' });
@@ -197,7 +197,7 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
 
   it('given a modern snapshot with workUnitId, then preserve the existing work-unit semantics of the legacy alias', async () => {
     const org = await organization();
-    const request = await draft(org, { startStepKey: 'REVIEW', steps: [{ stepKey: 'REVIEW', name: 'Existing work-unit routing', type: 'APPROVAL', assigneeRule: { type: 'REQUESTER_DEPARTMENT_MANAGER', includeInactive: false }, approvalMode: 'ANY', onNextStepKey: 'END' }, endStep] }, true);
+    const request = await draft(org, { startStepKey: 'REVIEW', steps: [{ stepKey: 'REVIEW', name: 'Existing work-unit routing', type: 'APPROVAL', assigneeRule: { type: 'REQUESTER_DEPARTMENT_MANAGER' }, approvalMode: 'ANY', onNextStepKey: 'END' }, endStep] }, true);
     await start(request.id);
     const task = await connection.model('ApprovalTask').findOne({ requestId: request._id });
     expect(task!.assigneeUserId.toString()).toBe(org.parentManager.user.id);
@@ -208,10 +208,10 @@ describe('Previously blocked publication, legacy assignment and purchase cases',
     const accountantRole = await connection.model('Role').create({ key: `ACCOUNTANT_${new Types.ObjectId()}`, name: 'QA accountant', nameNormalized: 'qa accountant', isActive: true, permissionKeys: [] });
     const accountant = await person(org.child._id, 'QA accountant', accountantRole._id);
     const request = await draft(org, { startStepKey: 'REGION', steps: [
-      { stepKey: 'REGION', name: 'Regional manager approval', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [org.childManager.user._id], includeInactive: false }, onNextStepKey: 'LIMIT' },
+      { stepKey: 'REGION', name: 'Regional manager approval', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [org.childManager.user._id] }, onNextStepKey: 'LIMIT' },
       { stepKey: 'LIMIT', name: 'Purchase limit', type: 'CONDITION', condition: { source: 'FORM_FIELD', fieldKey: 'amount', operator: 'LESS_THAN_OR_EQUALS', value: 50_000_000 }, onTrueStepKey: 'ACCOUNTING', onFalseStepKey: 'DIRECTOR' },
-      { stepKey: 'DIRECTOR', name: 'Director approval', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [org.parentManager.user._id], includeInactive: false }, onNextStepKey: 'ACCOUNTING' },
-      { stepKey: 'ACCOUNTING', name: 'Notify accounting', type: 'ACTION', actionConfig: { actionType: 'SEND_NOTIFICATION', assigneeRule: { type: 'ROLE', roleIds: [accountantRole._id], includeInactive: false } }, onNextStepKey: 'END' },
+      { stepKey: 'DIRECTOR', name: 'Director approval', type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [org.parentManager.user._id] }, onNextStepKey: 'ACCOUNTING' },
+      { stepKey: 'ACCOUNTING', name: 'Notify accounting', type: 'ACTION', actionConfig: { actionType: 'SEND_NOTIFICATION', assigneeRule: { type: 'ROLE', roleIds: [accountantRole._id] } }, onNextStepKey: 'END' },
       endStep,
     ] });
     await connection.model('Request').updateOne({ _id: request._id }, { $set: { formData: { amount } } });

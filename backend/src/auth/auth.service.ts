@@ -123,7 +123,6 @@ export class AuthService {
           passwordVersion: user.passwordVersion ?? 0,
           otpHash,
           attemptCount: 0,
-          maxAttempts: PASSWORD_RESET_MAX_ATTEMPTS,
           lastSentAt: now,
           status: 'PENDING',
           expiresAt: new Date(now.getTime() + PASSWORD_RESET_TTL_MS),

@@ -145,7 +145,7 @@ export class RequestAccessPolicy {
     userId: string,
     _permissionKeys: readonly string[],
   ): Promise<string | undefined> {
-    if (request.status !== 'IN_PROGRESS') {
+    if (request.status !== 'IN_PROGRESS' || request.requesterUserId?.toString() === userId) {
       return undefined;
     }
     const task = await this.tasks

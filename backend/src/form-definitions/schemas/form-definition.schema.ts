@@ -157,7 +157,6 @@ export const FormFieldSchema = SchemaFactory.createForClass(FormField);
 export class FormLeaveDeductionSettings {
   @Prop({ required: true, default: false }) enabled: boolean;
   @Prop({ required: false, trim: true, maxlength: 80 }) fieldKey?: string;
-  @Prop({ required: false, default: false }) allowNegative?: boolean;
 }
 export const FormLeaveDeductionSettingsSchema = SchemaFactory.createForClass(FormLeaveDeductionSettings);
 
@@ -166,9 +165,6 @@ export type FormAccessScope = (typeof formAccessScopes)[number];
 
 @Schema({ _id: false })
 export class FormSettings {
-  @Prop({ required: true, default: true }) allowSaveDraft: boolean;
-  @Prop({ required: true, default: false }) allowCancelAfterSubmit: boolean;
-  @Prop({ required: false, trim: true, maxlength: 300 }) titleTemplate?: string;
   @Prop({ required: false, trim: true, maxlength: 2000 }) instructions?: string;
   @Prop({ type: FormLeaveDeductionSettingsSchema, required: false })
   leaveDeduction?: FormLeaveDeductionSettings;

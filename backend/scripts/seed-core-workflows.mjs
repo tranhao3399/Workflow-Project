@@ -288,12 +288,9 @@ async function main() {
   ];
 
   const leaveFormSettings = {
-    allowSaveDraft: true,
-    allowCancelAfterSubmit: false,
     leaveDeduction: {
       enabled: true,
       fieldKey: 'so_ngay_nghi',
-      allowNegative: false,
     },
   };
 
@@ -307,7 +304,7 @@ async function main() {
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_Manager" name="Quản lý phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${managerApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Manager_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" ${managerApprovers} dueInHours="24" nextFlow="Flow_Manager_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Manager_To_Gateway</bpmn:outgoing>
@@ -330,7 +327,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="UserTask_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowReassign="true" ${directorApprovers} dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Need_Director</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_To_Gateway</bpmn:outgoing>
@@ -345,7 +342,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:serviceTask id="ServiceTask_DeductLeave" name="Khấu trừ quỹ phép năm">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_DEDUCT_LEAVE" actionType="BALANCE_DEDUCT" fieldKey="so_ngay_nghi" allowNegative="false" nextFlow="Flow_Deduct_To_Approved" />
+        <wf:action stepKey="ACTION_DEDUCT_LEAVE" actionType="BALANCE_DEDUCT" fieldKey="so_ngay_nghi" nextFlow="Flow_Deduct_To_Approved" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Short_Leave</bpmn:incoming>
       <bpmn:incoming>Flow_Dir_Approved</bpmn:incoming>
@@ -706,8 +703,6 @@ async function main() {
   ];
 
   const expenseFormSettings = {
-    allowSaveDraft: true,
-    allowCancelAfterSubmit: false,
   };
 
   formValidator.assertDefinitionValid(expenseFormFields, expenseFormSettings);
@@ -720,7 +715,7 @@ async function main() {
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_Accountant" name="Quản lý / Kế toán thẩm định">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${expenseApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" ${expenseApprovers} dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Accountant_To_Gateway</bpmn:outgoing>
@@ -743,7 +738,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="UserTask_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowReassign="true" ${directorApprovers} dueInHours="48" nextFlow="Flow_Director_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Need_Director</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_To_Gateway</bpmn:outgoing>
@@ -758,7 +753,7 @@ async function main() {
     </bpmn:exclusiveGateway>
     <bpmn:serviceTask id="ServiceTask_NotifyAccountant" name="Thông báo kế toán chi tiền">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" ${notificationTarget} includeInactive="false" notificationTitle="Phiếu tạm ứng / thanh toán đã được duyệt" notificationMessage="Phiếu đề xuất tạm ứng hoặc thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Notify_To_Approved" />
+        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" ${notificationTarget} notificationTitle="Phiếu tạm ứng / thanh toán đã được duyệt" notificationMessage="Phiếu đề xuất tạm ứng hoặc thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Notify_To_Approved" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Within_Limit</bpmn:incoming>
       <bpmn:incoming>Flow_Dir_Approved</bpmn:incoming>

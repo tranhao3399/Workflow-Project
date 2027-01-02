@@ -243,7 +243,7 @@ describe('Approval actor lifecycle HTTP regression', () => {
     expect((await http.patch(`/api/departments/${ids.department}`).auth(adminToken, { type: 'bearer' }).send({ managerEmployeeId: ids.employeeC.toString() })).status).toBe(200);
     expect((await http.patch(`/api/employees/${ids.employeeA}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false })).status).toBe(200);
     const owner = (await records('employees').findOne({ _id: ids.ownerEmployee }))!;
-    const candidates = await app.get(AssigneeResolverService).resolveCandidates({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner', managerEmployeeId: owner.managerId } } as never, { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false });
+    const candidates = await app.get(AssigneeResolverService).resolveCandidates({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner', managerEmployeeId: owner.managerId } } as never, { type: 'REQUESTER_DIRECT_MANAGER' });
     expect(candidates.map(candidate => candidate.userId.toString())).toEqual([ids.other.toString()]);
   });
 
@@ -287,7 +287,7 @@ describe('Approval actor lifecycle HTTP regression', () => {
     await records('approval_tasks').deleteMany({});
     const resolver = app.get(AssigneeResolverService);
     const assignment = connection.transaction(async session => {
-      await resolver.resolve({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner' } } as never, { type: 'SPECIFIC_USER', userIds: [ids.approver], includeInactive: false }, session);
+      await resolver.resolve({ requesterUserId: ids.owner, requesterSnapshot: { fullName: 'Owner' } } as never, { type: 'SPECIFIC_USER', userIds: [ids.approver] }, session);
       await records('approval_tasks').insertOne(taskRecord(), { session });
     });
     const offboarding = http.patch(`/api/employees/${ids.employeeA}`).auth(adminToken, { type: 'bearer' }).send({ isActive: false });

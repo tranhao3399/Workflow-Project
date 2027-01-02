@@ -521,7 +521,7 @@ describe('Workflow business integration', () => {
   });
 
   it.each(['POSITION', 'POSITION_IN_REQUESTER_DEPARTMENT', 'POSITION_IN_DEPARTMENT'] as const)(
-    'publishes both task kinds with %s, assigns eligible approvers and sends one notice per current recipient',
+    'enforces authoring policy for %s on both task kinds and keeps their runtime behavior',
     async (type) => {
       const fixture = await seedPublishedFixture();
       const employees = model<Employee>(Employee.name);
@@ -561,6 +561,10 @@ describe('Workflow business integration', () => {
       const definitions = moduleRef.get(WorkflowDefinitionsService, { strict: false });
       const ctx = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
       const input = { code: 'EQUIPMENT_APPROVAL', name: 'Shared scope', formDefinitionId: fixture.formId, bpmnXml: xml };
+      const legacyErrors = {
+        response: { errors: expect.arrayContaining(['Task_Manager', 'Notify'].map((elementId) =>
+          expect.objectContaining({ elementId, code: 'LEGACY_POSITION_SCOPE' }))) },
+      };
       if (type === 'POSITION_IN_DEPARTMENT') {
         await expect(definitions.create(ctx, input)).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
         await expect(definitions.create(ctx, { ...input, bpmnXml: xml.replace(` departmentId="${manager.departmentId}"`, '') }))
@@ -570,13 +574,50 @@ describe('Workflow business integration', () => {
         .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ elementId: 'Task_Manager', path: 'bpmnXml.positionIds' })]) } });
       await bindings.updateOne({ departmentId: manager.departmentId, positionId: otherPosition._id }, { $setOnInsert: { departmentId: manager.departmentId, positionId: otherPosition._id } }, { upsert: true });
       await bindings.updateOne({ departmentId: manager.departmentId, positionId: manager.positionId }, { $setOnInsert: { departmentId: manager.departmentId, positionId: manager.positionId } }, { upsert: true });
-      const draft = await definitions.create(ctx, input);
+      const legacy = type === 'POSITION_IN_REQUESTER_DEPARTMENT';
+      const modernXml = xml.replaceAll('POSITION_IN_REQUESTER_DEPARTMENT', 'POSITION');
+      if (legacy) {
+        await expect(definitions.create(ctx, input)).rejects.toMatchObject(legacyErrors);
+      }
+      const draft = await definitions.create(ctx, { ...input, bpmnXml: modernXml });
+      const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+      if (legacy) {
+        await expect(definitions.update(ctx, draft.id, { expectedRevision: draft.revision, bpmnXml: xml }))
+          .rejects.toMatchObject(legacyErrors);
+        // Simulate a draft saved before the authoring restriction.
+        const persisted = await workflows.findById(draft.id).lean().orFail();
+        const steps = persisted.steps.map((step) => {
+          if (step.assigneeRule) return { ...step, assigneeRule: { ...step.assigneeRule, type } };
+          if (step.actionConfig?.assigneeRule) return {
+            ...step, actionConfig: { ...step.actionConfig, assigneeRule: { ...step.actionConfig.assigneeRule, type } },
+          };
+          return step;
+        });
+        await workflows.updateOne({ _id: draft.id }, { $set: { steps, bpmnXml: xml } });
+        expect(await definitions.validate(draft.id)).toEqual(expect.objectContaining({
+          valid: false, errors: legacyErrors.response.errors,
+        }));
+        await expect(definitions.update(ctx, draft.id, {
+          expectedRevision: draft.revision, bpmnXml: xml.replace(chosenPositions.join(','), String(manager.positionId)),
+        })).rejects.toMatchObject({ response: { errors: expect.arrayContaining([
+          expect.objectContaining({ code: 'LEGACY_POSITION_SCOPE', elementId: 'Task_Manager' }),
+        ]) } });
+      }
       const saved = await definitions.update(ctx, draft.id, { expectedRevision: draft.revision, name: 'Shared scope updated', bpmnXml: xml });
       const reopened = await definitions.findOne(saved.id);
       expect(reopened.name).toBe('Shared scope updated');
       expect(reopened.steps[0].assigneeRule?.type).toBe(type);
       expect(reopened.steps[1].actionConfig?.assigneeRule?.type).toBe(type);
-      await publishingService.publish(ctx, { formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY' });
+      const publish = (id: string) => publishingService.publish(ctx, { formDefinitionId: fixture.formId, workflowDefinitionId: id, publishMode: 'WORKFLOW_ONLY' });
+      if (legacy) {
+        await expect(publish(draft.id)).rejects.toMatchObject(legacyErrors);
+        expect(await workflows.findById(draft.id).orFail()).toMatchObject({ status: 'DRAFT' });
+        // Simulate the workflow version published before this change.
+        await workflows.updateOne({ _id: fixture.workflowId }, { $set: { status: 'ARCHIVED' } });
+        await workflows.updateOne({ _id: draft.id }, { $set: { status: 'PUBLISHED' } });
+      } else {
+        await publish(draft.id);
+      }
 
       const submitted = await createSubmittedRequest(fixture);
       const tasks = model<ApprovalTask>(ApprovalTask.name);
@@ -607,6 +648,17 @@ describe('Workflow business integration', () => {
       expect(cloned).toMatchObject({ version: reopened.version + 1, status: 'DRAFT' });
       expect(cloned.steps[0].assigneeRule?.type).toBe(type);
       expect(cloned.steps[1].actionConfig?.assigneeRule?.type).toBe(type);
+      if (legacy) {
+        await expect(publish(cloned.id)).rejects.toMatchObject(legacyErrors);
+        await definitions.update(ctx, cloned.id, { expectedRevision: cloned.revision, bpmnXml: modernXml });
+        await publish(cloned.id);
+        expect(await workflows.findById(cloned.id).orFail()).toMatchObject({ status: 'PUBLISHED' });
+        expect((await model<Request>(Request.name).findById(request.id).orFail()).workflowSnapshot)
+          .toMatchObject({ steps: expect.arrayContaining([
+            expect.objectContaining({ assigneeRule: expect.objectContaining({ type }) }),
+            expect.objectContaining({ actionConfig: expect.objectContaining({ assigneeRule: expect.objectContaining({ type }) }) }),
+          ]) });
+      }
 
       const ownerContext = requestContext(fixture.requester, [], 'POST', '/requests');
       const pendingDraft = await requestsService.create(ownerContext, fixture.requesterUserId, { formDefinitionId: fixture.formId, formData: { reason: 'Rollback scope fixture' } });
@@ -1318,7 +1370,7 @@ describe('Workflow business integration', () => {
   it('given a batch module update, when persisting the second audit fails, then roll back every module and every audit in the batch', async () => {
     const fixture = await seedPublishedFixture();
     const modules = model<WorkspaceModule>(WorkspaceModule.name);
-    await modules.create({ moduleKey: 'EMPLOYEES', name: 'Employees', path: '/employees', icon: 'users', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 2, isEnabled: true, isCore: false });
+    await modules.create({ moduleKey: 'EMPLOYEES', name: 'Employees', path: '/employees', groupKey: WorkspaceModuleGroup.ADMIN, sortOrder: 2, isEnabled: true, isCore: false });
     const audit = moduleRef.get(AuditLogService, { strict: false });
     const original = audit.record.bind(audit);
     const spy = vi.spyOn(audit, 'record').mockImplementation(async (...args) => {
@@ -2126,7 +2178,6 @@ describe('Workflow business integration', () => {
       moduleKey: 'MY_REQUESTS',
       name: 'Phiếu của tôi',
       path: '/my-requests',
-      icon: 'file-text',
       groupKey: WorkspaceModuleGroup.WORKSPACE,
       sortOrder: 1,
       isEnabled: true,

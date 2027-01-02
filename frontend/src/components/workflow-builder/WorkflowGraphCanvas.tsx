@@ -23,6 +23,21 @@ interface BpmnBusinessObject {
 
 interface BpmnMetadata extends Record<string, unknown> {
   $type: string
+  $attrs?: Record<string, unknown>
+}
+
+function removeRetiredMetadata(editor: BpmnEditor) {
+  const registry = editor.get<ElementRegistryService>('elementRegistry')
+  for (const { businessObject } of registry.getAll()) {
+    for (const metadata of businessObject.extensionElements?.values ?? []) {
+      const retired = metadata.$type === 'wf:Approval' ? ['includeInactive', 'allowSelfApproval', 'statusLabel']
+        : metadata.$type === 'wf:Action' ? ['includeInactive', 'allowNegative'] : []
+      for (const key of retired) {
+        delete metadata[key]
+        if (metadata.$attrs) delete metadata.$attrs[key]
+      }
+    }
+  }
 }
 
 interface DiagramBounds {
@@ -206,6 +221,7 @@ export const WorkflowGraphCanvas = forwardRef<WorkflowGraphCanvasHandle, Workflo
       const unsupported = unsupportedElements(editor)
       if (unsupported.length) throw new Error(`Sơ đồ có phần tử chưa được hỗ trợ: ${unsupported.join(', ')}.`)
       syncSingleOutgoingFlows(editor)
+      removeRetiredMetadata(editor)
       const result = await editor.saveXML({ format: true })
       if (!result.xml) throw new Error('Không thể xuất BPMN XML từ sơ đồ hiện tại.')
       return result.xml
@@ -562,7 +578,6 @@ function initializeBusinessObject(businessObject: BpmnBusinessObject, type: stri
         allowReassign: true,
         allowRevision: true,
         assigneeRuleType: 'REQUESTER_DIRECT_MANAGER',
-        includeInactive: false,
         nextFlow: '',
       })
     : type === 'bpmn:ServiceTask'
@@ -571,7 +586,6 @@ function initializeBusinessObject(businessObject: BpmnBusinessObject, type: stri
           actionType: 'SEND_NOTIFICATION',
           fieldKey: '',
           assigneeRuleType: 'REQUESTER_DIRECT_MANAGER',
-          includeInactive: false,
           notificationTitle: '',
           notificationMessage: '',
           nextFlow: '',
@@ -978,7 +992,6 @@ function assigneeAttributes(rule: WorkflowAssigneeRule): Record<string, unknown>
     positionIds: rule.positionIds?.length ? rule.positionIds.join(',') : undefined,
     userIds: rule.userIds?.length ? rule.userIds.join(',') : undefined,
     departmentId: rule.departmentId || undefined,
-    includeInactive: false,
   }
 }
 
@@ -1043,7 +1056,6 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
       positionIds: listAttribute(metadata, 'positionIds'),
       userIds: listAttribute(metadata, 'userIds'),
       departmentId: textAttribute(metadata, 'departmentId') || undefined,
-      includeInactive: false,
     },
     dueInHours: positiveNumberAttribute(metadata, 'dueInHours'),
     approveFlow: textAttribute(metadata, 'approveFlow'),
@@ -1067,7 +1079,6 @@ function readSelection(element: DiagramElement): BpmnNodeSelection | null {
       positionIds: listAttribute(metadata, 'positionIds'),
       userIds: listAttribute(metadata, 'userIds'),
       departmentId: textAttribute(metadata, 'departmentId') || undefined,
-      includeInactive: false,
     },
     actionNotificationTitle: textAttribute(metadata, 'notificationTitle'),
     actionNotificationMessage: textAttribute(metadata, 'notificationMessage'),

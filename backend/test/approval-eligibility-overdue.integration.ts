@@ -122,14 +122,14 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
   it.each([unlinkedId, inactiveEmployeeUserId, missingEmployeeUserId, noPermissionUserId])('given an ineligible explicit approver %s, when validating a workflow, then reject before saving', async (id) => {
     await expect(definitions.assertApprovalStepAssigneesAuthorized([{
       stepKey: 'APPROVAL', name: 'Approval', type: 'APPROVAL',
-      assigneeRule: { type: 'SPECIFIC_USER', userIds: [id], includeInactive: false },
+      assigneeRule: { type: 'SPECIFIC_USER', userIds: [id] },
     } as never])).rejects.toMatchObject({ status: 400, response: { code: 'APPROVER_USER_MISSING_PERMISSION' } });
   });
 
   it('given an active linked custom approver, when validating an explicit approval, then accept without relying on a role name', async () => {
     await expect(definitions.assertApprovalStepAssigneesAuthorized([{
       stepKey: 'APPROVAL', name: 'Approval', type: 'APPROVAL',
-      assigneeRule: { type: 'SPECIFIC_USER', userIds: [linkedId], includeInactive: false },
+      assigneeRule: { type: 'SPECIFIC_USER', userIds: [linkedId] },
     } as never])).resolves.toBeUndefined();
   });
 
@@ -138,7 +138,7 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
     try {
       await session.withTransaction(async () => {
         const result = await resolver.resolve({ requesterUserId: actorId, requesterSnapshot: {} } as never,
-          { type, roleIds: [roleId], userIds: [linkedId, unlinkedId, inactiveEmployeeUserId, missingEmployeeUserId], includeInactive: false }, session);
+          { type, roleIds: [roleId], userIds: [linkedId, unlinkedId, inactiveEmployeeUserId, missingEmployeeUserId] }, session);
         expect(result.map((item) => item.userId.toString())).toEqual([linkedId.toString()]);
       });
     } finally { await session.endSession(); }
@@ -148,7 +148,7 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
     const session = await connection.startSession();
     try {
       const result = await resolver.resolveNotificationRecipients({ requesterSnapshot: {} } as never,
-        { type: 'SPECIFIC_USER', userIds: [unlinkedId], includeInactive: false }, session);
+        { type: 'SPECIFIC_USER', userIds: [unlinkedId] }, session);
       expect(result.map((item) => item.userId.toString())).toEqual([unlinkedId.toString()]);
     } finally { await session.endSession(); }
   });

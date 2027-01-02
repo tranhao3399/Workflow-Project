@@ -18,7 +18,6 @@ let deferAudit = false
 let dirty = false
 let preferences = {
   emailNotifications: { approvalAssigned: true, revisionRequested: true, decisionCompleted: true, slaOverdue: true },
-  workspace: { defaultPageSize: 10, sidebarCollapsedByDefault: false },
 }
 window.addEventListener('workflow:unsaved-change', ((event: CustomEvent<boolean>) => { dirty = event.detail }) as EventListener)
 window.fetch = async (input, options) => {

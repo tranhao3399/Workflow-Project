@@ -32,6 +32,7 @@ import {
 } from './dto/form-definition.dto.js';
 import { DynamicFormValidatorService, type DynamicFormValidationResult } from './dynamic-form-validator.service.js';
 import { FormGroupsService } from './form-groups.service.js';
+import { withoutRetiredFormSettings } from './retired-form-settings.js';
 import { FormDefinition, type FormDefinitionDocument, type FormField } from './schemas/form-definition.schema.js';
 import { FormGroup } from './schemas/form-group.schema.js';
 
@@ -463,7 +464,7 @@ export class FormDefinitionsService {
           description: input.description === undefined ? source.description : input.description.trim(),
           status: 'DRAFT',
           fields: nextFields,
-          settings: sourceData.settings,
+          settings: nextSettings,
           createdBy: this.actorId(request),
           updatedBy: this.actorId(request),
         }, session);
@@ -523,7 +524,7 @@ export class FormDefinitionsService {
           description: source.description,
           status: 'DRAFT',
           fields,
-          settings: sourceData.settings,
+          settings: nextSettings,
           createdBy: this.actorId(request),
           updatedBy: this.actorId(request),
         }, session);
@@ -675,7 +676,7 @@ export class FormDefinitionsService {
       status: item.status,
       hasRequests: item.status === 'PUBLISHED' ? requestFormIds.has(item._id.toString()) : false,
       fields: this.validator.ensureSystemRequestFields(item.fields),
-      settings: item.settings,
+      settings: this.normalizeSettings(item.settings) ?? {},
       ...(item.previousVersionId ? { previousVersionId: item.previousVersionId.toString() } : {}),
       ...(creatorId ? { createdBy: { id: creatorId, name: actorNames.get(creatorId) ?? creatorId } } : {}),
       ...(updaterId ? { updatedBy: { id: updaterId, name: actorNames.get(updaterId) ?? updaterId } } : {}),
@@ -756,8 +757,7 @@ export class FormDefinitionsService {
     settings?: unknown,
   ): Partial<FormDefinition['settings']> | undefined {
     if (!this.isRecord(settings)) return undefined;
-    const plain = { ...settings };
-    plain.allowCancelAfterSubmit = false;
+    const plain = withoutRetiredFormSettings(settings);
     delete plain.allowedPositionIds;
     if (plain.accessScope === 'RESTRICTED') {
       plain.accessScope = 'RESTRICTED';
@@ -775,12 +775,10 @@ export class FormDefinitionsService {
         plain.leaveDeduction = {
           enabled: true,
           ...(fieldKey ? { fieldKey } : {}),
-          allowNegative: false,
         };
       } else {
         plain.leaveDeduction = {
           enabled: false,
-          allowNegative: false,
         };
       }
     }

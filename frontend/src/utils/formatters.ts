@@ -1,5 +1,3 @@
-let currentDateFormat: 'dd/MM/yyyy' | 'yyyy-MM-dd' = 'dd/MM/yyyy'
-
 const currencyFormatter = new Intl.NumberFormat('vi-VN', {
   style: 'currency',
   currency: 'VND',
@@ -25,23 +23,8 @@ export function hasCurrencyUnit(label: string): boolean {
     || /(?:^|[^\p{L}\p{N}_])(?:VNĐ|VND)(?=$|[^\p{L}\p{N}_])/iu.test(label)
 }
 
-export function setSystemDateFormat(format: 'dd/MM/yyyy' | 'yyyy-MM-dd'): void {
-  currentDateFormat = format
-}
-
 export function formatDate(value: string | Date): string {
   const date = new Date(value)
-  if (currentDateFormat === 'yyyy-MM-dd') {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date)
-    const y = parts.find((p) => p.type === 'year')?.value ?? ''
-    const m = parts.find((p) => p.type === 'month')?.value ?? ''
-    const d = parts.find((p) => p.type === 'day')?.value ?? ''
-    if (y && m && d) return `${y}-${m}-${d}`
-  }
   return new Intl.DateTimeFormat('vi-VN', {
     day: '2-digit',
     month: '2-digit',

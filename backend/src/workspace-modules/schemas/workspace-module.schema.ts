@@ -9,14 +9,8 @@ export class WorkspaceModule {
   @Prop({ required: true, trim: true, maxlength: 80 })
   name: string;
 
-  @Prop({ required: false, trim: true, maxlength: 300 })
-  description?: string;
-
   @Prop({ required: true, trim: true, match: /^\/[a-z0-9-]+$/ })
   path: string;
-
-  @Prop({ required: true, trim: true, match: /^[a-z][a-z0-9-]*$/ })
-  icon: string;
 
   @Prop({ required: true, type: String, enum: Object.values(WorkspaceModuleGroup), index: true })
   groupKey: WorkspaceModuleGroup;

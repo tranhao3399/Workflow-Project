@@ -12,8 +12,6 @@ export interface SnapshotWorkflowStep {
   name?: string;
   type?: string;
   approvalMode?: string;
-  statusLabel?: string;
-  allowSelfApproval?: boolean;
   allowReassign?: boolean;
   allowRevision?: boolean;
 }
@@ -47,10 +45,6 @@ export function findWorkflowSnapshotStep(
       ...(typeof candidate.name === 'string' ? { name: candidate.name } : {}),
       ...(typeof candidate.type === 'string' ? { type: candidate.type } : {}),
       ...(typeof candidate.approvalMode === 'string' ? { approvalMode: candidate.approvalMode } : {}),
-      ...(typeof candidate.statusLabel === 'string' ? { statusLabel: candidate.statusLabel } : {}),
-      ...(typeof candidate.allowSelfApproval === 'boolean'
-        ? { allowSelfApproval: candidate.allowSelfApproval }
-        : {}),
       ...(typeof candidate.allowReassign === 'boolean'
         ? { allowReassign: candidate.allowReassign }
         : {}),

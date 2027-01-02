@@ -63,7 +63,7 @@ export class SettingsController {
   @Patch('me/preferences')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Cập nhật tùy chọn thông báo và hiển thị cá nhân' })
+  @ApiOperation({ summary: 'Cập nhật tùy chọn thông báo cá nhân' })
   async updateMyPreferences(
     @Req() request: RequestWithContext,
     @Body() dto: UpdatePersonalPreferencesDto,

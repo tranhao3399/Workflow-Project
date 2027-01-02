@@ -89,7 +89,7 @@ export class WorkflowRuntimeService {
       request,
       step.assigneeRule,
       session,
-      { allowSelfApproval: step.allowSelfApproval, directManagerEmployeeId: resubmission?.directManagerEmployeeId },
+      { directManagerEmployeeId: resubmission?.directManagerEmployeeId },
     );
     const requiredApprovals = this.requiredApprovals(step.approvalMode, assignees.length);
     const stepRunNo = (request.currentStepRunNo ?? 0) + 1;
@@ -722,7 +722,6 @@ export class WorkflowRuntimeService {
       ...this.optionalObjectIdArray(value.positionIds, 'positionIds'),
       ...this.optionalObjectIdArray(value.userIds, 'userIds'),
       ...this.optionalObjectId(value.departmentId, 'departmentId'),
-      includeInactive: value.includeInactive === true,
     };
   }
 
@@ -752,7 +751,6 @@ export class WorkflowRuntimeService {
       ...(rule.positionIds ? { positionIds: rule.positionIds.map((id) => id.toString()) } : {}),
       ...(rule.userIds ? { userIds: rule.userIds.map((id) => id.toString()) } : {}),
       ...(rule.departmentId ? { departmentId: rule.departmentId.toString() } : {}),
-      includeInactive: rule.includeInactive,
     };
   }
 

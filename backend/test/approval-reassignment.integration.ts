@@ -21,7 +21,7 @@ const dbName = `workflow_reassignment_${process.pid}_${Date.now()}_test`;
 const names = ['requester', 'actor', 'head', 'companyHead', 'rolePeer', 'localPeer', 'foreignPeer', 'unrelated', 'inactive', 'noPermission', 'prior', 'future', 'otherFuture', 'requesterEmployee', 'actorEmployee', 'headEmployee', 'companyEmployee', 'department', 'otherDepartment', 'store', 'otherStore', 'company', 'position', 'otherPosition', 'role', 'otherRole', 'request', 'task'];
 const ids = Object.fromEntries(names.map(name => [name, new Types.ObjectId()]));
 const end = { stepKey: 'END', name: 'End', type: 'END', endResult: 'APPROVED' };
-const rule = (type: RuntimeAssigneeRule['type'], extra: Partial<RuntimeAssigneeRule> = {}): RuntimeAssigneeRule => ({ type, includeInactive: false, ...extra });
+const rule = (type: RuntimeAssigneeRule['type'], extra: Partial<RuntimeAssigneeRule> = {}): RuntimeAssigneeRule => ({ type, ...extra });
 const step = (key: string, assigneeRule: RuntimeAssigneeRule, next = 'END') => ({ stepKey: key, name: key, type: 'APPROVAL', approvalMode: 'ANY', allowReassign: true, assigneeRule, onApproveStepKey: next });
 
 describe('BPMN-derived reassignment authority against MongoDB', () => {

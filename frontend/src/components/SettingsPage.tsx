@@ -245,7 +245,6 @@ export function SettingsPage({
             companyName: generalDraft.companyName.trim(),
             systemName: generalDraft.systemName.trim(),
             supportEmail: generalDraft.supportEmail.trim(),
-            dateFormat: 'dd/MM/yyyy',
           },
         })
         setGeneralDraft(saved.general)

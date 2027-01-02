@@ -1,12 +1,9 @@
-import type { DashboardView } from './erp.js'
-
 export interface GeneralSystemSettings {
   companyName: string
   systemName: string
   companyTagline: string
   supportEmail: string
   timezone: string
-  dateFormat: 'dd/MM/yyyy' | 'yyyy-MM-dd'
 }
 
 export interface EmailEventSettings {
@@ -35,7 +32,6 @@ export interface SecuritySystemSettings {
   minPasswordLength: number
   requireUppercase: boolean
   requireNumber: boolean
-  requireSpecialChar: boolean
   maxFailedLoginAttempts: number
   lockoutDurationMinutes: number
   sessionTtlHours: number
@@ -52,17 +48,12 @@ export interface PublicSystemSettings {
   general: GeneralSystemSettings
   security: Pick<
     SecuritySystemSettings,
-    'minPasswordLength' | 'requireUppercase' | 'requireNumber' | 'requireSpecialChar'
+    'minPasswordLength' | 'requireUppercase' | 'requireNumber'
   >
 }
 
 export interface PersonalPreferences {
   emailNotifications: EmailEventSettings
-  workspace: {
-    defaultDashboardView?: DashboardView
-    defaultPageSize: 10 | 20 | 50
-    sidebarCollapsedByDefault: boolean
-  }
 }
 
 export interface ActiveUserSession {

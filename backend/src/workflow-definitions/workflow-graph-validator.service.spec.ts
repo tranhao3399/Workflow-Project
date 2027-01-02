@@ -44,7 +44,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Quản lý trực tiếp',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER' },
           onApproveStepKey: 'APPROVAL_2',
           onRejectStepKey: 'END_REJECTED',
           onRevisionStepKey: 'APPROVAL_1',
@@ -54,7 +54,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Giám đốc duyệt',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'COMPANY_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'COMPANY_MANAGER' },
           onApproveStepKey: 'END_APPROVED',
           onRejectStepKey: 'END_REJECTED',
           onRevisionStepKey: 'APPROVAL_1',
@@ -88,7 +88,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Bước 1',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER' },
           onApproveStepKey: 'APPROVAL_2',
           onRejectStepKey: 'END_REJECTED',
         },
@@ -97,7 +97,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Bước 2',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'COMPANY_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'COMPANY_MANAGER' },
           onApproveStepKey: 'APPROVAL_1',
           onRejectStepKey: 'END_REJECTED',
         },
@@ -370,7 +370,9 @@ describe('WorkflowGraphValidatorService', () => {
         allowRevision: false,
       }),
     );
-    expect(result.compiled?.steps[0]?.statusLabel).toBeUndefined();
+    expect(result.compiled?.steps[0]).not.toHaveProperty('statusLabel');
+    expect(result.compiled?.steps[0]).not.toHaveProperty('allowSelfApproval');
+    expect(result.compiled?.steps[0]?.assigneeRule).not.toHaveProperty('includeInactive');
   });
 
   it('given allowRevision=false together with revisionFlow, when compiled, then validation rejects the conflicting revisionFlow', () => {
@@ -490,7 +492,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Quản lý duyệt',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'REQUESTER_DIRECT_MANAGER' },
           onNextStepKey: 'CONDITION_1',
           onRevisionStepKey: 'END_APPROVED',
         },
@@ -561,7 +563,7 @@ describe('WorkflowGraphValidatorService', () => {
           name: 'Phê duyệt',
           type: 'APPROVAL',
           approvalMode: 'ANY',
-          assigneeRule: { type: 'COMPANY_MANAGER', includeInactive: false },
+          assigneeRule: { type: 'COMPANY_MANAGER' },
         },
       ],
       [],

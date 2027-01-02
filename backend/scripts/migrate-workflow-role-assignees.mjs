@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import mongoose from 'mongoose';
 import { BpmnWorkflowCompilerService } from '../dist/workflow-definitions/bpmn-workflow-compiler.service.js';
+import { removeRetiredBpmnAttributes, withoutRetiredStepMetadata } from '../dist/workflow-definitions/retired-workflow-metadata.js';
 import { WorkflowGraphValidatorService } from '../dist/workflow-definitions/workflow-graph-validator.service.js';
 import { WorkflowDefinitionsService } from '../dist/workflow-definitions/workflow-definitions.service.js';
 import { WorkflowDefinitionSchema, WORKFLOW_BPMN_EXTENSION_NAMESPACE } from '../dist/workflow-definitions/schemas/workflow-definition.schema.js';
@@ -169,7 +170,7 @@ function proposedRule(before, kind, oldPeople, inventory, override) {
   if (!positionIds.length || positionIds.some((key) => inventory.positions.get(key)?.isActive !== true)) {
     throw new Error('Thiếu chức danh đang hoạt động cho người đang được phân công.');
   }
-  const result = { type: 'POSITION', positionIds, includeInactive: before.includeInactive ?? false };
+  const result = { type: 'POSITION', positionIds };
   if (kind === 'approval') {
     if (override?.departmentCode) throw new Error('Quy tắc phê duyệt mới giữ phạm vi của vai trò cũ, không hỗ trợ phòng ban cố định.');
     if (before.type === 'ROLE_IN_REQUESTER_DEPARTMENT') result.type = 'POSITION_IN_REQUESTER_DEPARTMENT';
@@ -230,7 +231,7 @@ async function analyzeStep(step, form, inventory, override, services, session) {
     const forRequester = (people, requester, rule) => people.filter((person) =>
       (rule.type !== 'POSITION_IN_REQUESTER_DEPARTMENT' && rule.type !== 'ROLE_IN_REQUESTER_DEPARTMENT'
         || id(person.employee.departmentId) === id(requester.employee.departmentId))
-      && (kind !== 'approval' || step.allowSelfApproval === true || id(person.user._id) !== id(requester.user._id)));
+      && (kind !== 'approval' || id(person.user._id) !== id(requester.user._id)));
     if (kind === 'approval' || scoped) {
       const gaps = requesters.filter((requester) => {
         const afterUsers = forRequester(newPeople, requester, after);
@@ -275,9 +276,9 @@ function routingChange(source, compiled, decisions) {
     const step = source.steps.find((candidate) => candidate.stepKey === decision.stepKey);
     return [decision.stepKey, { kind: decision.kind, before: ruleOf(step), after: decision.after }];
   }));
-  const xml = patchAssignees(source.bpmnXml, replacements);
+  const xml = removeRetiredBpmnAttributes(patchAssignees(source.bpmnXml, replacements));
   const compareRule = (step, after) => {
-    const next = { type: after.type, positionIds: after.positionIds.map((key) => new ObjectId(key)), includeInactive: after.includeInactive };
+    const next = { type: after.type, positionIds: after.positionIds.map((key) => new ObjectId(key)) };
     if (after.departmentId) next.departmentId = new ObjectId(after.departmentId);
     return step.type === 'APPROVAL' ? { ...step, assigneeRule: next } : { ...step, actionConfig: { ...step.actionConfig, assigneeRule: next } };
   };
@@ -287,7 +288,7 @@ function routingChange(source, compiled, decisions) {
   });
   // Verify against the same compiler and preserve the stored values of fields outside routing.
   return {
-    xml, steps: replaceRules(source.steps),
+    xml, steps: withoutRetiredStepMetadata(replaceRules(source.steps)),
     assertCompiled(next) {
       if (compiled.startStepKey !== next.startStepKey || !exact(next.steps, replaceRules(compiled.steps)) || legacySteps(next.steps).length) {
         throw new Error('BPMN sau chuyển đổi thay đổi cấu hình ngoài quy tắc phân công hoặc vẫn còn ROLE.');
@@ -507,11 +508,7 @@ async function previewDemo(plan, services, employeeCode) {
         if (!rule) continue;
         const initial = ruleOf(before.steps.find((item) => item.stepKey === step.stepKey));
         const kind = step.type === 'APPROVAL' ? 'approval' : 'action';
-        const resolve = (candidate) => {
-          // For self-approvable steps, the resolver's exclusion is disabled by omitting the requester ID.
-          const context = kind === 'approval' && step.allowSelfApproval ? { requesterSnapshot: request.requesterSnapshot } : request;
-          return resolveStep(services, context, candidate, kind);
-        };
+        const resolve = (candidate) => resolveStep(services, request, candidate, kind);
         const oldPeople = toPeople(await resolve(initial));
         const newPeople = initial === rule ? oldPeople : toPeople(await resolve(rule));
         report.steps.push({ stepKey: step.stepKey, name: step.name, before: initial.type, after: rule.type,

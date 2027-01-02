@@ -24,7 +24,7 @@ function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificati
     </bpmn:startEvent>
     <bpmn:userTask id="Task_Manager" name="Quản lý khu vực / trực tiếp duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" includeInactive="false" dueInHours="24" nextFlow="Flow_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" dueInHours="24" nextFlow="Flow_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_To_Gateway</bpmn:outgoing>
@@ -39,14 +39,14 @@ function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificati
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="Task_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowReassign="true" allowRevision="true" ${directorApprovers} dueInHours="48" nextFlow="Flow_Director_Action" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Over_20M</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_Action</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Action_NotifyPurchaseFinance" name="Thông báo Kế toán / Mua hàng">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_FINANCE" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} includeInactive="false" notificationTitle="Đề nghị mua sắm đã được phê duyệt" notificationMessage="Đề nghị mua sắm thiết bị đã hoàn tất phê duyệt. Bộ phận Kế toán / Mua hàng vui lòng tiếp nhận và xử lý bước tiếp theo." nextFlow="Flow_Action_End" />
+        <wf:action stepKey="ACTION_NOTIFY_FINANCE" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} notificationTitle="Đề nghị mua sắm đã được phê duyệt" notificationMessage="Đề nghị mua sắm thiết bị đã hoàn tất phê duyệt. Bộ phận Kế toán / Mua hàng vui lòng tiếp nhận và xử lý bước tiếp theo." nextFlow="Flow_Action_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_UpTo_20M</bpmn:incoming>
       <bpmn:incoming>Flow_Director_Action</bpmn:incoming>
@@ -98,14 +98,14 @@ function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificati
     </bpmn:startEvent>
     <bpmn:userTask id="Task_Manager" name="Quản lý trực tiếp phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" includeInactive="false" dueInHours="24" nextFlow="Flow_Manager_To_Accountant" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" dueInHours="24" nextFlow="Flow_Manager_To_Accountant" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Manager_To_Accountant</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:userTask id="Task_Accountant" name="Kế toán kiểm tra chứng từ">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${accountantApprovers} includeInactive="false" dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
+        <wf:approval stepKey="APPROVAL_2" approvalMode="ANY" allowReassign="true" allowRevision="true" ${accountantApprovers} dueInHours="24" nextFlow="Flow_Accountant_To_Gateway" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Manager_To_Accountant</bpmn:incoming>
       <bpmn:outgoing>Flow_Accountant_To_Gateway</bpmn:outgoing>
@@ -120,14 +120,14 @@ function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificati
     </bpmn:exclusiveGateway>
     <bpmn:userTask id="Task_Director" name="Giám đốc phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_3" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" ${directorApprovers} includeInactive="false" dueInHours="48" nextFlow="Flow_Director_Action" />
+        <wf:approval stepKey="APPROVAL_3" approvalMode="ANY" allowReassign="true" allowRevision="true" ${directorApprovers} dueInHours="48" nextFlow="Flow_Director_Action" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Over_10M</bpmn:incoming>
       <bpmn:outgoing>Flow_Director_Action</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Action_NotifyAccountant" name="Thông báo kế toán chi tiền">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} includeInactive="false" notificationTitle="Phiếu thanh toán chi phí đã được duyệt" notificationMessage="Phiếu đề xuất thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Action_End" />
+        <wf:action stepKey="ACTION_NOTIFY_ACCOUNTANT" actionType="SEND_NOTIFICATION" fieldKey="" ${notificationTarget} notificationTitle="Phiếu thanh toán chi phí đã được duyệt" notificationMessage="Phiếu đề xuất thanh toán chi phí đã hoàn tất phê duyệt. Bộ phận Kế toán vui lòng kiểm tra chứng từ và thực hiện chi trả." nextFlow="Flow_Action_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_UpTo_10M</bpmn:incoming>
       <bpmn:incoming>Flow_Director_Action</bpmn:incoming>
@@ -182,14 +182,14 @@ function buildWorkflowSpecs({ directorApprovers, accountantApprovers, notificati
     </bpmn:startEvent>
     <bpmn:userTask id="Task_Manager" name="Quản lý phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowSelfApproval="false" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" includeInactive="false" dueInHours="24" nextFlow="Flow_Manager_To_Action" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" dueInHours="24" nextFlow="Flow_Manager_To_Action" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_Manager_To_Action</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Action_NotifyResult" name="Gửi thông báo kết quả">
       <bpmn:extensionElements>
-        <wf:action stepKey="ACTION_NOTIFY_RESULT" actionType="SEND_NOTIFICATION" fieldKey="" assigneeRuleType="REQUESTER_DIRECT_MANAGER" includeInactive="false" notificationTitle="Đơn xin nghỉ phép đã được phê duyệt" notificationMessage="Đơn xin nghỉ phép đã được quản lý trực tiếp phê duyệt và ghi nhận kết quả." nextFlow="Flow_Action_End" />
+        <wf:action stepKey="ACTION_NOTIFY_RESULT" actionType="SEND_NOTIFICATION" fieldKey="" assigneeRuleType="REQUESTER_DIRECT_MANAGER" notificationTitle="Đơn xin nghỉ phép đã được phê duyệt" notificationMessage="Đơn xin nghỉ phép đã được quản lý trực tiếp phê duyệt và ghi nhận kết quả." nextFlow="Flow_Action_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Manager_To_Action</bpmn:incoming>
       <bpmn:outgoing>Flow_Action_End</bpmn:outgoing>

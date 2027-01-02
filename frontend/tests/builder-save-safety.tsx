@@ -646,7 +646,15 @@ async function checkDragVisuals() {
     element.dispatchEvent(new DragEvent('dragend', { bubbles: true }))
     await new Promise(resolve => setTimeout(resolve, 180))
   })
-  const dropClasses = '.is-drop-before-row, .is-drop-after-row, .is-drop-before-col, .is-drop-after-col'
+  const dropLineSelector = '.form-builder-drop-indicator'
+  const dropLine = (horizontal: boolean, placement: string) => {
+    const lines = document.querySelectorAll<HTMLElement>(dropLineSelector)
+    check(lines.length === 1, `Expected one drop indicator for ${placement}; found ${lines.length}`)
+    const rect = lines[0].getBoundingClientRect()
+    check((horizontal ? rect.height : rect.width) === 2, 'The drop indicator must be 2 CSS pixels thick')
+    check(getComputedStyle(lines[0]).position === 'absolute', 'The drop indicator must be outside the grid flow')
+    return rect
+  }
   let hoverSequence = 0
   const hover = async (element: HTMLElement) => act(async () => {
     document.querySelector('[data-builder-ui-hover]')?.removeAttribute('data-builder-ui-hover')
@@ -663,7 +671,9 @@ async function checkDragVisuals() {
     await waitFor(() => cards().length === fixture.length)
     const originalLabels = labels()
     const section = document.querySelector('.form-section-heading')!
+    const sectionCard = section.closest<HTMLElement>('.form-builder-canvas-field')!
     const sectionBorder = getComputedStyle(section).borderTop
+    const sheet = document.querySelector<HTMLElement>('.form-builder-sheet')!
     for (const index of [1, 2, ...fixture.slice(3).map((_, index) => index + 3)]) {
       const source = cards()[index]
       await act(async () => source.click())
@@ -676,26 +686,26 @@ async function checkDragVisuals() {
       check(source.classList.contains('is-selected'), 'Dragging must preserve the selection state while hiding its visual styling')
       await over(cards()[0], transfer)
       neutral()
-      check(cards()[0].classList.contains('is-drop-before-row') && document.querySelectorAll(dropClasses).length === 1, 'A full-width row has one current drop line')
+      check(dropLine(true, 'full width before row').bottom < cards()[0].getBoundingClientRect().top, 'A full-width row has one line above the target')
       await over(cards()[1], transfer)
       neutral()
-      check(!cards()[0].matches(dropClasses) && cards()[1].classList.contains('is-drop-before-row') && cards()[2].classList.contains('is-drop-before-row'), 'Moving across targets replaces the old indicator with a single line spanning the two-column row')
-      check(getComputedStyle(cards()[1], '::before').top === getComputedStyle(cards()[2], '::before').top && cards()[1].classList.contains('is-row-bridge-right'), 'The two-column row segments must join on the same axis')
-      const left = cards()[1], right = cards()[2]
-      const leftLine = getComputedStyle(left, '::before'), rightLine = getComputedStyle(right, '::before')
-      const lineEnd = left.getBoundingClientRect().left + parseFloat(getComputedStyle(left).borderLeftWidth) + parseFloat(leftLine.left) + parseFloat(leftLine.width)
-      const lineStart = right.getBoundingClientRect().left + parseFloat(getComputedStyle(right).borderLeftWidth) + parseFloat(rightLine.left)
-      check(lineEnd - lineStart >= 2, 'The row indicator must cover card borders and rounded caps without a visual gap')
+      const rowLine = dropLine(true, 'two-column row')
+      const left = cards()[1].getBoundingClientRect(), right = cards()[2].getBoundingClientRect()
+      check(Math.abs(rowLine.left - left.left) < 1 && Math.abs(rowLine.right - (left.top === right.top ? right.right : left.right)) < 1 && rowLine.bottom < left.top, 'A single continuous line covers the width of the rendered target row')
       if (fixture[index].type !== 'TABLE' && fixture[index].type !== 'SECTION') {
         await over(cards()[0], transfer, 0.9, 0.5)
         neutral()
-        check(cards()[0].classList.contains('is-drop-after-col') && document.querySelectorAll(dropClasses).length === 1, 'A side drop shows only its vertical line')
+        check(dropLine(false, 'right side').left > cards()[0].getBoundingClientRect().right, 'A right-side drop places its vertical line outside the card')
+        await over(cards()[0], transfer, 0.1, 0.5)
+        check(dropLine(false, 'left side').right < cards()[0].getBoundingClientRect().left, 'A left-side drop places its vertical line outside the card')
       }
+      await over(cards()[0], transfer, 0.5, 0.9)
+      check(dropLine(true, 'after row').top > cards()[0].getBoundingClientRect().bottom, 'A drop below the row places its line outside the card')
       check(getComputedStyle(section).borderTop === sectionBorder, 'Section dividers must remain unchanged during dragging')
       await over(source, transfer, 0.5, 0.5)
-      check(document.querySelectorAll(dropClasses).length === 0, 'An invalid self-drop must clear the indicator')
+      check(!document.querySelector(dropLineSelector), 'An invalid self-drop must clear the indicator')
       await cancel(source)
-      check(!document.querySelector('.is-dragging-active, [data-dragging]') && tools().length === 1 && getComputedStyle(source).borderTopColor !== 'rgba(0, 0, 0, 0)', 'Cancelling restores the selected field and its toolbar')
+      check(!document.querySelector('[data-dragging], .form-builder-drag-preview') && tools().length === 1 && getComputedStyle(source).borderTopColor !== 'rgba(0, 0, 0, 0)', 'Cancelling restores the selected field and its toolbar')
       check(JSON.stringify(labels()) === JSON.stringify(originalLabels), 'Cancelled drags must not change field order or content')
     }
 
@@ -707,8 +717,10 @@ async function checkDragVisuals() {
     await over(cards()[0], transfer, 0.9, 0.5)
     neutral()
     check(cards()[0].matches(':hover'), 'Test hover suppression with a real browser pointer')
-    await act(async () => document.querySelector('.form-builder-sheet')!.dispatchEvent(new DragEvent('dragleave', { bubbles: true })))
-    check(document.querySelectorAll(dropClasses).length === 0, 'Leaving the canvas removes its drop indicator')
+    await act(async () => cards()[0].dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: cards()[1] })))
+    dropLine(false, 'leaving for another card inside the sheet')
+    await act(async () => sheet.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: document.body })))
+    check(!document.querySelector(dropLineSelector), 'Leaving the canvas removes its drop indicator')
     const sourceLabel = source.querySelector('.form-builder-mock-label')!.textContent
     await over(cards()[0], transfer)
     await act(async () => {
@@ -716,29 +728,34 @@ async function checkDragVisuals() {
       target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height * 0.1 }))
       await new Promise(resolve => setTimeout(resolve, 180))
     })
-    check(!document.querySelector('.is-dragging-active, [data-dragging]') && !document.querySelector(dropClasses) && cards()[0].querySelector('.form-builder-mock-label')!.textContent === sourceLabel && cards()[0].classList.contains('is-selected') && tools().length === 1, 'Dropping keeps the existing move logic and restores selection on the moved field')
+    check(!document.querySelector('[data-dragging], .form-builder-drag-preview, ' + dropLineSelector) && cards()[0].querySelector('.form-builder-mock-label')!.textContent === sourceLabel && cards()[0].classList.contains('is-selected') && tools().length === 1, 'Dropping keeps the existing move logic and restores selection on the moved field')
     await hover(cards()[1])
     check(getComputedStyle(cards()[1]).borderTopColor !== 'rgba(0, 0, 0, 0)' && tools().length === 1, 'Normal hover and single selected toolbar return after dragging')
-    const sheet = document.querySelector<HTMLElement>('.form-builder-sheet')!
+    const sheetHeight = sheet.getBoundingClientRect().height
     for (const palette of ['.is-standard-fields button', '.is-autofill-fields button']) {
       const button = document.querySelector<HTMLButtonElement>(palette)!
       const transfer = new DataTransfer()
       await act(async () => { button.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer })); await new Promise(resolve => setTimeout(resolve, 40)) })
       await over(cards()[0], transfer)
       neutral()
+      await over(sectionCard, transfer, 0.5, 0.1)
+      check(dropLine(true, 'before section').bottom < sectionCard.getBoundingClientRect().top, 'A drop above a section stays separate from its fixed divider')
+      await over(sectionCard, transfer, 0.5, 0.9)
+      check(dropLine(true, 'after section').top > sectionCard.getBoundingClientRect().bottom, 'A drop inside the section starts below the section heading')
       await over(sheet, transfer, 0.5, 0.99)
       neutral()
-      check(sheet.classList.contains('is-drop-sheet-end') && !document.querySelector(dropClasses) && getComputedStyle(sheet, '::after').height === '3px', 'Palette drags replace the field indicator with the single sheet-end line')
+      const list = sheet.querySelector('.form-builder-canvas-list')!
+      check(dropLine(true, 'sheet end').top > list.getBoundingClientRect().bottom && sheet.getBoundingClientRect().height === sheetHeight, 'The sheet-end line does not add height or shift fields')
       await cancel(button)
-      check(!document.querySelector('.is-dragging-active, .is-drop-sheet-end') && tools().length === 1 && cards()[0].classList.contains('is-selected'), 'Cancelling a palette drag restores the previous selection')
+      check(!document.querySelector('[data-dragging], ' + dropLineSelector) && tools().length === 1 && cards()[0].classList.contains('is-selected'), 'Cancelling a palette drag restores the previous selection')
     }
-    // Keep one active drag visible in the regression screenshot.
-    const palette = document.querySelector<HTMLButtonElement>('.is-standard-fields button')!
-    const finalTransfer = new DataTransfer()
-    await act(async () => { palette.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: finalTransfer })); await new Promise(resolve => setTimeout(resolve, 40)) })
-    await hover(cards()[2])
-    await over(cards()[2], finalTransfer)
-    neutral()
+    const advanced = document.querySelector<HTMLDetailsElement>('.form-builder-advanced-section')!
+    await act(async () => { advanced.open = true })
+    check(advanced.textContent?.includes('Mã biến') && !advanced.textContent.includes('Field ID'), 'Advanced settings use the shared Vietnamese field-key label')
+    await act(async () => { advanced.open = false })
+    // The browser runner starts actual mouse drags after this fixture is ready.
+    document.querySelector('.form-builder-canvas-content')!.scrollTop = 0
+    cards()[1].scrollIntoView({ block: 'center' })
     return [{ scenario: 'drag-visuals-all-types-single-drop-line-cancel-drop-hover-and-section-divider', types: formFieldTypes.length, viewport: `${innerWidth}x${innerHeight}`, passed: true }]
   } finally {
     form.fields = originalFields
@@ -1230,7 +1247,16 @@ async function run() {
     check(panel.querySelector('[aria-label="Phạm vi phòng ban"]')?.textContent?.includes('Phòng ban cụ thể'), 'Read saved fixed scope for either BPMN step kind')
     check(panel.querySelectorAll('.workflow-checkbox-list input:checked').length === 2, 'Display both saved positions')
     check(panel.scrollWidth <= panel.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1, 'Scope fields fit inside the inspector')
-    document.querySelector('.workflow-builder-editor-card')!.scrollIntoView({ block: 'start', behavior: 'instant' })
+    await act(async () => {
+      document.querySelector('.workflow-builder-editor-card')!.scrollIntoView({ block: 'start', behavior: 'instant' })
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    })
+    const scope = panel.querySelector<HTMLButtonElement>('[aria-label="Phạm vi phòng ban"]')!
+    await act(async () => scope.click())
+    check([...document.querySelectorAll('[role="option"]')].map((item) => item.textContent?.trim()).join('|')
+      === 'Toàn công ty|Phòng ban cụ thể', 'The editor exposes exactly two position scopes')
+    // Capture the portal while Chrome scrolls the full-page screenshot.
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false })
     const result = document.getElementById('result')!
     result.dataset.result = 'passed'
     result.textContent = JSON.stringify({ step: scopeScreenshotMode, viewport: innerWidth, scope: 'Phòng ban cụ thể' })
@@ -1249,13 +1275,12 @@ async function run() {
   const chooseScope = async (label: string) => {
     await act(async () => scopeControl().click())
     check([...document.querySelectorAll('[role="option"]')].map((item) => item.textContent?.trim()).join('|') ===
-      'Toàn công ty|Phòng ban của người gửi|Phòng ban cụ thể', 'Both step kinds offer the three scopes in the same order')
+      'Toàn công ty|Phòng ban cụ thể', 'Both step kinds offer only the two supported scopes')
     await act(async () => option(label)!.click())
   }
   await act(async () => positionChecks()[0].click())
   await act(async () => positionChecks()[1].click())
-  await chooseScope('Phòng ban của người gửi')
-  check(positionChecks().every((item) => item.checked), 'Requester scope preserves multiple active positions')
+  check(positionChecks().every((item) => item.checked), 'Company scope supports selecting multiple active positions')
   await chooseScope('Phòng ban cụ thể')
   check(positionChecks().length === 0 && document.body.textContent?.includes('Chọn phòng ban để xem chức danh.'), 'Specific scope locks the position list until a department is chosen')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Phòng ban phê duyệt"]')!.click())
@@ -1268,10 +1293,20 @@ async function run() {
   await act(async () => notificationDepartment.click())
   await act(async () => option('Phòng khác')!.click())
   check(positionChecks().length === 1 && positionChecks()[0].checked, 'Changing department only retains compatible notification positions')
-  await chooseScope('Phòng ban của người gửi')
-  check(!document.querySelector('[aria-label="Phòng ban nhận thông báo"]') && positionChecks().length === 2 && !positionChecks()[0].checked && positionChecks()[1].checked, 'Notifications can use requester scope without reviving filtered positions')
   await chooseScope('Toàn công ty')
-  check(positionChecks()[1].checked, 'Company notification scope keeps the active position')
+  check(!document.querySelector('[aria-label="Phòng ban nhận thông báo"]') && positionChecks().length === 2 && !positionChecks()[0].checked && positionChecks()[1].checked, 'Company scope keeps the compatible position without restoring filtered selections')
+  for (const kind of ['APPROVAL', 'ACTION'] as const) {
+    const legacyRule = { type: 'POSITION_IN_REQUESTER_DEPARTMENT', positionIds: ['staff', 'lead'], includeInactive: false } as const
+    const rule = { ...legacyRule, positionIds: [...legacyRule.positionIds] }
+    await act(async () => root.render(<RecipientInspector key={`legacy-${kind}`} initial={{
+      ...selection, kind, assigneeRule: rule, actionAssigneeRule: rule,
+    }} />))
+    check(scopeControl().textContent?.includes('Phòng ban của người gửi (cấu hình cũ)'), 'Show a legacy scope without selecting a replacement')
+    check(positionChecks().every((item) => item.disabled && item.checked), 'Existing selections are readable until an admin chooses a new scope')
+    check(document.body.textContent?.includes('trước khi phát hành'), 'Explain how to replace the legacy scope')
+    await chooseScope('Toàn công ty')
+    check(positionChecks().every((item) => !item.disabled && item.checked), 'An explicit scope change retains active positions')
+  }
   await act(async () => root.render(<RecipientInspector key="balance" initial={{ ...selection, kind: 'ACTION', actionType: 'BALANCE_DEDUCT' }} />))
   const hint = document.querySelector<HTMLElement>('.workflow-field-hint')!
   check(document.querySelector<HTMLButtonElement>('[aria-label="Trường số ngày phép trên biểu mẫu"]')?.disabled, 'The missing-number selector stays disabled')

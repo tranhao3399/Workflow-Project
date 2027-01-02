@@ -46,44 +46,28 @@ export interface NormalizedUserPreferences {
     decisionCompleted: boolean;
     slaOverdue: boolean;
   };
-  workspace: {
-    defaultDashboardView?: 'MY_WORK' | 'HR' | 'SYSTEM';
-    defaultPageSize: 10 | 20 | 50;
-    sidebarCollapsedByDefault: boolean;
-  };
 }
 
-const DEFAULT_USER_PREFERENCES: NormalizedUserPreferences = {
-  emailNotifications: {
-    approvalAssigned: true,
-    revisionRequested: true,
-    decisionCompleted: true,
-    slaOverdue: true,
-  },
-  workspace: {
-    defaultPageSize: 10,
-    sidebarCollapsedByDefault: false,
-  },
+const DEFAULT_EMAIL_PREFERENCES: NormalizedUserPreferences['emailNotifications'] = {
+  approvalAssigned: true,
+  revisionRequested: true,
+  decisionCompleted: true,
+  slaOverdue: true,
 };
+
+function toSettingPaths(section: string, values: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)
+    .map(([key, value]) => [`${section}.${key}`, value]));
+}
 
 export function normalizeUserPreferences(raw?: UserPreferences | null): NormalizedUserPreferences {
   const email = raw?.emailNotifications;
-  const ws = raw?.workspace;
-  const pageSize = ws?.defaultPageSize === 20 || ws?.defaultPageSize === 50 ? ws.defaultPageSize : 10;
-  const view = ws?.defaultDashboardView === 'MY_WORK' || ws?.defaultDashboardView === 'HR' || ws?.defaultDashboardView === 'SYSTEM'
-    ? ws.defaultDashboardView
-    : undefined;
   return {
     emailNotifications: {
       approvalAssigned: email?.approvalAssigned ?? true,
       revisionRequested: email?.revisionRequested ?? true,
       decisionCompleted: email?.decisionCompleted ?? true,
       slaOverdue: email?.slaOverdue ?? true,
-    },
-    workspace: {
-      ...(view ? { defaultDashboardView: view } : {}),
-      defaultPageSize: pageSize,
-      sidebarCollapsedByDefault: Boolean(ws?.sidebarCollapsedByDefault),
     },
   };
 }
@@ -157,12 +141,12 @@ export class SettingsService implements OnModuleInit {
   getPublicSettings() {
     const current = this.cache;
     return {
-      general: current.general,
+      general: { ...current.general, dateFormat: 'dd/MM/yyyy' as const },
       security: {
         minPasswordLength: current.security.minPasswordLength,
         requireUppercase: current.security.requireUppercase,
         requireNumber: current.security.requireNumber,
-        requireSpecialChar: current.security.requireSpecialChar,
+        requireSpecialChar: false,
       },
     };
   }
@@ -197,7 +181,7 @@ export class SettingsService implements OnModuleInit {
     const canApprove = Boolean(user.employeeId);
 
     return {
-      preferences: normalizeUserPreferences(userDoc?.preferences ?? DEFAULT_USER_PREFERENCES),
+      preferences: normalizeUserPreferences(userDoc?.preferences),
       emailDeliveryEnabled: this.cache.email.enabled,
       canApprove,
       canManageSystemSettings,
@@ -224,32 +208,21 @@ export class SettingsService implements OnModuleInit {
     if (!existingUser) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
 
     const current = normalizeUserPreferences(existingUser.preferences);
-    const nextView = dto.workspace?.defaultDashboardView === ''
-      ? undefined
-      : (dto.workspace?.defaultDashboardView ?? current.workspace.defaultDashboardView);
+    const events = Object.keys(DEFAULT_EMAIL_PREFERENCES) as (keyof typeof DEFAULT_EMAIL_PREFERENCES)[];
+    const emailUpdates = events.flatMap((event) => {
+      const value = dto.emailNotifications?.[event];
+      return typeof value === 'boolean' ? [[event, value] as const] : [];
+    });
+    if (!emailUpdates.length) return current;
 
-    const next: NormalizedUserPreferences = {
-      emailNotifications: {
-        ...current.emailNotifications,
-        ...dto.emailNotifications,
-      },
-      workspace: {
-        ...current.workspace,
-        ...(dto.workspace?.defaultPageSize ? { defaultPageSize: dto.workspace.defaultPageSize } : {}),
-        ...(dto.workspace?.sidebarCollapsedByDefault !== undefined
-          ? { sidebarCollapsedByDefault: dto.workspace.sidebarCollapsedByDefault }
-          : {}),
-        ...(nextView ? { defaultDashboardView: nextView } : {}),
-      },
-    };
-    if (!nextView) {
-      delete next.workspace.defaultDashboardView;
-    }
-
-    await this.userModel.updateOne(
+    // Narrow updates preserve legacy workspace data and concurrent changes to other events.
+    const saved = await this.userModel.findOneAndUpdate(
       { _id: user.id },
-      { $set: { preferences: next } },
-    ).exec();
+      { $set: Object.fromEntries(emailUpdates.map(([event, value]) => [`preferences.emailNotifications.${event}`, value])) },
+      { returnDocument: 'after', projection: { preferences: 1 } },
+    ).lean().exec();
+    if (!saved) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
+    const next = normalizeUserPreferences(saved.preferences);
 
     await this.auditLogs.record(request, {
       action: 'USER.PREFERENCES_UPDATED',
@@ -346,7 +319,6 @@ export class SettingsService implements OnModuleInit {
             ...(dto.general.systemName !== undefined ? { systemName: dto.general.systemName.trim() || 'Workflow' } : {}),
             ...(dto.general.companyTagline !== undefined ? { companyTagline: dto.general.companyTagline.trim() } : {}),
             ...(dto.general.supportEmail !== undefined ? { supportEmail: dto.general.supportEmail.trim() } : {}),
-            ...(dto.general.dateFormat !== undefined ? { dateFormat: dto.general.dateFormat } : {}),
           }
         : current.general;
       if (dto.general) changedSections.push('Thông tin chung');
@@ -391,7 +363,6 @@ export class SettingsService implements OnModuleInit {
             ...(dto.security.minPasswordLength !== undefined ? { minPasswordLength: dto.security.minPasswordLength } : {}),
             ...(dto.security.requireUppercase !== undefined ? { requireUppercase: dto.security.requireUppercase } : {}),
             ...(dto.security.requireNumber !== undefined ? { requireNumber: dto.security.requireNumber } : {}),
-            requireSpecialChar: false,
             ...(dto.security.maxFailedLoginAttempts !== undefined ? { maxFailedLoginAttempts: dto.security.maxFailedLoginAttempts } : {}),
             ...(dto.security.lockoutDurationMinutes !== undefined ? { lockoutDurationMinutes: dto.security.lockoutDurationMinutes } : {}),
             ...(dto.security.sessionTtlHours !== undefined ? { sessionTtlHours: dto.security.sessionTtlHours } : {}),
@@ -403,9 +374,10 @@ export class SettingsService implements OnModuleInit {
         { key: 'GLOBAL' },
         {
           $set: {
-            general: nextGeneral,
-            email: nextEmail,
-            security: nextSecurity,
+            ...toSettingPaths('general', { ...nextGeneral }),
+            ...toSettingPaths('email', { ...nextEmail, events: undefined }),
+            ...toSettingPaths('email.events', { ...nextEmail.events }),
+            ...toSettingPaths('security', { ...nextSecurity }),
             updatedBy: new Types.ObjectId(user.id),
           },
           $inc: { revision: 1 },
@@ -458,7 +430,7 @@ export class SettingsService implements OnModuleInit {
     );
     const { smtpPassword, ...emailWithoutPassword } = settings.email;
     return {
-      general: settings.general,
+      general: { ...settings.general, dateFormat: 'dd/MM/yyyy' as const },
       email: {
         ...emailWithoutPassword,
         deliveryChannel,
@@ -470,7 +442,7 @@ export class SettingsService implements OnModuleInit {
         hasSmtpPassword: Boolean(smtpPassword && smtpPassword.trim().length > 0),
         hasEnvFallback: envConfigured,
       },
-      security: settings.security,
+      security: { ...settings.security, requireSpecialChar: false },
       updatedAt: settings.updatedAt,
     };
   }
@@ -488,7 +460,6 @@ export class SettingsService implements OnModuleInit {
         companyTagline: general.companyTagline?.trim() ?? DEFAULT_GENERAL_SETTINGS.companyTagline,
         supportEmail: general.supportEmail?.trim() ?? DEFAULT_GENERAL_SETTINGS.supportEmail,
         timezone: general.timezone?.trim() || DEFAULT_GENERAL_SETTINGS.timezone,
-        dateFormat: general.dateFormat === 'yyyy-MM-dd' ? 'yyyy-MM-dd' : 'dd/MM/yyyy',
       },
       email: {
         enabled: email.enabled ?? DEFAULT_EMAIL_SETTINGS.enabled,
@@ -510,7 +481,6 @@ export class SettingsService implements OnModuleInit {
         minPasswordLength: typeof security.minPasswordLength === 'number' ? security.minPasswordLength : DEFAULT_SECURITY_SETTINGS.minPasswordLength,
         requireUppercase: security.requireUppercase ?? DEFAULT_SECURITY_SETTINGS.requireUppercase,
         requireNumber: security.requireNumber ?? DEFAULT_SECURITY_SETTINGS.requireNumber,
-        requireSpecialChar: false,
         maxFailedLoginAttempts: typeof security.maxFailedLoginAttempts === 'number' ? security.maxFailedLoginAttempts : DEFAULT_SECURITY_SETTINGS.maxFailedLoginAttempts,
         lockoutDurationMinutes: typeof security.lockoutDurationMinutes === 'number' ? security.lockoutDurationMinutes : DEFAULT_SECURITY_SETTINGS.lockoutDurationMinutes,
         sessionTtlHours: typeof security.sessionTtlHours === 'number' ? security.sessionTtlHours : DEFAULT_SECURITY_SETTINGS.sessionTtlHours,

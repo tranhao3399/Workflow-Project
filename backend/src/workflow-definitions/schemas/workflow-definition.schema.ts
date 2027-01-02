@@ -60,7 +60,6 @@ export class WorkflowAssigneeRule {
   @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'Position', required: false, default: undefined }) positionIds?: Types.ObjectId[];
   @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'User', required: false, default: undefined }) userIds?: Types.ObjectId[];
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Department', required: false }) departmentId?: Types.ObjectId;
-  @Prop({ required: true, default: false }) includeInactive: boolean;
 }
 export const WorkflowAssigneeRuleSchema = SchemaFactory.createForClass(WorkflowAssigneeRule);
 
@@ -91,8 +90,6 @@ export class WorkflowStep {
   @Prop({ type: WorkflowUiPositionSchema, required: false }) uiPosition?: WorkflowUiPosition;
   @Prop({ type: WorkflowAssigneeRuleSchema, required: false }) assigneeRule?: WorkflowAssigneeRule;
   @Prop({ type: String, enum: approvalModes, required: false }) approvalMode?: ApprovalMode;
-  @Prop({ required: false })
-  allowSelfApproval?: boolean;
   @Prop({
     required: false,
     default: function (this: { type?: WorkflowStepType }) {
@@ -107,7 +104,6 @@ export class WorkflowStep {
     },
   })
   allowRevision?: boolean;
-  @Prop({ required: false, trim: true, maxlength: 50 }) statusLabel?: string;
   @Prop({ required: false, min: 1, max: 720 }) dueInHours?: number;
   @Prop({ type: WorkflowConditionSchema, required: false }) condition?: WorkflowCondition;
   @Prop({
@@ -185,17 +181,11 @@ WorkflowDefinitionSchema.pre('validate', function validateWorkflow() {
   for (const [index, step] of this.steps.entries()) {
     if (stepsByKey.has(step.stepKey)) this.invalidate(`steps.${index}.stepKey`, `Duplicate workflow step key: ${step.stepKey}`);
     stepsByKey.set(step.stepKey, step);
-    if (step.type !== 'APPROVAL' && step.allowSelfApproval !== undefined) {
-      this.invalidate(`steps.${index}.allowSelfApproval`, 'allowSelfApproval is only allowed for APPROVAL steps');
-    }
     if (step.type !== 'APPROVAL' && step.allowReassign !== undefined) {
       this.invalidate(`steps.${index}.allowReassign`, 'allowReassign is only allowed for APPROVAL steps');
     }
     if (step.type !== 'APPROVAL' && step.allowRevision !== undefined) {
       this.invalidate(`steps.${index}.allowRevision`, 'allowRevision is only allowed for APPROVAL steps');
-    }
-    if (step.type !== 'APPROVAL' && step.statusLabel !== undefined) {
-      this.invalidate(`steps.${index}.statusLabel`, 'statusLabel is only allowed for APPROVAL steps');
     }
     if (step.type === 'APPROVAL' && step.allowRevision === false && step.onRevisionStepKey) {
       this.invalidate(`steps.${index}.onRevisionStepKey`, 'onRevisionStepKey is not allowed when allowRevision is false');

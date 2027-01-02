@@ -1,7 +1,6 @@
 import markPath from '../assets/nexasport-mark.png'
 import wordmarkPath from '../assets/nexasport-wordmark.png'
 import type { GeneralSystemSettings } from '../types/settings'
-import { setSystemDateFormat } from '../utils/formatters'
 
 export const brandConfig = {
   companyName: 'NexaSport',
@@ -26,7 +25,6 @@ export function applyGeneralBrandSettings(general?: Partial<GeneralSystemSetting
   if (general.companyTagline !== undefined && general.companyTagline.trim()) {
     brandConfig.companyTagline = general.companyTagline.trim()
   }
-  setSystemDateFormat('dd/MM/yyyy')
   if (typeof document !== 'undefined') {
     document.title = `${brandConfig.companyName} · ${brandConfig.sidebarSystemName}`
   }

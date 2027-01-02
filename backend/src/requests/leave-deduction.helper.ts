@@ -10,7 +10,6 @@ import type {
 export interface ParsedLeaveDeductionConfig {
   enabled: boolean;
   fieldKey?: string;
-  allowNegative: boolean;
 }
 
 export interface LeaveDeductionEvaluationContext {
@@ -31,13 +30,12 @@ export function extractLeaveDeductionConfig(
   }
   const config = settings.leaveDeduction;
   if (config.enabled !== true) {
-    return { enabled: false, allowNegative: false };
+    return { enabled: false };
   }
   const fieldKey = typeof config.fieldKey === 'string' ? config.fieldKey.trim() : '';
   return {
     enabled: true,
     ...(fieldKey ? { fieldKey } : {}),
-    allowNegative: false,
   };
 }
 
@@ -201,11 +199,9 @@ export function extractEffectiveLeaveDeductionConfig(
       ? {
           enabled: true,
           fieldKey,
-          allowNegative: false,
         }
       : {
           enabled: false,
-          allowNegative: false,
         };
   }
   return extractLeaveDeductionConfig(settings);

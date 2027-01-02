@@ -288,22 +288,20 @@ export class FormLeaveDeductionSettingsDto {
   @Matches(/^[A-Za-z][A-Za-z0-9_]*$/)
   fieldKey?: string;
 
-  @ApiPropertyOptional({ example: false, default: false })
+  // Legacy request property, ignored by the leave policy.
   @IsOptional()
   @IsBoolean()
   allowNegative?: boolean;
 }
 
 export class FormSettingsDto {
-  @ApiPropertyOptional({ example: true, default: true })
+  // Keep accepting obsolete settings from the previous client while it rolls out.
   @IsOptional() @IsBoolean()
   allowSaveDraft?: boolean;
 
-  @ApiPropertyOptional({ example: false, default: false })
   @IsOptional() @IsBoolean()
   allowCancelAfterSubmit?: boolean;
 
-  @ApiPropertyOptional({ example: 'Phiếu {{requestNo}}', maxLength: 300 })
   @IsOptional() @Transform(trim) @IsString() @MaxLength(300)
   titleTemplate?: string;
 

@@ -20,10 +20,27 @@ const scopeStep = process.argv.find((argument) => argument.startsWith('--scope-s
 const viewportArgument = process.argv.find((argument) => argument.startsWith('--viewport='))
 const viewportMatch = viewportArgument?.match(/^--viewport=(\d+)x(\d+)$/)
 if (viewportArgument && !viewportMatch) throw new Error('Use --viewport=WIDTHxHEIGHT.')
+const scale = Number(process.argv.find((argument) => argument.startsWith('--scale='))?.split('=')[1] ?? 1)
+if (![1, 1.25, 1.5].includes(scale)) throw new Error('Use --scale=1, 1.25 or 1.5.')
+if (dragVisualsOnly && !viewportMatch) {
+  // Chrome's intercepted native drag state belongs to its tab. Use a fresh
+  // browser per screen to avoid carrying that state into the next navigation.
+  for (const screen of ['1366x768', '1536x864', '1920x1080']) {
+    for (const factor of [1, 1.25, 1.5]) {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--drag-visuals', `--viewport=${screen}`, `--scale=${factor}`], { stdio: 'inherit' })
+      const code = await new Promise((resolve, reject) => {
+        child.once('error', reject)
+        child.once('exit', resolve)
+      })
+      if (code !== 0) throw new Error(`Chrome drag regression failed for ${screen} at ${factor * 100}%.`)
+    }
+  }
+  process.exit(0)
+}
 const viewport = viewportMatch
   ? { width: Number(viewportMatch[1]), height: Number(viewportMatch[2]) }
   : inspectorScrollOnly || builderUiOnly || sectionDividersOnly || dragVisualsOnly ? { width: 1440, height: 900 } : undefined
-const outputName = scopeStep ? `workflow-position-scopes/${scopeStep}-${viewportArgument?.split('=')[1] ?? 'default'}.png`
+const outputName = scopeStep ? `workflow-two-position-scopes/${scopeStep}-${viewportArgument?.split('=')[1] ?? 'default'}.png`
   : tableConfigLayoutOnly ? 'form-table-config-responsive.png' : workflowInfoOnly ? 'workflow-info-responsive.png' : dragVisualsOnly ? `builder-drag-visuals-${viewport.width}x${viewport.height}.png` : sectionDividersOnly ? `form-section-dividers-${viewport.width}x${viewport.height}.png` : builderUiOnly ? `builder-ui-${viewport.width}x${viewport.height}.png` : inspectorScrollOnly ? `builder-properties-${viewport.width}x${viewport.height}.png` : 'builder-save-safety.png'
 const output = fileURLToPath(new URL(`../../../outputs/${outputName}`, import.meta.url))
 await mkdir(dirname(output), { recursive: true })
@@ -57,9 +74,11 @@ try {
   const pending = new Map()
   let nextId = 0
   const browserErrors = []
+  let interceptedDrag
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
     if (message.method === 'Runtime.exceptionThrown') browserErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text)
+    if (message.method === 'Input.dragIntercepted') interceptedDrag = message.params.data
     const request = pending.get(message.id)
     if (!request) return
     pending.delete(message.id)
@@ -76,7 +95,7 @@ try {
   await command('Runtime.enable')
   await command('Page.enable')
   await command('Emulation.setFocusEmulationEnabled', { enabled: true })
-  if (viewport) await command('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 1, mobile: false })
+  if (viewport) await command('Emulation.setDeviceMetricsOverride', { width: Math.floor(viewport.width / scale), height: Math.floor(viewport.height / scale), deviceScaleFactor: scale, mobile: false })
   const scenarioQuery = dragVisualsOnly ? '?scenario=drag-visuals' : sectionDividersOnly ? '?scenario=section-dividers' : builderUiOnly ? '?scenario=builder-ui' : inspectorScrollOnly ? '?scenario=properties-scroll' : process.argv.includes('--table-format') ? '?scenario=table-format' : ''
   const matrices = workflowInfoOnly || tableConfigLayoutOnly || builderLayout
     ? [[1366, 768], [1536, 864], [1920, 1080]].flatMap(([width, height]) => [1, 1.25, 1.5].map((scale) => ({ width, height, scale })))
@@ -91,7 +110,7 @@ try {
     if (mode) {
       const { width, height, scale } = mode
       await command('Emulation.setDeviceMetricsOverride', { width: Math.floor(width / scale), height: Math.floor(height / scale), deviceScaleFactor: scale, mobile: false })
-      query = `?scenario=${tableConfigLayoutOnly ? 'table-config-layout' : 'workflow-info'}&screen=${width}x${height}&scale=${scale}`
+      query = `?scenario=${dragVisualsOnly ? 'drag-visuals' : tableConfigLayoutOnly ? 'table-config-layout' : 'workflow-info'}&screen=${width}x${height}&scale=${scale}`
       if (scenario) {
         const params = new URLSearchParams({ scenario: scenario.name, screen: `${width}x${height}`, scale: String(scale) })
         if (scenario.mode) params.set('mode', scenario.mode)
@@ -117,6 +136,61 @@ try {
     }
     if (result?.status !== 'passed') throw new Error(result?.text ?? 'Browser did not finish the regression.')
     console.log(result.text)
+    if (dragVisualsOnly) {
+      const evaluate = async (expression) => (await command('Runtime.evaluate', { expression, returnByValue: true })).result.value
+      const points = await evaluate(`(() => {
+        const cards = document.querySelectorAll('.form-builder-canvas-field')
+        const source = cards[1].getBoundingClientRect()
+        const target = cards[0].getBoundingClientRect()
+        return {
+          source: { x: Math.round(source.left + source.width * .5), y: Math.round(source.top + source.height * .4) },
+          row: { x: Math.round(target.left + target.width * .5), y: Math.round(target.top + target.height * .15) },
+          side: { x: Math.round(target.left + target.width * .86), y: Math.round(target.top + target.height * .5) },
+        }
+      })()`)
+      await evaluate('globalThis.IS_REACT_ACT_ENVIRONMENT = false')
+      await command('Input.setInterceptDrags', { enabled: true })
+      interceptedDrag = undefined
+      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points.source })
+      await command('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...points.source })
+      await command('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: points.source.x + 16, y: points.source.y - 5 })
+      for (let attempt = 0; attempt < 40 && !interceptedDrag; attempt += 1) await pause(50)
+      if (!interceptedDrag) throw new Error(`Chrome did not start a mouse drag at ${JSON.stringify(points.source)}`)
+      await command('Input.dispatchDragEvent', { type: 'dragEnter', data: interceptedDrag, ...points.row })
+      const evidenceDir = join(dirname(output), 'builder-drop-indicator')
+      await mkdir(evidenceDir, { recursive: true })
+      const size = { ...viewport, scale }
+      for (const position of ['row', 'side']) {
+        await command('Input.dispatchDragEvent', { type: 'dragOver', data: interceptedDrag, ...points[position] })
+        await pause(100)
+        const visual = await evaluate(`(() => {
+          const lines = document.querySelectorAll('.form-builder-drop-indicator')
+          const preview = document.querySelector('.form-builder-drag-preview')
+          const line = lines[0]?.getBoundingClientRect()
+          const style = preview && getComputedStyle(preview)
+          return { count: lines.length, line: line?.toJSON(), background: style?.backgroundColor,
+            opacity: style?.opacity, overLine: !!line && Number(style?.zIndex) > Number(getComputedStyle(lines[0]).zIndex),
+            height: innerHeight, dragging: !!document.querySelector('[data-dragging]') }
+        })()`)
+        const thickness = position === 'row' ? visual.line?.height : visual.line?.width
+        if (visual.count !== 1 || thickness !== 2 || visual.background !== 'rgb(255, 255, 255)' ||
+          visual.opacity !== '1' || !visual.overLine || !visual.dragging || visual.line.top < 0 ||
+          visual.line.bottom > visual.height) {
+          throw new Error(`Invalid active drag visuals for ${position} at ${JSON.stringify(size)}: ${JSON.stringify(visual)}`)
+        }
+        const path = join(evidenceDir, `${size.width}x${size.height}-${Math.round(size.scale * 100)}-${position}.png`)
+        const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+        await writeFile(path, Buffer.from(screenshot.data, 'base64'))
+        console.log(`Active drag screenshot: ${path}`)
+      }
+      await command('Input.dispatchDragEvent', { type: 'drop', data: interceptedDrag, ...points.side })
+      await command('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...points.side })
+      await pause(150)
+      if (await evaluate("!!document.querySelector('[data-dragging], .form-builder-drop-indicator, .form-builder-drag-preview')")) {
+        throw new Error('Drop left drag visuals in the builder.')
+      }
+      await command('Input.setInterceptDrags', { enabled: false })
+    }
     if (builderLayout && mode.width === 1366 && mode.scale === 1 && (!scenario.mode || scenario.mode === 'draft')) {
       const evidenceDir = join(dirname(output), 'builder-layout')
       await mkdir(evidenceDir, { recursive: true })
@@ -126,7 +200,7 @@ try {
       console.log(`Screenshot: ${path}`)
     }
   }
-  if (!builderLayout) {
+  if (!builderLayout && !dragVisualsOnly) {
     const screenshot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
     await writeFile(output, Buffer.from(screenshot.data, 'base64'))
     console.log(`Screenshot: ${output}`)

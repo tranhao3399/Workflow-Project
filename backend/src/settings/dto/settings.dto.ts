@@ -35,6 +35,7 @@ export class UpdateGeneralSettingsDto {
   @MaxLength(120)
   supportEmail?: string;
 
+  // Accepted from older clients during rolling deployment; never persisted.
   @IsOptional()
   @IsIn(['dd/MM/yyyy', 'yyyy-MM-dd'])
   dateFormat?: 'dd/MM/yyyy' | 'yyyy-MM-dd';
@@ -128,7 +129,7 @@ export class UpdateSecuritySettingsDto {
 
   @IsOptional()
   @IsBoolean()
-  requireSpecialChar?: boolean;
+  requireSpecialChar?: boolean; // Legacy request property; validation does not use it.
 
   @IsOptional()
   @IsInt()
@@ -171,6 +172,7 @@ export class SendTestEmailDto {
   recipientEmail: string;
 }
 
+/** Legacy request shape for older clients. These preferences are no longer saved. */
 export class UpdatePersonalWorkspacePreferencesDto {
   @IsOptional()
   @IsIn(['MY_WORK', 'HR', 'SYSTEM', ''])

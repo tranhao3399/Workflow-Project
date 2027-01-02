@@ -153,9 +153,6 @@ export const formAccessScopes = ['ALL', 'RESTRICTED'] as const
 export type FormAccessScope = (typeof formAccessScopes)[number]
 
 export interface FormSettings {
-  allowSaveDraft?: boolean
-  allowCancelAfterSubmit?: boolean
-  titleTemplate?: string
   instructions?: string
   leaveDeduction?: FormLeaveDeductionSettings
   accessScope?: FormAccessScope
@@ -272,7 +269,6 @@ export interface WorkflowAssigneeRule {
   positionIds?: string[]
   userIds?: string[]
   departmentId?: string
-  includeInactive: boolean
 }
 
 export interface WorkflowCondition {

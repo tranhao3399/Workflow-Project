@@ -23,16 +23,13 @@ export const workflowModdleDescriptor = {
       properties: [
         { name: 'stepKey', type: 'String', isAttr: true },
         { name: 'approvalMode', type: 'String', isAttr: true },
-        { name: 'allowSelfApproval', type: 'Boolean', isAttr: true },
         { name: 'allowReassign', type: 'Boolean', isAttr: true },
         { name: 'allowRevision', type: 'Boolean', isAttr: true },
-        { name: 'statusLabel', type: 'String', isAttr: true },
         { name: 'assigneeRuleType', type: 'String', isAttr: true },
         { name: 'roleIds', type: 'String', isAttr: true },
         { name: 'positionIds', type: 'String', isAttr: true },
         { name: 'userIds', type: 'String', isAttr: true },
         { name: 'departmentId', type: 'String', isAttr: true },
-        { name: 'includeInactive', type: 'Boolean', isAttr: true },
         { name: 'dueInHours', type: 'String', isAttr: true },
         { name: 'nextFlow', type: 'String', isAttr: true },
         { name: 'approveFlow', type: 'String', isAttr: true },
@@ -62,13 +59,11 @@ export const workflowModdleDescriptor = {
         { name: 'stepKey', type: 'String', isAttr: true },
         { name: 'actionType', type: 'String', isAttr: true },
         { name: 'fieldKey', type: 'String', isAttr: true },
-        { name: 'allowNegative', type: 'Boolean', isAttr: true },
         { name: 'assigneeRuleType', type: 'String', isAttr: true },
         { name: 'roleIds', type: 'String', isAttr: true },
         { name: 'positionIds', type: 'String', isAttr: true },
         { name: 'userIds', type: 'String', isAttr: true },
         { name: 'departmentId', type: 'String', isAttr: true },
-        { name: 'includeInactive', type: 'Boolean', isAttr: true },
         { name: 'notificationTitle', type: 'String', isAttr: true },
         { name: 'notificationMessage', type: 'String', isAttr: true },
         { name: 'nextFlow', type: 'String', isAttr: true },
@@ -162,7 +157,7 @@ export const defaultWorkflowBpmnXml = `<?xml version="1.0" encoding="UTF-8"?>
     </bpmn:startEvent>
     <bpmn:userTask id="UserTask_Approval" name="Phê duyệt">
       <bpmn:extensionElements>
-        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" includeInactive="false" nextFlow="Flow_End" />
+        <wf:approval stepKey="APPROVAL_1" approvalMode="ANY" allowReassign="true" allowRevision="true" assigneeRuleType="REQUESTER_DIRECT_MANAGER" nextFlow="Flow_End" />
       </bpmn:extensionElements>
       <bpmn:incoming>Flow_Start</bpmn:incoming>
       <bpmn:outgoing>Flow_End</bpmn:outgoing>

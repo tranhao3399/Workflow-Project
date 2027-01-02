@@ -4,7 +4,6 @@ export interface WorkspaceModule {
   moduleKey: string
   name: string
   path: string
-  icon: string
   groupKey: WorkspaceModuleGroup
   sortOrder: number
   isEnabled: boolean

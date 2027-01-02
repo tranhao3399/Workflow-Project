@@ -1,11 +1,13 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type DragEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignLeft,
   ArrowDown,
@@ -153,9 +155,8 @@ type DropIndicator =
       index: number;
       rowIndex: number;
       placement: CanvasDropPlacement;
-      label: string;
     }
-  | { kind: 'SHEET_END'; label: string };
+  | { kind: 'SHEET_END' };
 
 const fieldLabels: Record<FormFieldType, string> = {
   TEXT: 'Văn bản',
@@ -283,8 +284,26 @@ export function FormBuilderEditorPage({
   const duplicateNameInputRef = useRef<HTMLInputElement>(null);
   const descriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
   const canvasContentRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dropLineRef = useRef<HTMLDivElement>(null);
+  const dragPreviewRef = useRef<HTMLDivElement>(null);
+  const emptyDragImageRef = useRef<HTMLCanvasElement>(null);
+  const pointerRef = useRef({ x: 0, y: 0 });
   const dragSourceRef = useRef<DragSource | null>(null);
-  const dragFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const movePreview = (event: globalThis.DragEvent) => {
+      if (!dragSourceRef.current) return;
+      pointerRef.current = { x: event.clientX, y: event.clientY };
+      positionDragPreview(dragPreviewRef.current, pointerRef.current);
+    };
+    document.addEventListener('dragover', movePreview, true);
+    return () => document.removeEventListener('dragover', movePreview, true);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (dragSource) positionDragPreview(dragPreviewRef.current, pointerRef.current);
+  }, [dragSource]);
 
   useEffect(() => {
     let current = true;
@@ -385,6 +404,31 @@ export function FormBuilderEditorPage({
     () => computeFieldRows(draft.fields),
     [draft.fields],
   );
+
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    const line = dropLineRef.current;
+    if (!sheet || !line || !dropIndicator) return;
+
+    const placeLine = () => {
+      const bounds = dropLineBounds(sheet, dropIndicator, fieldRows);
+      if (!bounds) {
+        line.hidden = true;
+        return;
+      }
+      line.hidden = false;
+      const sheetRect = sheet.getBoundingClientRect();
+      line.style.left = `${bounds.left - sheetRect.left - sheet.clientLeft}px`;
+      line.style.top = `${bounds.top - sheetRect.top - sheet.clientTop}px`;
+      line.style.width = `${bounds.width}px`;
+      line.style.height = `${bounds.height}px`;
+    };
+
+    placeLine();
+    const observer = new ResizeObserver(placeLine);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [dropIndicator, fieldRows]);
 
   const codeError =
     displayedIssues.find((issue) => issue.path === 'code')?.message ??
@@ -933,16 +977,14 @@ export function FormBuilderEditorPage({
 
   function beginDrag(event: DragEvent<HTMLElement>, source: DragSource) {
     if (!isEditable || isSaving) return;
-    // Hide selection before the browser captures its native drag preview.
     canvasContentRef.current?.setAttribute('data-dragging', 'true');
     dragSourceRef.current = source;
-    if (dragFrameRef.current !== null) {
-      window.cancelAnimationFrame(dragFrameRef.current);
+    pointerRef.current = { x: event.clientX, y: event.clientY };
+    setDragSource(source);
+    // The in-page preview is opaque and can be painted above the drop line.
+    if (emptyDragImageRef.current) {
+      event.dataTransfer.setDragImage(emptyDragImageRef.current, 0, 0);
     }
-    dragFrameRef.current = window.requestAnimationFrame(() => {
-      dragFrameRef.current = null;
-      setDragSource(source);
-    });
     event.dataTransfer.effectAllowed =
       source.kind === 'CANVAS_FIELD' ? 'move' : 'copyMove';
     const serialized = JSON.stringify(source);
@@ -956,10 +998,6 @@ export function FormBuilderEditorPage({
   function clearDragState() {
     canvasContentRef.current?.removeAttribute('data-dragging');
     dragSourceRef.current = null;
-    if (dragFrameRef.current !== null) {
-      window.cancelAnimationFrame(dragFrameRef.current);
-      dragFrameRef.current = null;
-    }
     setDragSource(null);
     setDropIndicator(null);
   }
@@ -2067,19 +2105,15 @@ export function FormBuilderEditorPage({
 
               <div className="form-builder-canvas-content" ref={canvasContentRef}>
                 <div
-                  className={`form-builder-sheet${
-                    dropIndicator?.kind === 'SHEET_END' &&
-                    draft.fields.length > 0
-                      ? ' is-drop-sheet-end'
-                      : ''
-                  }`}
+                  className="form-builder-sheet"
+                  ref={sheetRef}
                   onDragOver={(event) => {
-                    if (!isEditable) return;
-                    event.preventDefault();
                     const activeSource = dragSourceRef.current ?? dragSource;
+                    if (!isEditable || isSaving || !activeSource) return;
+                    event.preventDefault();
                     event.dataTransfer.dropEffect =
                       activeSource?.kind === 'CANVAS_FIELD' ? 'move' : 'copy';
-                    if (activeSource?.kind === 'CANVAS_FIELD') {
+                    if (activeSource.kind === 'CANVAS_FIELD') {
                       const lastRow = fieldRows[fieldRows.length - 1];
                       if (
                         lastRow &&
@@ -2094,19 +2128,11 @@ export function FormBuilderEditorPage({
                       }
                     }
                     if (dropIndicator?.kind !== 'SHEET_END') {
-                      setDropIndicator({
-                        kind: 'SHEET_END',
-                        label: 'Hàng mới · 1 cột',
-                      });
+                      setDropIndicator({ kind: 'SHEET_END' });
                     }
                   }}
                   onDragLeave={(event) => {
-                    if (
-                      event.currentTarget === event.target ||
-                      !event.currentTarget.contains(
-                        event.relatedTarget as Node | null,
-                      )
-                    ) {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
                       setDropIndicator(null);
                     }
                   }}
@@ -2117,25 +2143,15 @@ export function FormBuilderEditorPage({
                   </header>
                   {!draft.fields.length ? (
                     <button
-                      className={`form-builder-empty-canvas${
-                        dropIndicator?.kind === 'SHEET_END'
-                          ? ' is-drag-over'
-                          : ''
-                      }`}
+                      className="form-builder-empty-canvas"
                       type="button"
                       disabled={!isEditable || isSaving}
                       onClick={() => addField('TEXT')}
                     >
-                      {dropIndicator?.kind === 'SHEET_END'
-                        ? 'Thả vào đây để thêm trường vào biểu mẫu.'
-                        : 'Biểu mẫu chưa có trường dữ liệu. Kéo trường từ cột bên trái thả vào đây hoặc bấm để thêm.'}
+                      Biểu mẫu chưa có trường dữ liệu. Kéo trường từ cột bên trái thả vào đây hoặc bấm để thêm.
                     </button>
                   ) : (
-                    <div
-                      className={`form-builder-canvas-list${
-                        dragSource ? ' is-dragging-active' : ''
-                      }`}
-                    >
+                    <div className="form-builder-canvas-list">
                       {draft.fields.map((field, index) => {
                         const fieldIssues = displayedIssues.filter((issue) =>
                           issue.path.startsWith(`fields.${index}.`),
@@ -2148,34 +2164,6 @@ export function FormBuilderEditorPage({
                         const isDraggingThis =
                           dragSource?.kind === 'CANVAS_FIELD' &&
                           dragSource.index === index;
-                        const cardRow = fieldRows.find((row) =>
-                          row.indices.includes(index),
-                        );
-                        const isRowLevelDrop =
-                          dropIndicator?.kind === 'FIELD' &&
-                          (dropIndicator.placement === 'ROW_BEFORE' ||
-                            dropIndicator.placement === 'ROW_AFTER') &&
-                          cardRow?.rowIndex === dropIndicator.rowIndex;
-                        const isSideLevelDrop =
-                          dropIndicator?.kind === 'FIELD' &&
-                          (dropIndicator.placement === 'COL_LEFT' ||
-                            dropIndicator.placement === 'COL_RIGHT') &&
-                          dropIndicator.index === index;
-                        const dropClass = isRowLevelDrop
-                          ? dropIndicator.placement === 'ROW_BEFORE'
-                            ? 'is-drop-before-row'
-                            : 'is-drop-after-row'
-                          : isSideLevelDrop
-                            ? dropIndicator.placement === 'COL_LEFT'
-                              ? 'is-drop-before-col'
-                              : 'is-drop-after-col'
-                            : '';
-                        const bridgeRightClass =
-                          isRowLevelDrop &&
-                          cardRow &&
-                          index !== cardRow.endIndex
-                            ? 'is-row-bridge-right'
-                            : '';
                         const style = {
                           gridColumn: startsNewRow
                             ? `1 / span ${span}`
@@ -2186,8 +2174,6 @@ export function FormBuilderEditorPage({
                           isSelected ? 'is-selected' : '',
                           fieldHasIssue ? 'has-error' : '',
                           isDraggingThis ? 'is-dragging' : '',
-                          dropClass,
-                          bridgeRightClass,
                         ]
                           .filter(Boolean)
                           .join(' ');
@@ -2206,11 +2192,11 @@ export function FormBuilderEditorPage({
                               })
                             }
                             onDragOver={(event) => {
-                              if (!isEditable) return;
-                              event.preventDefault();
-                              event.stopPropagation();
                               const activeSource =
                                 dragSourceRef.current ?? dragSource;
+                              if (!isEditable || isSaving || !activeSource) return;
+                              event.preventDefault();
+                              event.stopPropagation();
                               event.dataTransfer.dropEffect =
                                 activeSource?.kind === 'CANVAS_FIELD'
                                   ? 'move'
@@ -2485,6 +2471,30 @@ export function FormBuilderEditorPage({
                         );
                       })}
                     </div>
+                  )}
+                  {dropIndicator && (
+                    <div
+                      ref={dropLineRef}
+                      className="form-builder-drop-indicator"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <canvas
+                    ref={emptyDragImageRef}
+                    className="form-builder-empty-drag-image"
+                    width={1}
+                    height={1}
+                    aria-hidden="true"
+                  />
+                  {dragSource && createPortal(
+                    <div
+                      ref={dragPreviewRef}
+                      className="form-builder-drag-preview"
+                      aria-hidden="true"
+                    >
+                      {dragSourceLabel(dragSource, draft.fields)}
+                    </div>,
+                    document.body,
                   )}
                 </div>
 
@@ -2878,25 +2888,55 @@ function resolveDraggedFieldType(
   return fields[source.index]?.type ?? 'TEXT';
 }
 
-function describeDropPlacement(
-  placement: CanvasDropPlacement,
-  targetRow: FieldGridRow,
-  draggedCanvasIndex: number | undefined,
-): string {
-  if (placement === 'ROW_BEFORE' || placement === 'ROW_AFTER') {
-    return 'Hàng 1 cột';
+function dragSourceLabel(source: DragSource, fields: readonly FormField[]): string {
+  if (source.kind === 'CANVAS_FIELD') return fields[source.index]?.label || 'Chưa đặt nhãn';
+  if (source.kind === 'PALETTE_PRESET') {
+    return requesterFieldPresets.find((preset) => preset.presetKey === source.presetKey)?.label ?? '';
   }
-  if (
-    draggedCanvasIndex !== undefined &&
-    targetRow.indices.includes(draggedCanvasIndex)
-  ) {
-    return placement === 'COL_LEFT' ? 'Đổi sang trái' : 'Đổi sang phải';
+  return fieldLabels[source.fieldType];
+}
+
+function positionDragPreview(preview: HTMLElement | null, { x, y }: { x: number; y: number }) {
+  if (!preview) return;
+  const left = Math.max(0, Math.min(x + 12, window.innerWidth - preview.offsetWidth - 4));
+  const top = y + 12 + preview.offsetHeight <= window.innerHeight
+    ? y + 12
+    : Math.max(0, y - preview.offsetHeight - 12);
+  preview.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+}
+
+function dropLineBounds(
+  sheet: HTMLElement,
+  indicator: DropIndicator,
+  rows: readonly FieldGridRow[],
+): DOMRect | null {
+  const list = sheet.querySelector('.form-builder-canvas-list');
+  if (indicator.kind === 'SHEET_END') {
+    const anchor = list ?? sheet.querySelector('.form-builder-empty-canvas');
+    if (!anchor) return null;
+    const rect = anchor.getBoundingClientRect();
+    return new DOMRect(rect.left, list ? rect.bottom + 5 : rect.top - 7, rect.width, 2);
   }
-  const nextCols = targetRow.indices.length + 1;
-  if (nextCols === 2) {
-    return placement === 'COL_LEFT' ? 'Tách 2 cột · Trái' : 'Tách 2 cột · Phải';
+
+  const fieldRect = (index: number) => list
+    ?.querySelector(`[data-field-index="${index}"]`)
+    ?.getBoundingClientRect();
+  const target = fieldRect(indicator.index);
+  if (!target) return null;
+  if (indicator.placement === 'COL_LEFT' || indicator.placement === 'COL_RIGHT') {
+    const x = indicator.placement === 'COL_LEFT' ? target.left - 8 : target.right + 6;
+    return new DOMRect(x, target.top, 2, target.height);
   }
-  return `Chia ${nextCols} cột`;
+
+  // A narrow viewport can stack cards belonging to the same logical row.
+  const peers = (rows[indicator.rowIndex]?.indices ?? [])
+    .map(fieldRect)
+    .filter((rect): rect is DOMRect => !!rect && Math.abs(rect.top - target.top) < 1);
+  const left = Math.min(target.left, ...peers.map((rect) => rect.left));
+  const right = Math.max(target.right, ...peers.map((rect) => rect.right));
+  const bottom = Math.max(target.bottom, ...peers.map((rect) => rect.bottom));
+  const y = indicator.placement === 'ROW_BEFORE' ? target.top - 7 : bottom + 5;
+  return new DOMRect(left, y, right - left, 2);
 }
 
 function resolveFieldHoverIndicator(
@@ -3005,7 +3045,6 @@ function resolveFieldHoverIndicator(
     index: targetIndex,
     rowIndex: targetRow.rowIndex,
     placement,
-    label: describeDropPlacement(placement, targetRow, draggedCanvasIndex),
   };
 }
 
@@ -3068,8 +3107,6 @@ function emptyDraft(initialGroupId = ''): FormDraft {
     description: '',
     fields,
     settings: {
-      allowSaveDraft: true,
-      allowCancelAfterSubmit: false,
       accessScope: 'ALL',
       allowedDepartmentIds: [],
       allowedPositionCodes: [],
@@ -3100,10 +3137,15 @@ function orderPositionCodes(
 }
 
 function toDraft(definition: FormDefinition): FormDraft {
-  const settings = structuredClone(definition.settings) as FormDefinition['settings'] & {
-    allowedPositionIds?: string[];
+  const { instructions, leaveDeduction, accessScope, allowedDepartmentIds, allowedPositionCodes } =
+    definition.settings ?? {};
+  const settings: FormDefinition['settings'] = {
+    ...(instructions === undefined ? {} : { instructions }),
+    ...(leaveDeduction ? { leaveDeduction: { enabled: leaveDeduction.enabled, fieldKey: leaveDeduction.fieldKey } } : {}),
+    accessScope,
+    allowedDepartmentIds,
+    allowedPositionCodes,
   };
-  delete settings.allowedPositionIds;
   const normalizedAllowedDepartmentIds = settings.allowedDepartmentIds ?? [];
   const normalizedAllowedPositionCodes = [
     ...new Set(

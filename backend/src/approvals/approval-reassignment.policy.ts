@@ -64,7 +64,7 @@ export class ApprovalReassignmentPolicy {
       const managerIds = await this.managerAuthorityIds(request, rule.type, exact, session);
       if (!managerIds.size) return [];
       const users = await queryWithSession(this.users.find({ employeeId: { $in: [...managerIds] }, isActive: true }).select({ _id: 1 }), session).lean().exec();
-      const managers = await this.resolver.resolveCandidates(request, { type: 'SPECIFIC_USER', userIds: users.map(user => user._id), includeInactive: false }, session);
+      const managers = await this.resolver.resolveCandidates(request, { type: 'SPECIFIC_USER', userIds: users.map(user => user._id) }, session);
       return this.withinDataScope(request, managers, session);
     }
     if (rule.type === 'ROLE_IN_REQUESTER_DEPARTMENT' || rule.type === 'POSITION_IN_REQUESTER_DEPARTMENT') {

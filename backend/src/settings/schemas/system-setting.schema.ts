@@ -7,7 +7,6 @@ export interface GeneralSystemSettings {
   companyTagline: string;
   supportEmail: string;
   timezone: string;
-  dateFormat: 'dd/MM/yyyy' | 'yyyy-MM-dd';
 }
 
 export interface EmailEventSettings {
@@ -33,7 +32,6 @@ export interface SecuritySystemSettings {
   minPasswordLength: number;
   requireUppercase: boolean;
   requireNumber: boolean;
-  requireSpecialChar: boolean;
   maxFailedLoginAttempts: number;
   lockoutDurationMinutes: number;
   sessionTtlHours: number;
@@ -45,7 +43,6 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSystemSettings = {
   companyTagline: 'SPORTS ENTERPRISE',
   supportEmail: 'support@nexasport.vn',
   timezone: 'Asia/Ho_Chi_Minh',
-  dateFormat: 'dd/MM/yyyy',
 };
 
 export const DEFAULT_EMAIL_SETTINGS: EmailSystemSettings = {
@@ -69,7 +66,6 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySystemSettings = {
   minPasswordLength: 8,
   requireUppercase: true,
   requireNumber: true,
-  requireSpecialChar: false,
   maxFailedLoginAttempts: 5,
   lockoutDurationMinutes: 10,
   sessionTtlHours: 24,

@@ -322,7 +322,7 @@ export class BpmnWorkflowCompilerService {
     }
 
     if (errors.length === 0) {
-      const graphValidation = this.graphValidator.validate(startStepKey, compiledSteps, formFields, { mode });
+      const graphValidation = this.graphValidator.validate(startStepKey, compiledSteps, formFields, options);
       errors.push(...graphValidation.errors.map((error) => ({
         ...error,
         ...(error.stepKey && nodeIdByStepKey.has(error.stepKey) ? { elementId: nodeIdByStepKey.get(error.stepKey) } : {}),
@@ -560,7 +560,6 @@ export class BpmnWorkflowCompilerService {
 
   private assigneeRule(metadata: XmlRecord, elementId: string, errors: BpmnWorkflowValidationError[]): WorkflowAssigneeRule | undefined {
     const type = this.enumMetadata(metadata, 'assigneeRuleType', assigneeRuleTypes, elementId, errors);
-    const includeInactive = this.booleanMetadata(metadata, 'includeInactive', elementId, errors, false) ?? false;
     const roleIds = this.objectIdListMetadata(metadata, 'roleIds', elementId, errors);
     const positionIds = this.objectIdListMetadata(metadata, 'positionIds', elementId, errors);
     const userIds = this.objectIdListMetadata(metadata, 'userIds', elementId, errors);
@@ -589,7 +588,6 @@ export class BpmnWorkflowCompilerService {
       ...(positionIds?.length ? { positionIds } : {}),
       ...(userIds?.length ? { userIds } : {}),
       ...(departmentId ? { departmentId } : {}),
-      includeInactive,
     };
   }
 

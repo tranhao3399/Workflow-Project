@@ -36,6 +36,7 @@ import { DepartmentPosition } from '../departments/schemas/department-position.s
 import { Employee } from '../employees/schemas/employee.schema.js';
 import { UserRole } from '../users/enums/user-role.enum.js';
 import { BpmnWorkflowCompilerService } from './bpmn-workflow-compiler.service.js';
+import { removeRetiredBpmnAttributes, withoutRetiredStepMetadata } from './retired-workflow-metadata.js';
 import type { WorkflowGraphValidationError } from './workflow-graph-validator.service.js';
 
 type StoredWorkflow = WorkflowDefinition & { _id: Types.ObjectId; __v?: number };
@@ -292,7 +293,7 @@ export class WorkflowDefinitionsService {
       if (await queryWithSession(this.workflows.exists({ formDefinitionId: form._id, status: 'DRAFT' }), session)) {
         throw new ConflictException('Form này đã có một Workflow DRAFT đang được chỉnh sửa.');
       }
-      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft' });
+      const compiled = this.bpmnCompiler.compileOrThrow(input.bpmnXml, form.fields, { mode: 'draft', legacyRequesterDepartmentScope: 'deny' });
       await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
       await this.assertNotificationRecipientsValid(compiled.steps, session);
       try {
@@ -304,7 +305,7 @@ export class WorkflowDefinitionsService {
           description: input.description?.trim(),
           formDefinitionId: form._id,
           status: 'DRAFT',
-          bpmnXml: input.bpmnXml,
+          bpmnXml: removeRetiredBpmnAttributes(input.bpmnXml),
           startStepKey: compiled.startStepKey,
           steps: compiled.steps,
           createdBy: this.actorId(request),
@@ -382,10 +383,12 @@ export class WorkflowDefinitionsService {
         const effectiveFormId = formChanged ? nextFormIdStr : current.formDefinitionId.toString();
         const form = await queryWithSession(this.forms.findById(effectiveFormId), session).select({ fields: 1 }).lean().exec();
         if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
-        const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, { mode: 'draft' });
+        const compiled = this.bpmnCompiler.compileOrThrow(xmlToCompile, form.fields, {
+          mode: 'draft', legacyRequesterDepartmentScope: current.steps,
+        });
         await this.assertApprovalStepAssigneesAuthorized(compiled.steps, session);
         await this.assertNotificationRecipientsValid(compiled.steps, session);
-        if (input.bpmnXml !== undefined) update.bpmnXml = input.bpmnXml;
+        if (input.bpmnXml !== undefined) update.bpmnXml = removeRetiredBpmnAttributes(input.bpmnXml);
         update.startStepKey = compiled.startStepKey;
         update.steps = compiled.steps;
       } else {
@@ -551,7 +554,7 @@ export class WorkflowDefinitionsService {
           description: input.description === undefined ? source.description : input.description.trim(),
           formDefinitionId: targetForm._id,
           status: 'DRAFT',
-          bpmnXml: source.bpmnXml,
+          bpmnXml: removeRetiredBpmnAttributes(source.bpmnXml ?? ''),
           startStepKey: compiled.startStepKey,
           steps: compiled.steps,
           createdBy: this.actorId(request),
@@ -577,7 +580,8 @@ export class WorkflowDefinitionsService {
     const form = await this.forms.findById(item.formDefinitionId).select({ fields: 1 }).lean().exec();
     if (!form) throw new NotFoundException('Không tìm thấy Form Definition của Workflow.');
     const validatesPersistedXml = input.bpmnXml === undefined;
-    const result = this.bpmnCompiler.compile(input.bpmnXml ?? item.bpmnXml ?? '', form.fields);
+    const result = this.bpmnCompiler.compile(input.bpmnXml ?? item.bpmnXml ?? '', form.fields,
+      item.status === 'DRAFT' || !validatesPersistedXml ? { legacyRequesterDepartmentScope: 'deny' } : undefined);
     if (!result.valid || !result.compiled) return result;
     const assigneePermissionErrors = [
       ...await this.validateApprovalStepAssigneesAuthorized(result.compiled.steps),
@@ -589,7 +593,7 @@ export class WorkflowDefinitionsService {
         errors: assigneePermissionErrors,
       };
     }
-    if (validatesPersistedXml && (item.startStepKey !== result.compiled.startStepKey || this.stableSerialize(item.steps) !== this.stableSerialize(result.compiled.steps))) {
+    if (validatesPersistedXml && (item.startStepKey !== result.compiled.startStepKey || this.stableSerialize(withoutRetiredStepMetadata(item.steps)) !== this.stableSerialize(result.compiled.steps))) {
       if (item.status === 'DRAFT') {
         await this.workflows.updateOne(
           { _id: item._id, status: 'DRAFT' },
@@ -713,7 +717,7 @@ export class WorkflowDefinitionsService {
       ...(form ? { formDefinition: { id: form._id.toString(), code: form.code, name: form.name, version: form.version, status: form.status } } : {}),
       status: item.status,
       hasRequests: item.status === 'PUBLISHED' ? requestWorkflowIds.has(item._id.toString()) : false,
-      ...(includeBpmnXml ? { bpmnXml: item.bpmnXml ?? '' } : {}), startStepKey: item.startStepKey, steps: item.steps,
+      ...(includeBpmnXml ? { bpmnXml: item.bpmnXml ?? '' } : {}), startStepKey: item.startStepKey, steps: withoutRetiredStepMetadata(item.steps),
       createdBy: item.createdBy.toString(),
       ...(item.updatedBy ? { updatedBy: item.updatedBy.toString() } : {}),
       ...(item.publishedBy ? { publishedBy: item.publishedBy.toString() } : {}),

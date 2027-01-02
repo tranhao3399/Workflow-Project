@@ -89,7 +89,7 @@ describe('SLA reminder delivery with real MongoDB transactions', () => {
     const runtime = new WorkflowRuntimeService(tasks, {} as never, resolver as never, {} as never, history, service, requests);
     await connection.transaction(async (session) => {
       const current = await requests.findById(request._id).session(session).exec();
-      await runtime.enterApprovalStep(current!, { stepKey: 'APPROVAL', name: 'S'.repeat(160), type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', includeInactive: false, userIds: [userId] } }, session);
+      await runtime.enterApprovalStep(current!, { stepKey: 'APPROVAL', name: 'S'.repeat(160), type: 'APPROVAL', approvalMode: 'ANY', assigneeRule: { type: 'SPECIFIC_USER', userIds: [userId] } }, session);
     });
     expect((await requests.findById(request._id))?.status).toBe('IN_PROGRESS');
     expect((await tasks.findOne({ requestId: request._id }))?.stepNameSnapshot).toHaveLength(160);

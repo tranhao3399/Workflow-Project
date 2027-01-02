@@ -295,7 +295,7 @@ export class ApprovalsService {
         request as StoredRequest,
         userId,
         permissionKeys,
-        storedTask.status === 'PENDING' && await this.isEligibleActor(storedTask, userId),
+        storedTask.status === 'PENDING' && request.requesterUserId?.toString() !== userId && await this.isEligibleActor(storedTask, userId),
       ),
     };
   }
@@ -659,6 +659,9 @@ export class ApprovalsService {
       const task = await this.assignedTask(id, userId, session);
       if (task.status !== 'PENDING') throw this.taskAlreadyProcessed();
       const request = await this.currentRequest(task, session);
+      if (request.requesterUserId?.toString() === userId) {
+        throw new ForbiddenException({ code: 'SELF_APPROVAL_NOT_ALLOWED', message: 'Người tạo phiếu không thể xử lý quyết định phê duyệt của chính mình.' });
+      }
       await this.requireEligibleActor(task, userId, session);
       if (
         decision === 'REVISION_REQUESTED'

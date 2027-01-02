@@ -57,7 +57,7 @@ describe('SettingsService', () => {
 
   it('given Webhook delivery, when changing only the sender display name, then save it while preserving the fixed address', async () => {
     const stored = { key: 'GLOBAL', email: { fromEmail: 'fixed@example.com', fromName: 'Original' } };
-    const update = vi.fn((_filter, change) => leanQuery({ key: 'GLOBAL', ...change.$set }));
+    const update = vi.fn((_filter, change) => leanQuery({ ...stored, email: { ...stored.email, fromName: change.$set['email.fromName'] } }));
     const service = new SettingsService(
       { findOne: () => leanQuery(stored), findOneAndUpdate: update } as never,
       {} as never, {} as never, { record: vi.fn().mockResolvedValue(undefined) } as never,
@@ -67,6 +67,7 @@ describe('SettingsService', () => {
     const result = await service.updateSystemSettings({} as never, { id: new Types.ObjectId().toString() } as never, ['WORKSPACE_MODULE.UPDATE'], { email: { fromName: 'Updated name' } });
     expect(result.email).toMatchObject({ fromEmail: 'fixed@example.com', fromName: 'Updated name', deliveryChannel: 'WEBHOOK' });
     expect(update).toHaveBeenCalledOnce();
+    expect(update.mock.calls[0]?.[1].$set).toMatchObject({ 'email.fromName': 'Updated name', 'email.fromEmail': 'fixed@example.com' });
   });
 
   it('given webhook and SMTP configuration together, when loading settings, then expose the actual webhook channel and normalize the sender without leaking secrets', async () => {
@@ -102,6 +103,29 @@ describe('SettingsService', () => {
     role: 'EMPLOYEE',
     roles: ['EMPLOYEE'],
   };
+
+  it('accepts legacy workspace input but writes only supplied email keys atomically', async () => {
+    const legacyWorkspace = { defaultPageSize: 50 };
+    const findOneAndUpdate = vi.fn().mockReturnValue(leanQuery({
+      preferences: { workspace: legacyWorkspace, emailNotifications: { slaOverdue: false, approvalAssigned: false } },
+    }));
+    const service = new SettingsService(
+      {} as never,
+      { findById: () => leanQuery({ preferences: { workspace: legacyWorkspace, emailNotifications: { slaOverdue: false } } }), findOneAndUpdate } as never,
+      {} as never, { record: vi.fn() } as never,
+    );
+    const result = await service.updateMyPreferences({} as never, employeeUser, {
+      emailNotifications: { approvalAssigned: false }, workspace: { defaultPageSize: 20 },
+    });
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: employeeUser.id },
+      { $set: { 'preferences.emailNotifications.approvalAssigned': false } },
+      { returnDocument: 'after', projection: { preferences: 1 } },
+    );
+    expect(result).toEqual({ emailNotifications: { slaOverdue: false, approvalAssigned: false, decisionCompleted: true, revisionRequested: true } });
+    await service.updateMyPreferences({} as never, employeeUser, { workspace: { defaultPageSize: 20 } });
+    expect(findOneAndUpdate).toHaveBeenCalledOnce();
+  });
 
   it.each([false, true])('given email enabled=%s, when a staff member opens personal settings, then return the delivery flag without system configuration', async (enabled) => {
     const service = new SettingsService(

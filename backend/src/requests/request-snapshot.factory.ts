@@ -4,6 +4,8 @@ import type { FormDefinition } from '../form-definitions/schemas/form-definition
 import { DynamicFormValidatorService } from '../form-definitions/dynamic-form-validator.service.js';
 import type { WorkflowDefinition } from '../workflow-definitions/schemas/workflow-definition.schema.js';
 import { isRecord } from './request-data.helpers.js';
+import { withoutRetiredFormSettings } from '../form-definitions/retired-form-settings.js';
+import { withoutRetiredStepMetadata } from '../workflow-definitions/retired-workflow-metadata.js';
 
 @Injectable()
 export class RequestSnapshotFactory {
@@ -18,7 +20,7 @@ export class RequestSnapshotFactory {
       name: plain.name,
       ...(plain.description ? { description: plain.description } : {}),
       fields: this.normalizedFormFields(plain.fields),
-      settings: plain.settings,
+      settings: withoutRetiredFormSettings(plain.settings ?? {}),
     };
   }
 
@@ -42,7 +44,7 @@ export class RequestSnapshotFactory {
       version: plain.version,
       name: plain.name,
       startStepKey: plain.startStepKey,
-      steps: plain.steps,
+      steps: withoutRetiredStepMetadata(plain.steps),
     };
   }
 
