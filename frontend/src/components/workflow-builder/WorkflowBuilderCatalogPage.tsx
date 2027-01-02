@@ -24,6 +24,12 @@ interface WorkflowBuilderCatalogPageProps {
 
 const statusOptions = buildDefinitionStatusFilterOptions()
 
+function renderLinkedForm(workflow: WorkflowDefinition) {
+  const form = workflow.effectiveFormDefinition ?? workflow.formDefinition
+  if (!form) return '—'
+  return <><strong>{form.name}</strong><small className="data-table-secondary">{form.code} · v{form.version}</small></>
+}
+
 export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: WorkflowBuilderCatalogPageProps) {
   const initialStatus = ((): DefinitionStatusFilterValue => {
     const raw = new URLSearchParams(window.location.search).get('status')
@@ -155,7 +161,7 @@ export function WorkflowBuilderCatalogPage({ canCreate, onCreate, onOpen }: Work
         </tr></thead><tbody>{items.length === 0 ? <EmptyTableRow colSpan={5} message="Không tìm thấy quy trình phù hợp." /> : items.map((item) => <tr className="form-builder-row" key={item.id}>
           <td><button className="master-code-link" type="button" onClick={() => onOpen(item.id)}>{item.code}</button></td>
           <td><strong>{item.name}</strong></td>
-          <td>{item.formDefinition ? <><strong>{item.formDefinition.name}</strong><small className="data-table-secondary">{`${item.formDefinition.code} · v${item.formDefinition.version}`}</small></> : '—'}</td>
+          <td>{renderLinkedForm(item)}</td>
           <td>v{item.version}</td>
           <td><DefinitionStatusBadge status={item.status} /></td>
         </tr>)}</tbody></DataTable>

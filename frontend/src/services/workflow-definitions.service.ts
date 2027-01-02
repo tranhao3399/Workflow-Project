@@ -1,4 +1,5 @@
 import type {
+  DefinitionStatus,
   PaginatedResponse,
   WorkflowBuilderReferenceData,
   WorkflowDefinition,
@@ -51,10 +52,20 @@ export async function updateWorkflowDefinition(id: string, input: UpdateWorkflow
   return (await apiClient<ApiDataResponse<WorkflowDefinition>>(`/workflow-definitions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) })).data
 }
 
-export async function validateWorkflowDefinition(id: string, bpmnXml?: string): Promise<WorkflowGraphValidationResult> {
-  return (await apiClient<ApiDataResponse<WorkflowGraphValidationResult>>(`/workflow-definitions/${encodeURIComponent(id)}/validate`, {
+export interface WorkflowFormOptions {
+  forms: Array<{ id: string; code: string; name: string; version: number; status: DefinitionStatus }>
+  published?: { workflowVersion: number; hasDraftRequests: boolean }
+}
+
+export function getWorkflowFormOptions(workflowDefinitionId?: string): Promise<WorkflowFormOptions> {
+  return apiClient(withQuery('/workflow-definitions/form-options', { workflowDefinitionId }))
+}
+
+export async function validateWorkflowDefinition(id?: string, bpmnXml?: string, formDefinitionId?: string): Promise<WorkflowGraphValidationResult> {
+  const path = id ? `/workflow-definitions/${encodeURIComponent(id)}/validate` : '/workflow-definitions/validate'
+  return (await apiClient<ApiDataResponse<WorkflowGraphValidationResult>>(path, {
     method: 'POST',
-    ...(bpmnXml === undefined ? {} : { body: JSON.stringify({ bpmnXml }) }),
+    body: JSON.stringify({ bpmnXml, formDefinitionId }),
   })).data
 }
 

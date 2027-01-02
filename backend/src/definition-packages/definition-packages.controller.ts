@@ -16,6 +16,7 @@ import {
   DefinitionPackageDto,
   DefinitionPackageResponseDto,
   PublishDefinitionPackageDto,
+  PreviewFormPublicationDto,
 } from './dto/definition-package.dto.js';
 
 @Controller('definition-packages')
@@ -26,12 +27,19 @@ import {
 export class DefinitionPackagesController {
   constructor(private readonly service: DefinitionPublishingService) {}
 
+  @Post('form-only-preview')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions({ all: ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW'] })
+  async previewFormPublication(@Body() input: PreviewFormPublicationDto) {
+    return dataResponse(await this.service.previewFormPublication(input.formDefinitionId));
+  }
+
   @Post('publish')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions('WORKFLOW_BUILDER.PUBLISH')
+  @RequirePermissions({ any: ['WORKFLOW_BUILDER.PUBLISH', 'FORM_BUILDER.PUBLISH'] })
   @ApiOperation({
-    summary: 'Xuất bản Form–Workflow hoặc chỉ Workflow',
-    description: 'Workflow-only cần WORKFLOW_BUILDER.PUBLISH; full package cần thêm FORM_BUILDER.PUBLISH.',
+    summary: 'Phát hành biểu mẫu, quy trình hoặc cả hai',
+    description: 'Phát hành riêng biểu mẫu cần quyền phát hành biểu mẫu và xem quy trình được sử dụng lại.',
   })
   @ApiBody({ type: PublishDefinitionPackageDto })
   @ApiOkResponse({ description: 'Gói Form–Workflow đã được xuất bản.', type: DefinitionPackageResponseDto })

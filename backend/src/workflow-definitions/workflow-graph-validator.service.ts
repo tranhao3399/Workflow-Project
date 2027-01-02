@@ -22,6 +22,7 @@ export type WorkflowValidationMode = 'draft' | 'publish';
 
 export interface WorkflowGraphValidationOptions {
   mode?: WorkflowValidationMode;
+  checkFormConditionValues?: boolean;
   /** Authoring can reject legacy rules or preserve the original rule on existing draft steps. */
   legacyRequesterDepartmentScope?: 'deny' | readonly GraphWorkflowStep[];
 }
@@ -74,6 +75,27 @@ interface GraphWorkflowStep {
   onNextStepKey?: string;
 }
 
+function matchesConditionValue(field: FormField, operator: WorkflowConditionOperator, value: unknown): boolean {
+  const multiValue = field.type === 'MULTI_SELECT' || field.type === 'CHECKBOX';
+  const values = operator === 'IN' || multiValue ? value : [value];
+  if (!Array.isArray(values) || values.length === 0) return false;
+  return values.every((item) => {
+    if (field.type === 'NUMBER' || field.type === 'CURRENCY') return typeof item === 'number' && Number.isFinite(item);
+    if (field.type === 'BOOLEAN') return typeof item === 'boolean';
+    if (typeof item !== 'string') return false;
+    if (field.type === 'DATE' || field.type === 'DATETIME') {
+      const pattern = field.type === 'DATE' ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+      if (!pattern.test(item) || !Number.isFinite(Date.parse(item))) return false;
+      const day = new Date(`${item.slice(0, 10)}T00:00:00Z`);
+      return day.toISOString().slice(0, 10) === item.slice(0, 10);
+    }
+    if (field.type === 'SELECT' || field.type === 'RADIO' || multiValue) {
+      return Boolean(field.options?.some((option) => option.value === item));
+    }
+    return true;
+  });
+}
+
 @Injectable()
 export class WorkflowGraphValidatorService {
   validate(
@@ -96,7 +118,7 @@ export class WorkflowGraphValidatorService {
     const existingSteps = new Map(legacyPolicy && legacyPolicy !== 'deny'
       ? legacyPolicy.map((step) => [step.stepKey, step] as const) : []);
     steps.forEach((step, index) => {
-      this.validateStep(step, index, stepsByKey, formFieldsByKey, mode, errors);
+      this.validateStep(step, index, stepsByKey, formFieldsByKey, mode, options?.checkFormConditionValues ?? false, errors);
       if (!legacyPolicy) return;
       const notification = step.type === 'ACTION' && step.actionConfig?.actionType === 'SEND_NOTIFICATION';
       const rule = notification ? step.actionConfig?.assigneeRule : step.assigneeRule;
@@ -152,6 +174,7 @@ export class WorkflowGraphValidatorService {
     stepsByKey: ReadonlyMap<string, GraphWorkflowStep>,
     formFieldsByKey: ReadonlyMap<string, FormField>,
     mode: WorkflowValidationMode,
+    checkFormConditionValues: boolean,
     errors: WorkflowGraphValidationError[],
   ): void {
     const path = `steps.${index}`;
@@ -188,7 +211,7 @@ export class WorkflowGraphValidatorService {
       if (!step.condition) this.add(errors, 'CONDITION_REQUIRED', `${path}.condition`, step.stepKey, 'Node điều kiện chưa có biểu thức điều kiện.');
       if (!step.onTrueStepKey) this.add(errors, 'TRUE_TRANSITION_REQUIRED', `${path}.onTrueStepKey`, step.stepKey, 'Thiếu nhánh Đúng.');
       if (!step.onFalseStepKey) this.add(errors, 'FALSE_TRANSITION_REQUIRED', `${path}.onFalseStepKey`, step.stepKey, 'Thiếu nhánh Sai.');
-      if (step.condition) this.validateCondition(step, path, formFieldsByKey, errors);
+      if (step.condition) this.validateCondition(step, path, formFieldsByKey, checkFormConditionValues, errors);
       if (step.assigneeRule || step.approvalMode || step.allowReassign !== undefined || step.allowRevision !== undefined || step.actionConfig || step.endResult || step.onApproveStepKey || step.onRejectStepKey || step.onRevisionStepKey || step.onNextStepKey) {
         this.add(errors, 'CONDITION_FIELDS_INVALID', path, step.stepKey, 'Node điều kiện chứa thuộc tính của loại node khác.');
       }
@@ -254,7 +277,7 @@ export class WorkflowGraphValidatorService {
       const field = formFieldsByKey.get(config.fieldKey);
       if (!field) {
         if (mode === 'publish') {
-          this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.actionConfig.fieldKey`, step.stepKey, 'Trường Form dùng cho hành động trừ quỹ phép năm không tồn tại hoặc đã bị xóa khỏi biểu mẫu.');
+          this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.actionConfig.fieldKey`, step.stepKey, `Biểu mẫu đã chọn không còn trường “${config.fieldKey}” được sử dụng tại bước “${step.name}”. Vui lòng cập nhật cấu hình trước khi phát hành.`);
         }
         return;
       }
@@ -274,13 +297,14 @@ export class WorkflowGraphValidatorService {
     step: GraphWorkflowStep,
     path: string,
     formFieldsByKey: ReadonlyMap<string, FormField>,
+    checkFormConditionValues: boolean,
     errors: WorkflowGraphValidationError[],
   ): void {
     const condition = step.condition!;
     if (condition.source === 'FORM_FIELD') {
       const field = formFieldsByKey.get(condition.fieldKey);
       if (!field) {
-        this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.condition.fieldKey`, step.stepKey, 'Trường Form dùng trong điều kiện không tồn tại.');
+        this.add(errors, 'FORM_FIELD_NOT_FOUND', `${path}.condition.fieldKey`, step.stepKey, `Biểu mẫu đã chọn không còn trường “${condition.fieldKey}” được sử dụng tại bước “${step.name}”. Vui lòng cập nhật cấu hình trước khi phát hành.`);
         return;
       }
       if (field.type === 'FILE' || field.type === 'TABLE' || field.type === 'SECTION') {
@@ -295,6 +319,9 @@ export class WorkflowGraphValidatorService {
         || condition.operator === 'LESS_THAN_OR_EQUALS';
       if (isOrderedOperator && !ordered.has(field.type)) {
         this.add(errors, 'CONDITION_OPERATOR_TYPE_MISMATCH', `${path}.condition.operator`, step.stepKey, 'Toán tử so sánh lớn/nhỏ không phù hợp với kiểu trường này.');
+      } else if (checkFormConditionValues && !matchesConditionValue(field, condition.operator, condition.value)) {
+        this.add(errors, 'CONDITION_VALUE_TYPE_MISMATCH', `${path}.condition.value`, step.stepKey,
+          `Giá trị so sánh tại bước “${step.name}” không phù hợp với trường “${field.label}” của biểu mẫu đã chọn.`);
       }
     } else if (condition.source === 'APPROVAL_OUTCOME') {
       if (condition.fieldKey !== 'decision') {

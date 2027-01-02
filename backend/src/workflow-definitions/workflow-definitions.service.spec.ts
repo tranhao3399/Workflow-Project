@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { DefinitionActivityQueryDto } from '../audit-logs/dto/definition-activity-query.dto.js';
 import { Types } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
@@ -60,13 +60,11 @@ describe('WorkflowDefinitionsService', () => {
     await expect(service.activity(new Types.ObjectId().toString(), new DefinitionActivityQueryDto())).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('given an archived workflow code for the same form code, when creating a workflow for form v2, then it reuses the code with version 2', async () => {
+  it('given a new workflow code, when creating a workflow for form v2, then it starts at workflow version 1', async () => {
     const { service, workflows, forms } = createService();
     const actorId = new Types.ObjectId().toString();
-    const formV1Id = new Types.ObjectId();
     const formV2Id = new Types.ObjectId();
-    const wfV1Id = new Types.ObjectId();
-    const wfV2Id = new Types.ObjectId();
+    const workflowId = new Types.ObjectId();
 
     forms.findById.mockReturnValue(query({
       _id: formV2Id,
@@ -76,13 +74,10 @@ describe('WorkflowDefinitionsService', () => {
       status: 'PUBLISHED',
       fields: [],
     }));
-    workflows.find.mockReturnValue(query([
-      { _id: wfV1Id, version: 1, status: 'ARCHIVED', formDefinitionId: formV1Id },
-    ]));
-    forms.find.mockReturnValue(query([{ _id: formV1Id, code: 'DE_XUAT_MUA_SAM' }]));
+    forms.find.mockReturnValue(query([{ _id: formV2Id }]));
     workflows.exists.mockResolvedValue(null);
     workflows.create.mockImplementation(async (doc: Record<string, unknown>) => ({
-      _id: wfV2Id,
+      _id: workflowId,
       createdAt: new Date(),
       updatedAt: new Date(),
       ...doc,
@@ -97,19 +92,17 @@ describe('WorkflowDefinitionsService', () => {
 
     expect(workflows.create).toHaveBeenCalledWith(expect.objectContaining({
       code: 'WF_DE_XUAT_MUA_SAM',
-      version: 2,
-      previousVersionId: wfV1Id,
+      version: 1,
     }));
+    expect(result).not.toHaveProperty('previousVersionId');
     expect(result).toMatchObject({
       code: 'WF_DE_XUAT_MUA_SAM',
-      version: 2,
-      previousVersionId: wfV1Id.toString(),
+      version: 1,
     });
   });
 
   it('given an existing workflow code linked to a different form code, when creating a workflow, then creation is rejected', async () => {
     const { service, workflows, forms } = createService();
-    const otherFormId = new Types.ObjectId();
     const targetFormId = new Types.ObjectId();
 
     forms.findById.mockReturnValue(query({
@@ -120,21 +113,18 @@ describe('WorkflowDefinitionsService', () => {
       status: 'DRAFT',
       fields: [],
     }));
-    workflows.find.mockReturnValue(query([
-      { _id: new Types.ObjectId(), version: 1, status: 'PUBLISHED', formDefinitionId: otherFormId },
-    ]));
-    forms.find.mockReturnValue(query([{ _id: otherFormId, code: 'DON_XIN_NGHI_PHEP' }]));
+    workflows.exists.mockResolvedValue({ _id: new Types.ObjectId() });
 
     await expect(service.create({ user: { id: new Types.ObjectId().toString() } } as never, {
       code: 'WF_DON_XIN_NGHI_PHEP',
       name: 'Quy trình khác',
       formDefinitionId: targetFormId.toString(),
       bpmnXml: '<bpmn:definitions />',
-    })).rejects.toBeInstanceOf(ConflictException);
+    })).rejects.toMatchObject({ response: { code: 'WORKFLOW_CODE_EXISTS', field: 'code' } });
     expect(workflows.create).not.toHaveBeenCalled();
   });
 
-  it('given a DRAFT workflow whose persisted steps differ from freshly compiled BPMN steps, when validate is called, then it re-syncs the DRAFT steps instead of blocking publish', async () => {
+  it('given a DRAFT workflow whose persisted steps differ from freshly compiled BPMN steps, when validate is called, then it returns a result without rewriting the draft', async () => {
     const { service, workflows, forms, bpmnCompiler } = createService();
     const id = new Types.ObjectId();
     const formId = new Types.ObjectId();
@@ -153,15 +143,10 @@ describe('WorkflowDefinitionsService', () => {
     }));
     forms.findById.mockReturnValue(query({ _id: formId, fields: [] }));
     bpmnCompiler.compile.mockReturnValue({ valid: true, errors: [], compiled });
-    workflows.updateOne.mockReturnValue(query({ modifiedCount: 1 }));
-
     const result = await service.validate(id.toString());
 
-    expect(result.valid).toBe(true);
-    expect(workflows.updateOne).toHaveBeenCalledWith(
-      { _id: id, status: 'DRAFT' },
-      { $set: { startStepKey: compiled.startStepKey, steps: compiled.steps } },
-    );
+    expect(result).toMatchObject({ valid: true, compiled });
+    expect(workflows.updateOne).not.toHaveBeenCalled();
   });
 
   it('given approval vs notification assignees, when referenceData and step validation run, then only APPROVAL steps filter and require APPROVALS.HANDLE while ACTION SEND_NOTIFICATION allows all active users and roles', async () => {
@@ -250,7 +235,7 @@ describe('WorkflowDefinitionsService', () => {
     });
   });
 
-  it('given a version 1 DRAFT workflow, when updating code and formDefinitionId, then it updates both and recompiles against the target form', async () => {
+  it('given a version 1 draft, when updating its code and choosing another version in the same form series, then it recompiles against the chosen form', async () => {
     const { service, workflows, forms } = createService();
     const actorId = new Types.ObjectId();
     const wfId = new Types.ObjectId();
@@ -273,16 +258,11 @@ describe('WorkflowDefinitionsService', () => {
     };
     workflows.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(storedDraft) });
     workflows.exists.mockResolvedValue(null);
-    forms.findById.mockReturnValue(query({
-      _id: newFormId,
-      code: 'FORM_NEW',
-      name: 'Biểu mẫu mới',
-      version: 1,
-      status: 'DRAFT',
-      fields: [],
-    }));
+    forms.findById.mockImplementation((id: unknown) => query(String(id) === String(oldFormId)
+      ? { _id: oldFormId, code: 'FORM_CODE', name: 'Biểu mẫu', version: 1, status: 'PUBLISHED', fields: [] }
+      : { _id: newFormId, code: 'FORM_CODE', name: 'Biểu mẫu mới', version: 2, status: 'DRAFT', fields: [] }));
     forms.find.mockReturnValue(query([
-      { _id: newFormId, code: 'FORM_NEW', name: 'Biểu mẫu mới', version: 1, status: 'DRAFT' },
+      { _id: newFormId, code: 'FORM_CODE', name: 'Biểu mẫu mới', version: 2, status: 'DRAFT' },
     ]));
     workflows.findOneAndUpdate.mockReturnValue({
       exec: vi.fn().mockResolvedValue({
@@ -314,18 +294,25 @@ describe('WorkflowDefinitionsService', () => {
       code: 'WF_NEW',
       formDefinitionId: newFormId.toString(),
     });
+    expect(forms.findById).toHaveBeenCalledWith(newFormId.toString());
   });
 
-  it('given a version 2 DRAFT workflow, when trying to change code or formDefinitionId, then ConflictException is thrown', async () => {
-    const { service, workflows } = createService();
+  it('given a version 2 draft, when trying to change its code or link an unrelated form, then both are rejected', async () => {
+    const { service, workflows, forms } = createService();
     const wfId = new Types.ObjectId();
+    const originalFormId = new Types.ObjectId();
+    const otherFormId = new Types.ObjectId();
+    forms.findById.mockImplementation((id: unknown) => query({
+      _id: new Types.ObjectId(String(id)), code: String(id) === String(originalFormId) ? 'ORIGINAL' : 'OTHER',
+      name: 'Form', version: 1, status: 'DRAFT', fields: [],
+    }));
     workflows.findById.mockReturnValue({
       exec: vi.fn().mockResolvedValue({
         _id: wfId,
         code: 'WF_LOCKED',
         version: 2,
         previousVersionId: new Types.ObjectId(),
-        formDefinitionId: new Types.ObjectId(),
+        formDefinitionId: originalFormId,
         status: 'DRAFT',
       }),
     });
@@ -333,12 +320,13 @@ describe('WorkflowDefinitionsService', () => {
     await expect(service.update({ user: { id: new Types.ObjectId().toString() } } as never, wfId.toString(), {
       expectedRevision: 0,
       code: 'WF_OTHER',
-    })).rejects.toBeInstanceOf(ConflictException);
+    })).rejects.toMatchObject({ status: 409, response: { field: 'code' } });
 
     await expect(service.update({ user: { id: new Types.ObjectId().toString() } } as never, wfId.toString(), {
       expectedRevision: 0,
-      formDefinitionId: new Types.ObjectId().toString(),
-    })).rejects.toBeInstanceOf(ConflictException);
+      formDefinitionId: otherFormId.toString(),
+    })).rejects.toMatchObject({ status: 409, response: { code: 'WORKFLOW_FORM_SERIES_MISMATCH', field: 'formDefinitionId' } });
+    expect(workflows.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('given excludeArchived=true without explicit status, when workflows are listed, then excludes ARCHIVED workflows unless status is specified', async () => {

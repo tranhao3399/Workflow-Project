@@ -14,6 +14,7 @@ import {
   UpdateWorkflowDefinitionDto,
   ValidateWorkflowDefinitionDto,
   WorkflowDefinitionIdParamDto,
+  WorkflowFormOptionsDto,
   WorkflowDefinitionResponseDto,
   WorkflowGraphValidationResponseDto,
   workflowDefinitionSortFields,
@@ -42,6 +43,14 @@ export class WorkflowDefinitionsController {
   @ApiOkResponse({ type: Object })
   @ApiValidationError()
   findAll(@Query() query: ListWorkflowDefinitionsDto) { return this.service.findAll(query); }
+
+  @Get('form-options')
+  @RequirePermissions('WORKFLOW_BUILDER.VIEW')
+  @ApiOperation({ summary: 'Phiên bản biểu mẫu đủ điều kiện liên kết với quy trình' })
+  formOptions(@Req() request: RequestWithContext, @Query() query: WorkflowFormOptionsDto) {
+    const permissions = request.effectivePermissionKeys ?? request.user?.permissionKeys ?? [];
+    return this.service.formOptions(query.workflowDefinitionId, permissions.includes('FORM_BUILDER.VIEW'));
+  }
 
   @Get('reference-data')
   @RequirePermissions('WORKFLOW_BUILDER.VIEW')
@@ -88,6 +97,12 @@ export class WorkflowDefinitionsController {
   @ApiResourceNotFound()
   @ApiValidationError()
   async update(@Req() request: RequestWithContext, @Param() params: WorkflowDefinitionIdParamDto, @Body() input: UpdateWorkflowDefinitionDto) { return dataResponse(await this.service.update(request, params.id, input)); }
+
+  @Post('validate')
+  @RequirePermissions('WORKFLOW_BUILDER.CREATE')
+  @ApiOperation({ summary: 'Kiểm tra sơ đồ quy trình mới trước khi lưu' })
+  @ApiOkResponse({ type: WorkflowGraphValidationResponseDto })
+  async validateNew(@Body() input: ValidateWorkflowDefinitionDto) { return dataResponse(await this.service.validateNew(input)); }
 
   @Post(':id/validate')
   @RequirePermissions('WORKFLOW_BUILDER.VIEW')

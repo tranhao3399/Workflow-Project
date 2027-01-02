@@ -176,7 +176,7 @@ describe('QA failed cases against an isolated MongoDB database', () => {
     const linkedActor = { ...actor, employeeId: String(employee._id) };
     const modules = connection.model('WorkspaceModule');
     await modules.collection.insertOne({ moduleKey: 'MY_REQUESTS', isEnabled: false });
-    const quickForms = vi.spyOn(connection.model('WorkflowDefinition'), 'distinct');
+    const quickForms = vi.spyOn(connection.model('WorkflowDefinition'), 'find');
     try {
       for (const missing of [false, true]) {
         if (missing) await modules.deleteMany({ moduleKey: 'MY_REQUESTS' });

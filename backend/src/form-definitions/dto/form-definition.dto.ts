@@ -505,6 +505,7 @@ export class FormDefinitionResponseDto {
   @ApiPropertyOptional({ enum: formCategories }) category?: FormCategory;
   @ApiPropertyOptional() description?: string;
   @ApiProperty({ enum: definitionStatuses }) status: DefinitionStatus;
+  @ApiPropertyOptional() hasEffectiveWorkflowBinding?: boolean;
   @ApiProperty({ type: [FormFieldDto] }) fields: FormFieldDto[];
   @ApiProperty({ type: FormSettingsDto }) settings: FormSettingsDto;
   @ApiPropertyOptional() previousVersionId?: string;

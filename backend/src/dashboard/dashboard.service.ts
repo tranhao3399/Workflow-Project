@@ -1,3 +1,4 @@
+import { publishedFormIds } from '../definition-packages/definition-binding.js';
 import { InjectModel } from '@nestjs/mongoose';
 import { Injectable, ForbiddenException, Optional } from '@nestjs/common';
 import { Model, Types, type QueryFilter } from 'mongoose';
@@ -656,7 +657,7 @@ export class DashboardService {
   }
 
   private async quickForms(actorProfile?: FormAccessActorProfile) {
-    const formIds = await this.workflows.distinct('formDefinitionId', { status: 'PUBLISHED' }).exec();
+    const formIds = await publishedFormIds(this.workflows);
     if (!formIds.length) return [];
     const departments = actorProfile
       ? await this.departments.find({ isActive: true }).select({ _id: 1, parentId: 1 }).lean().exec()

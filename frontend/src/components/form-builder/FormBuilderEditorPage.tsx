@@ -8,6 +8,7 @@ import {
   type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { PositionOptionText } from '../ui/PositionOptionText';
 import {
   AlignLeft,
   ArrowDown,
@@ -56,10 +57,7 @@ import {
   revertFormDefinitionToDraft,
   updateFormDefinition,
 } from '../../services/form-definitions.service';
-import {
-  cloneWorkflowDefinition,
-  listWorkflowDefinitions,
-} from '../../services/workflow-definitions.service';
+import { getDefinitionDraftConflict } from '../../utils/definition-draft';
 import {
   formFieldTypes,
   type FormBuilderReferenceData,
@@ -122,6 +120,7 @@ interface FormBuilderEditorPageProps {
   onNavigateCatalog: (groupId?: string) => void;
   onOpen: (id: string) => void;
   onConfigureWorkflow: (formDefinitionId: string) => void;
+  onOpenWorkflow: (id: string) => void;
   onNotify: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -225,6 +224,7 @@ export function FormBuilderEditorPage({
   onNavigateCatalog,
   onOpen,
   onConfigureWorkflow,
+  onOpenWorkflow,
   onNotify,
 }: FormBuilderEditorPageProps) {
   const [previewCreatedAt] = useState(() => new Date().toISOString());
@@ -258,6 +258,9 @@ export function FormBuilderEditorPage({
   const [isDeleting, setIsDeleting] = useState(false);
   const [isManagingGroups, setIsManagingGroups] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
+  const [existingDraft, setExistingDraft] = useState<ReturnType<typeof getDefinitionDraftConflict>>();
+  const [linkedWorkflow, setLinkedWorkflow] = useState<{ id: string; message: string }>();
+  const cloning = useRef(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [isDuplicateDialogOpen, setIsDuplicateDialogOpen] = useState(false);
   const [duplicateDraft, setDuplicateDraft] = useState<DuplicateDraft>({ code: '', name: '' });
@@ -357,6 +360,7 @@ export function FormBuilderEditorPage({
   const canRevertToDraft =
     definition?.status === 'PUBLISHED' &&
     definition.hasRequests === false &&
+    !definition.hasEffectiveWorkflowBinding &&
     canUpdate;
   const isEditable = isDraft && (isNew ? canCreate : canUpdate);
   const isSaving = savingMode !== null;
@@ -1089,18 +1093,12 @@ export function FormBuilderEditorPage({
       );
 
       if (mode === 'SAVE_AND_CONFIGURE') {
-        onNotify(
-          isCreating
-            ? 'Tạo biểu mẫu nháp thành công.'
-            : 'Lưu thay đổi biểu mẫu thành công.',
-        );
+        onNotify('Đã lưu biểu mẫu.');
         onConfigureWorkflow(saved.id);
         return;
       }
 
-      onNotify(
-        isCreating ? 'Đã tạo biểu mẫu nháp.' : 'Đã lưu thay đổi biểu mẫu.',
-      );
+      onNotify('Đã lưu biểu mẫu.');
       if (isCreating) {
         onOpen(saved.id);
       }
@@ -1166,54 +1164,20 @@ export function FormBuilderEditorPage({
   }
 
   async function cloneVersion() {
-    if (!definition || isCloning) return;
+    if (!definition || cloning.current) return;
+    cloning.current = true;
     setIsCloning(true);
     try {
       const cloned = await cloneFormDefinition(definition.id);
-      let clonedWorkflowVersion: number | undefined;
-      try {
-        const existingDraft = await listWorkflowDefinitions({
-          formDefinitionId: cloned.id,
-          status: 'DRAFT',
-          limit: 1,
-        });
-        if (existingDraft.data[0]) {
-          clonedWorkflowVersion = existingDraft.data[0].version;
-        } else {
-          const publishedSource = await listWorkflowDefinitions({
-            formDefinitionId: definition.id,
-            status: 'PUBLISHED',
-            limit: 1,
-          });
-          const fallbackSource = publishedSource.data[0]
-            ? publishedSource
-            : await listWorkflowDefinitions({ formDefinitionId: definition.id, limit: 1 });
-          const sourceWorkflow = fallbackSource.data[0];
-          if (sourceWorkflow) {
-            const clonedWorkflow = await cloneWorkflowDefinition(sourceWorkflow.id, {
-              formDefinitionId: cloned.id,
-            });
-            clonedWorkflowVersion = clonedWorkflow.version;
-          }
-        }
-      } catch {
-        // Keep the cloned form draft even if companion workflow cloning is skipped or unauthorized.
-      }
-      onNotify(
-        clonedWorkflowVersion !== undefined
-          ? `Đã tạo cặp phiên bản nháp Biểu mẫu v${cloned.version} và Quy trình v${clonedWorkflowVersion} để chỉnh sửa.`
-          : `Đã tạo phiên bản ${cloned.version} để chỉnh sửa.`,
-      );
-      setConfirmation(null);
+      onNotify(`Đã tạo bản nháp biểu mẫu phiên bản ${cloned.version}.`);
       onOpen(cloned.id);
     } catch (error) {
-      onNotify(
-        error instanceof Error
-          ? error.message
-          : 'Không thể tạo phiên bản nháp.',
-        'error',
-      );
+      const existing = getDefinitionDraftConflict(error, 'FORM_DRAFT_EXISTS');
+      if (existing) setExistingDraft(existing);
+      else onNotify(error instanceof Error ? error.message : 'Không thể tạo phiên bản nháp.', 'error');
     } finally {
+      setConfirmation(null);
+      cloning.current = false;
       setIsCloning(false);
     }
   }
@@ -1286,13 +1250,12 @@ export function FormBuilderEditorPage({
       window.dispatchEvent(
         new CustomEvent('workflow:unsaved-change', { detail: false }),
       );
-      onNotify('Xóa biểu mẫu nháp thành công.');
+      onNotify('Đã xóa bản nháp biểu mẫu.');
       onBack();
     } catch (error) {
-      onNotify(
-        error instanceof Error ? error.message : 'Không thể xóa biểu mẫu nháp.',
-        'error',
-      );
+      const linked = getDefinitionDraftConflict(error, 'FORM_HAS_LINKED_WORKFLOW');
+      if (linked && error instanceof ApiError) setLinkedWorkflow({ id: linked.id, message: error.message });
+      else onNotify(error instanceof Error ? error.message : 'Không thể xóa biểu mẫu nháp.', 'error');
     } finally {
       setIsDeleting(false);
       setConfirmation(null);
@@ -1561,7 +1524,7 @@ export function FormBuilderEditorPage({
                 data-form-property="code"
                 placeholder="VD: DON_NGHI_PHEP"
                 value={draft.code}
-                disabled={!isEditable || isSaving}
+                disabled={!isEditable || isSaving || Boolean(definition && (definition.version > 1 || definition.previousVersionId))}
                 maxLength={80}
                 aria-invalid={Boolean(codeError)}
                 onValueChange={(value) => changeDraft({ code: value })}
@@ -1873,7 +1836,7 @@ export function FormBuilderEditorPage({
                 </div>
 
                 <div
-                  className={`form-builder-scope-box${accessScopeError ? ' is-invalid' : ''}`}
+                  className={`form-builder-scope-box form-builder-position-box${accessScopeError ? ' is-invalid' : ''}`}
                 >
                   <div className="form-builder-scope-box-header">
                     <div className="form-builder-scope-box-title">
@@ -1928,7 +1891,7 @@ export function FormBuilderEditorPage({
                       </button>
                     )}
                   </div>
-                  <div className="form-builder-access-checklist">
+                  <div className="form-builder-access-checklist position-option-list">
                     {effectiveSelectedRows.length === 0 ? (
                       <p className="form-builder-access-empty">
                         Vui lòng chọn ít nhất một phòng ban ở cột bên trái để hiển thị chức danh tương ứng.
@@ -1947,7 +1910,7 @@ export function FormBuilderEditorPage({
                         return (
                           <label
                             key={position.code}
-                            className={`form-builder-access-option${checked ? ' is-selected' : ''}${!isEditable ? ' is-disabled' : ''}`}
+                            className={`form-builder-access-option position-option-row${checked ? ' is-selected' : ''}${!isEditable ? ' is-disabled' : ''}`}
                           >
                             <input
                               type="checkbox"
@@ -1955,11 +1918,7 @@ export function FormBuilderEditorPage({
                               disabled={!isEditable || isSaving}
                               onChange={() => toggleAllowedPositionCode(position.code)}
                             />
-                            <span className="form-builder-access-option-label">
-                              <span className="form-builder-access-option-name">
-                                {position.name}
-                              </span>
-                            </span>
+                            <PositionOptionText name={position.name} code={position.code} />
                           </label>
                         );
                       })
@@ -2547,9 +2506,9 @@ export function FormBuilderEditorPage({
 
       {confirmation === 'DELETE' && (
         <ConfirmDialog
-          title="Xóa biểu mẫu nháp"
-          description="Bạn có chắc chắn muốn xóa biểu mẫu nháp này?"
-          confirmLabel="Xóa"
+          title="Xóa bản nháp biểu mẫu?"
+          description={`Bản nháp ${definition?.name} (v${definition?.version}) sẽ bị xóa. Thao tác này không thể hoàn tác.`}
+          confirmLabel="Xóa bản nháp"
           tone="danger"
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void removeDraft()}
@@ -2560,14 +2519,23 @@ export function FormBuilderEditorPage({
       )}
       {confirmation === 'CLONE' && (
         <ConfirmDialog
-          title="Tạo phiên bản mới?"
-          description={`Hệ thống sẽ giữ nguyên phiên bản ${definition?.version} và sao chép cả Biểu mẫu lẫn Quy trình liên kết sang cặp bản nháp mới (Form + Quy trình) để chỉnh sửa.`}
+          title="Tạo phiên bản biểu mẫu mới?"
+          description={`Hệ thống sẽ sao chép biểu mẫu phiên bản ${definition?.version} thành bản nháp mới. Biểu mẫu và quy trình đang sử dụng vẫn được giữ nguyên.`}
           confirmLabel="Tạo phiên bản mới"
           onCancel={() => setConfirmation(null)}
           onConfirm={() => void cloneVersion()}
           isConfirming={isCloning}
           confirmingLabel="Đang tạo..."
         />
+      )}
+      {existingDraft && (
+        <ConfirmDialog title="Đã có bản nháp"
+          description={`${existingDraft.name} đã có bản nháp phiên bản ${existingDraft.version}. Bạn có muốn mở bản nháp này để tiếp tục chỉnh sửa?`}
+          confirmLabel="Mở bản nháp" onCancel={() => setExistingDraft(undefined)} onConfirm={() => onOpen(existingDraft.id)} />
+      )}
+      {linkedWorkflow && (
+        <ConfirmDialog title="Chưa thể xóa bản nháp biểu mẫu" description={linkedWorkflow.message}
+          confirmLabel="Mở quy trình" onCancel={() => setLinkedWorkflow(undefined)} onConfirm={() => navigate(() => onOpenWorkflow(linkedWorkflow.id))} />
       )}
       {confirmation === 'REVERT' && (
         <ConfirmDialog

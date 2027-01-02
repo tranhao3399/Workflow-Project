@@ -198,6 +198,7 @@ export interface FormDefinition {
   description?: string
   status: DefinitionStatus
   hasRequests?: boolean
+  hasEffectiveWorkflowBinding?: boolean
   fields: FormField[]
   settings: FormSettings
   previousVersionId?: string
@@ -317,6 +318,7 @@ export interface WorkflowDefinition {
   description?: string
   formDefinitionId: string
   formDefinition?: Pick<FormDefinition, 'id' | 'code' | 'name' | 'version' | 'status'>
+  effectiveFormDefinition?: WorkflowDefinition['formDefinition']
   status: DefinitionStatus
   hasRequests?: boolean
   bpmnXml?: string
@@ -524,11 +526,29 @@ export interface DefinitionPackageInput {
   workflowDefinitionId: string
 }
 
-export const definitionPackagePublishModes = ['FULL_PACKAGE', 'WORKFLOW_ONLY'] as const
+export const definitionPackagePublishModes = ['FULL_PACKAGE', 'WORKFLOW_ONLY', 'FORM_ONLY'] as const
 export type DefinitionPackagePublishMode = (typeof definitionPackagePublishModes)[number]
 
 export interface PublishDefinitionPackageInput extends DefinitionPackageInput {
   publishMode?: DefinitionPackagePublishMode
+  expectedWorkflowRevision?: number
+  expectedFormRevision?: number
+  expectedCurrentFormId?: string
+}
+
+interface PublicationVersion {
+  id: string
+  name: string
+  version: number
+  revision: number
+}
+
+export interface FormPublicationPreview {
+  form: PublicationVersion
+  currentForm: PublicationVersion
+  workflow: PublicationVersion
+  hasDraftRequests: boolean
+  issues: WorkflowGraphValidationError[]
 }
 
 export interface DefinitionPackageItem {

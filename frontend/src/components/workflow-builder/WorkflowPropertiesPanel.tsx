@@ -15,6 +15,7 @@ import { isPositionScope, legacyAssigneeRuleTypes, positionScopeLabels, selectab
 import { normalizeSearchText } from '../../utils/formatters'
 import { conditionOperatorLabels, operatorOptionsForField } from '../../utils/dynamic-form'
 import { FilterSelect, type FilterSelectOption } from '../ui/FilterSelect'
+import { PositionOptionText } from '../ui/PositionOptionText'
 import { UppercaseCodeInput } from '../ui/UppercaseCodeInput'
 import { assigneeRuleLabels, normalizeBpmnStepKey, workflowActionTypeLabels, type BpmnNodePatch, type BpmnNodeSelection } from './bpmn-workflow'
 
@@ -575,7 +576,13 @@ function ConditionProperties({ selection, form, error, disabled, options, refere
               menuPlacement="auto"
               ariaLabel="Toán tử điều kiện"
               value={selection.conditionOperator}
-              options={operators.map((operator) => ({ value: operator, label: conditionOperatorLabels[operator] }))}
+              options={[
+                ...operators.map((operator) => ({ value: operator, label: conditionOperatorLabels[operator] })),
+                ...(!operators.includes(selection.conditionOperator) ? [{
+                  value: selection.conditionOperator,
+                  label: conditionOperatorLabels[selection.conditionOperator],
+                }] : []),
+              ]}
               onChange={(value) => {
                 const nextOperator = value as BpmnNodeSelection['conditionOperator']
                 const currentValue = selection.conditionValue
@@ -896,7 +903,8 @@ function PositionScopeFields({ scope, rule, referenceData, disabled, positionLab
       <CheckboxCollection
         label={positionLabel}
         required
-        items={scopedPositions.map((item) => ({ id: item.id, label: `${item.name} (${item.code})` }))}
+        variant="positions"
+        items={scopedPositions.map(({ id, name, code }) => ({ id, label: name, code }))}
         selected={rule.positionIds ?? []}
         disabled={disabled || legacyScope || (fixedDepartment && !selectedDepartment)}
         emptyText={fixedDepartment && !selectedDepartment ? 'Chọn phòng ban để xem chức danh.' : undefined}
@@ -917,11 +925,13 @@ function CheckboxCollection({
   error,
   emptyText = 'Không có dữ liệu phù hợp.',
   searchPlaceholder = 'Tìm nhanh...',
+  variant,
   onChange,
 }: {
   label: string
   required?: boolean
-  items: Array<{ id: string; label: string }>
+  items: Array<{ id: string; label: string; code?: string }>
+  variant?: 'positions'
   selected: readonly string[]
   disabled: boolean
   error?: string
@@ -933,7 +943,8 @@ function CheckboxCollection({
   const [searchQuery, setSearchQuery] = useState('')
   const normalizedQuery = normalizeSearchText(searchQuery)
   const filteredItems = normalizedQuery
-    ? items.filter((item) => normalizeSearchText(item.label).includes(normalizedQuery))
+    ? items.filter(({ label, code }) =>
+      normalizeSearchText(code === undefined ? label : `${label} (${code})`).includes(normalizedQuery))
     : items
 
   return (
@@ -962,10 +973,10 @@ function CheckboxCollection({
           )}
         </div>
       )}
-      <div className="workflow-checkbox-list">
+      <div className={variant === 'positions' ? 'workflow-checkbox-list workflow-position-list position-option-list' : 'workflow-checkbox-list'}>
         {filteredItems.length ? (
           filteredItems.map((item) => (
-            <label key={item.id}>
+            <label key={item.id} className={item.code === undefined ? undefined : 'position-option-row'}>
               <input
                 type="checkbox"
                 checked={selected.includes(item.id)}
@@ -978,7 +989,7 @@ function CheckboxCollection({
                   )
                 }
               />
-              <span>{item.label}</span>
+              {item.code === undefined ? <span>{item.label}</span> : <PositionOptionText name={item.label} code={item.code} />}
             </label>
           ))
         ) : (

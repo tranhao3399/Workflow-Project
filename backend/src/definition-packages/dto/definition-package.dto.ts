@@ -1,8 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsMongoId, IsOptional } from 'class-validator';
+import { IsIn, IsInt, IsMongoId, IsOptional, Min } from 'class-validator';
 import { definitionStatuses, type DefinitionStatus } from '../../form-definitions/schemas/form-definition.schema.js';
 
-export const definitionPackagePublishModes = ['FULL_PACKAGE', 'WORKFLOW_ONLY'] as const;
+export const definitionPackagePublishModes = ['FULL_PACKAGE', 'WORKFLOW_ONLY', 'FORM_ONLY'] as const;
 export type DefinitionPackagePublishMode = (typeof definitionPackagePublishModes)[number];
 
 export class DefinitionPackageDto {
@@ -23,6 +23,29 @@ export class PublishDefinitionPackageDto extends DefinitionPackageDto {
   @IsOptional()
   @IsIn(definitionPackagePublishModes)
   publishMode?: DefinitionPackagePublishMode;
+
+  @ApiPropertyOptional({ description: 'Phiên sửa của bản nháp quy trình tại thời điểm xác nhận phát hành.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedWorkflowRevision?: number;
+
+  @ApiPropertyOptional({ description: 'Phiên sửa của biểu mẫu nháp khi kiểm tra tương thích.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedFormRevision?: number;
+
+  @ApiPropertyOptional({ description: 'ID biểu mẫu đang phát hành khi kiểm tra tương thích.' })
+  @IsOptional()
+  @IsMongoId()
+  expectedCurrentFormId?: string;
+}
+
+export class PreviewFormPublicationDto {
+  @ApiProperty()
+  @IsMongoId()
+  formDefinitionId: string;
 }
 
 export class DefinitionPackageItemResponseDto {

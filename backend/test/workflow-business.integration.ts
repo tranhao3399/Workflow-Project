@@ -436,11 +436,12 @@ describe('Workflow business integration', () => {
       </bpmn:serviceTask><bpmn:endEvent id="End_Approved"`)
       .replace('sourceRef="Task_Manager" targetRef="End_Approved" />',
         'sourceRef="Task_Manager" targetRef="Notify" /><bpmn:sequenceFlow id="Flow_Notify" sourceRef="Notify" targetRef="End_Approved" />');
-    const input = { code: 'EQUIPMENT_APPROVAL', name: 'Notification workflow', formDefinitionId: form.id, bpmnXml: xml };
-    await expect(definitions.create(ctx, input)).rejects.toMatchObject({ response: { code: 'NOTIFICATION_POSITION_INVALID' } });
+    const version = await definitions.clone(ctx, fixture.workflowId, {});
+    const configure = () => definitions.update(ctx, version.id, { expectedRevision: version.revision, name: 'Notification workflow', bpmnXml: xml });
+    await expect(configure()).rejects.toMatchObject({ response: { code: 'NOTIFICATION_POSITION_INVALID' } });
     const mappings = model<DepartmentPosition>(DepartmentPosition.name);
     await mappings.create({ departmentId: target._id, positionId: owner.positionId });
-    const draft = await definitions.create(ctx, input);
+    const draft = await configure();
     expect((await definitions.referenceData()).departments).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: target.id, notificationPositionIds: [owner.positionId.toString()] }),
     ]));
@@ -500,11 +501,12 @@ describe('Workflow business integration', () => {
     const publisher = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
     const xml = validBpmnXml().replace('assigneeRuleType="REQUESTER_DIRECT_MANAGER"',
       `assigneeRuleType="POSITION" positionIds="${manager.positionId}"`);
-    const input = { code: 'EQUIPMENT_APPROVAL', name: 'Position approval', formDefinitionId: fixture.formId, bpmnXml: xml };
-    await expect(definitions.create(publisher, {
-      ...input, bpmnXml: xml.replace(manager.positionId.toString(), new Types.ObjectId().toString()),
+    const version = await definitions.clone(publisher, fixture.workflowId, {});
+    const change = { expectedRevision: version.revision, name: 'Position approval' };
+    await expect(definitions.update(publisher, version.id, {
+      ...change, bpmnXml: xml.replace(manager.positionId.toString(), new Types.ObjectId().toString()),
     })).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
-    const draft = await definitions.create(publisher, input);
+    const draft = await definitions.update(publisher, version.id, { ...change, bpmnXml: xml });
     await publishingService.publish(publisher, {
       formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY',
     });
@@ -560,26 +562,29 @@ describe('Workflow business integration', () => {
           'sourceRef="Task_Manager" targetRef="Notify" /><bpmn:sequenceFlow id="Flow_Notify" sourceRef="Notify" targetRef="End_Approved" />');
       const definitions = moduleRef.get(WorkflowDefinitionsService, { strict: false });
       const ctx = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/workflows');
-      const input = { code: 'EQUIPMENT_APPROVAL', name: 'Shared scope', formDefinitionId: fixture.formId, bpmnXml: xml };
+      const definition = await definitions.clone(ctx, fixture.workflowId, {});
+      const update = (bpmnXml: string) => definitions.update(ctx, definition.id, {
+        expectedRevision: definition.revision, name: 'Shared scope', bpmnXml,
+      });
       const legacyErrors = {
         response: { errors: expect.arrayContaining(['Task_Manager', 'Notify'].map((elementId) =>
           expect.objectContaining({ elementId, code: 'LEGACY_POSITION_SCOPE' }))) },
       };
       if (type === 'POSITION_IN_DEPARTMENT') {
-        await expect(definitions.create(ctx, input)).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
-        await expect(definitions.create(ctx, { ...input, bpmnXml: xml.replace(` departmentId="${manager.departmentId}"`, '') }))
+        await expect(update(xml)).rejects.toMatchObject({ response: { code: 'APPROVER_POSITION_INVALID' } });
+        await expect(update(xml.replace(` departmentId="${manager.departmentId}"`, '')))
           .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ elementId: 'Task_Manager', path: expect.stringMatching(/departmentId$/) })]) } });
       }
-      await expect(definitions.create(ctx, { ...input, bpmnXml: xml.replace(`positionIds="${chosenPositions.join(',')}"`, '') }))
+      await expect(update(xml.replace(`positionIds="${chosenPositions.join(',')}"`, '')))
         .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ elementId: 'Task_Manager', path: 'bpmnXml.positionIds' })]) } });
       await bindings.updateOne({ departmentId: manager.departmentId, positionId: otherPosition._id }, { $setOnInsert: { departmentId: manager.departmentId, positionId: otherPosition._id } }, { upsert: true });
       await bindings.updateOne({ departmentId: manager.departmentId, positionId: manager.positionId }, { $setOnInsert: { departmentId: manager.departmentId, positionId: manager.positionId } }, { upsert: true });
       const legacy = type === 'POSITION_IN_REQUESTER_DEPARTMENT';
       const modernXml = xml.replaceAll('POSITION_IN_REQUESTER_DEPARTMENT', 'POSITION');
       if (legacy) {
-        await expect(definitions.create(ctx, input)).rejects.toMatchObject(legacyErrors);
+        await expect(update(xml)).rejects.toMatchObject(legacyErrors);
       }
-      const draft = await definitions.create(ctx, { ...input, bpmnXml: modernXml });
+      const draft = await update(modernXml);
       const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
       if (legacy) {
         await expect(definitions.update(ctx, draft.id, { expectedRevision: draft.revision, bpmnXml: xml }))
@@ -1144,7 +1149,7 @@ describe('Workflow business integration', () => {
     const forms = model<FormDefinition>(FormDefinition.name);
     const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
     const sourceForm = await forms.findById(fixture.formId).lean().exec();
-    const target = await forms.create({ code: 'REFERENCE_TARGET', version: 1, name: 'Target', status: 'DRAFT',
+    const target = await forms.create({ code: mode === 'clone' ? sourceForm!.code : 'REFERENCE_TARGET', version: 2, name: 'Target', status: 'DRAFT',
       fields: sourceForm!.fields, settings: sourceForm!.settings, createdBy: fixture.requesterUserId });
     const initialUpdatedAt = target.updatedAt.getTime();
     const formService = moduleRef.get(FormDefinitionsService, { strict: false });
@@ -1154,8 +1159,9 @@ describe('Workflow business integration', () => {
     let relinkId = '';
     let revision = 0;
     if (mode === 'relink') {
-      const originalForm = await forms.create({ code: 'REFERENCE_ORIGINAL', version: 1, name: 'Original', status: 'DRAFT',
-        fields: sourceForm!.fields, settings: sourceForm!.settings, createdBy: fixture.requesterUserId });
+      const originalForm = await forms.create({ code: target.code, version: 1, name: 'Original', status: 'PUBLISHED',
+        fields: sourceForm!.fields, settings: sourceForm!.settings, createdBy: fixture.requesterUserId,
+        publishedBy: fixture.requesterUserId, publishedAt: new Date() });
       const workflow = await workflowService.create(context, { ...input, formDefinitionId: originalForm.id });
       relinkId = workflow.id;
       revision = workflow.revision;
@@ -1623,6 +1629,363 @@ describe('Workflow business integration', () => {
     expect(decisionCount).toBe(1);
   });
 
+  it('clones each definition independently and returns the existing draft after a concurrent clone', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    await Promise.all([forms.updateOne({ _id: fixture.formId }, { $set: { version: 2 } }),
+      workflows.updateOne({ _id: fixture.workflowId }, { $set: { version: 4 } })]);
+    const sourceForm = await forms.findById(fixture.formId).lean().orFail();
+    const sourceWorkflow = await workflows.findById(fixture.workflowId).lean().orFail();
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const workflowService = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const ctx = requestContext(fixture.requester, [], 'POST', '/definition-versions');
+
+    const formResults = await Promise.allSettled([formService.clone(ctx, fixture.formId, {}), formService.clone(ctx, fixture.formId, {})]);
+    const formDraft = formResults.find((result) => result.status === 'fulfilled');
+    expect(formDraft).toMatchObject({ value: { version: 3, status: 'DRAFT', previousVersionId: fixture.formId } });
+    if (formDraft?.status !== 'fulfilled') throw new Error('Missing form draft');
+    expect(formResults.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { response: { code: 'FORM_DRAFT_EXISTS', details: { id: formDraft.value.id, version: 3 } } },
+    });
+    expect(await workflows.countDocuments({})).toBe(1);
+
+    const workflowResults = await Promise.allSettled([workflowService.clone(ctx, fixture.workflowId, {}), workflowService.clone(ctx, fixture.workflowId, {})]);
+    const workflowDraft = workflowResults.find((result) => result.status === 'fulfilled');
+    expect(workflowDraft).toMatchObject({ value: {
+      version: 5, status: 'DRAFT', previousVersionId: fixture.workflowId, formDefinitionId: fixture.formId,
+    } });
+    if (workflowDraft?.status !== 'fulfilled') throw new Error('Missing workflow draft');
+    expect(workflowResults.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { response: { code: 'WORKFLOW_DRAFT_EXISTS', details: { id: workflowDraft.value.id, version: 5 } } },
+    });
+    expect(await forms.countDocuments({})).toBe(2);
+    expect(await workflows.countDocuments({})).toBe(2);
+    expect(await forms.findById(fixture.formId).lean().orFail()).toEqual(sourceForm);
+    expect(await workflows.findById(fixture.workflowId).lean().orFail()).toEqual(sourceWorkflow);
+
+    const audits = model<AuditLog>(AuditLog.name);
+    expect(await audits.countDocuments({ action: 'FORM.CLONED' })).toBe(1);
+    expect(await audits.countDocuments({ action: 'WORKFLOW.CLONED' })).toBe(1);
+    expect((await workflowService.formOptions(workflowDraft.value.id)).forms.map(({ id }) => id)).toEqual([formDraft.value.id, fixture.formId]);
+    const updated = await workflowService.update(ctx, workflowDraft.value.id, {
+      expectedRevision: workflowDraft.value.revision, formDefinitionId: formDraft.value.id,
+    });
+    expect(updated).toMatchObject({ version: 5, formDefinitionId: formDraft.value.id, name: workflowDraft.value.name, bpmnXml: workflowDraft.value.bpmnXml });
+    await expect(formService.remove(ctx, formDraft.value.id)).rejects.toMatchObject({ response: { code: 'FORM_HAS_LINKED_WORKFLOW' } });
+    const canView = requestContext(fixture.requester, ['WORKFLOW_BUILDER.VIEW'], 'DELETE', '/form-definitions');
+    await expect(formService.remove(canView, formDraft.value.id)).rejects.toMatchObject({
+      response: { code: 'FORM_HAS_LINKED_WORKFLOW', details: { id: updated.id, name: updated.name, version: 5 } },
+    });
+    await workflowService.remove(ctx, updated.id);
+    expect(await forms.exists({ _id: formDraft.value.id })).toBeTruthy();
+    await formService.remove(ctx, formDraft.value.id);
+    expect(await forms.countDocuments({})).toBe(1);
+    expect(await workflows.countDocuments({})).toBe(1);
+  });
+
+  it('keeps the published form and old request snapshots when publishing only a workflow', async () => {
+    const fixture = await seedPublishedFixture();
+    const form = model<FormDefinition>(FormDefinition.name);
+    const workflow = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const requests = model<Request>(Request.name);
+    const original = await createSubmittedRequest(fixture);
+    const savedRequest = await requests.findById(original.requestId).lean().orFail();
+    const revisionRequest = await createSubmittedRequest(fixture);
+    await approvalsService.requestRevision(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/revision'),
+      fixture.approverUserId, revisionRequest.taskId, 'Bổ sung lý do', APPROVAL_PERMISSIONS);
+    const requestContextForOwner = requestContext(fixture.requester, REQUEST_PERMISSIONS, 'POST', '/requests');
+    const ownerDraft = await requestsService.create(requestContextForOwner, fixture.requesterUserId, {
+      formDefinitionId: fixture.formId, formData: { reason: 'Giữ bản nháp gốc' },
+    }, REQUEST_PERMISSIONS);
+    const savedDraft = await requests.findById(ownerDraft.id).lean().orFail();
+    const originalForm = await form.findById(fixture.formId).lean().orFail();
+    const service = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const ctx = requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/definition-packages/publish');
+    const draft = await service.clone(ctx, fixture.workflowId, {});
+    const publish = () => publishingService.publish(ctx, {
+      formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, publishMode: 'WORKFLOW_ONLY',
+    });
+    await expect(publishingService.publish(ctx, {
+      formDefinitionId: fixture.formId, workflowDefinitionId: draft.id, expectedWorkflowRevision: draft.revision + 1,
+    })).rejects.toMatchObject({ response: { code: 'CONCURRENT_MODIFICATION' } });
+    expect((await service.formOptions(draft.id)).published).toMatchObject({ workflowVersion: 1, hasDraftRequests: true });
+    const attempts = await Promise.allSettled([publish(), publish()]);
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    expect(await form.findById(fixture.formId).lean().orFail()).toEqual(originalForm);
+    expect(await workflow.findById(fixture.workflowId).lean().orFail()).toMatchObject({ status: 'ARCHIVED', version: 1 });
+    expect(await workflow.findById(draft.id).lean().orFail()).toMatchObject({ status: 'PUBLISHED', version: 2 });
+    expect(await requests.findById(original.requestId).lean().orFail()).toEqual(savedRequest);
+    await approvalsService.approve(requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve'),
+      fixture.approverUserId, original.taskId, undefined, APPROVAL_PERMISSIONS);
+    expect(await requests.findById(original.requestId).lean().orFail()).toMatchObject({ status: 'APPROVED', workflowSnapshot: { version: 1 } });
+    const next = await createSubmittedRequest(fixture);
+    expect(await requests.findById(next.requestId).lean().orFail()).toMatchObject({ workflowSnapshot: { version: 2 }, formSnapshot: { version: 1 } });
+    await requestsService.update(requestContextForOwner, fixture.requesterUserId, revisionRequest.requestId,
+      { formData: { reason: 'Đã bổ sung lý do' } }, REQUEST_PERMISSIONS);
+    await requestsService.resubmit(requestContextForOwner, fixture.requesterUserId, revisionRequest.requestId, REQUEST_PERMISSIONS);
+    expect(await requests.findById(revisionRequest.requestId).lean().orFail()).toMatchObject({ status: 'IN_PROGRESS', workflowSnapshot: { version: 1 } });
+    await expect(requestsService.submit(requestContextForOwner, fixture.requesterUserId, ownerDraft.id, REQUEST_PERMISSIONS))
+      .rejects.toMatchObject({ response: { code: 'DEFINITION_VERSION_OUTDATED' } });
+    const recreated = await requestsService.recreateFromDraft(requestContextForOwner, fixture.requesterUserId, ownerDraft.id, REQUEST_PERMISSIONS);
+    const withCurrentVersions = await requests.findById(recreated.request.id).lean().orFail();
+    expect(withCurrentVersions).toMatchObject({ workflowVersion: 2, formVersion: 1, formData: { reason: 'Giữ bản nháp gốc' } });
+    expect(await requests.findById(ownerDraft.id).lean().orFail()).toEqual(savedDraft);
+    const audit = model<AuditLog>(AuditLog.name);
+    expect(await audit.countDocuments({ action: 'WORKFLOW.PUBLISHED' })).toBe(1);
+    expect(await audit.countDocuments({ action: 'WORKFLOW.ARCHIVED' })).toBe(1);
+    expect(await audit.countDocuments({ action: { $in: ['FORM.PUBLISHED', 'FORM.ARCHIVED'] } })).toBe(0);
+  });
+
+  it('reuses one published workflow for consecutive form versions and preserves BSON, old requests and audit', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const requests = model<Request>(Request.name);
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const workflowService = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const owner = requestContext(fixture.requester, REQUEST_PERMISSIONS, 'POST', '/requests');
+    const publisher = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW', 'WORKFLOW_BUILDER.PUBLISH'], 'POST', '/definition-packages/publish');
+    const approver = requestContext(fixture.approver, APPROVAL_PERMISSIONS, 'POST', '/approve');
+    const pending = await createSubmittedRequest(fixture);
+    const revision = await createSubmittedRequest(fixture);
+    await approvalsService.requestRevision(approver, fixture.approverUserId, revision.taskId, 'Bổ sung lý do', APPROVAL_PERMISSIONS);
+    const draft = await requestsService.create(owner, fixture.requesterUserId, {
+      formDefinitionId: fixture.formId, formData: { reason: 'Giữ nội dung nháp' },
+    }, REQUEST_PERMISSIONS);
+    const oldIds = [pending.requestId, revision.requestId, draft.id].map((id) => new Types.ObjectId(id));
+    const digest = async (collection: string, ids: Types.ObjectId[]) => {
+      const cursor = connection.db!.collection(collection).find({ _id: { $in: ids } }, { raw: true, sort: { _id: 1 } });
+      const hashes: string[] = [];
+      for await (const raw of cursor) hashes.push(createHash('sha256').update(raw as unknown as Buffer).digest('hex'));
+      return hashes;
+    };
+    const baselineRequests = await digest('requests', oldIds);
+    expect(baselineRequests).toHaveLength(3);
+    const [baselineDraft] = await digest('requests', [new Types.ObjectId(draft.id)]);
+    const baselineWorkflow = await digest('workflow_definitions', [new Types.ObjectId(fixture.workflowId)]);
+    const initial = await formService.clone(publisher, fixture.formId, {});
+    const input = await formReuseInput(initial.id);
+    const attempts = await Promise.allSettled([publishingService.publish(publisher, input), publishingService.publish(publisher, input)]);
+    expect(attempts.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.find((item) => item.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    const next = await formService.clone(publisher, initial.id, {});
+    expect(await publishingService.publish(publisher, await formReuseInput(next.id))).toMatchObject({
+      formDefinition: { version: 3 }, workflowDefinition: { version: 1 },
+    });
+    expect(await forms.findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'ARCHIVED' });
+    expect(await forms.findById(initial.id).lean().orFail()).toMatchObject({ status: 'ARCHIVED' });
+    expect(await workflows.countDocuments()).toBe(1);
+    expect(await digest('requests', oldIds)).toEqual(baselineRequests);
+    expect(await digest('workflow_definitions', [new Types.ObjectId(fixture.workflowId)])).toEqual(baselineWorkflow);
+    expect(await workflowService.findOne(fixture.workflowId)).toMatchObject({
+      formDefinition: { id: fixture.formId, version: 1, status: 'ARCHIVED' },
+      effectiveFormDefinition: { id: next.id, version: 3, status: 'PUBLISHED' },
+    });
+    await expect(workflowService.revertToDraft(publisher, fixture.workflowId)).rejects.toMatchObject({ response: { code: 'WORKFLOW_IN_EFFECTIVE_PAIR' } });
+    await expect(formService.revertToDraft(publisher, next.id)).rejects.toMatchObject({ response: { code: 'FORM_IN_EFFECTIVE_PAIR' } });
+    await expect(requestsService.submit(owner, fixture.requesterUserId, draft.id, REQUEST_PERMISSIONS))
+      .rejects.toMatchObject({ response: { code: 'DEFINITION_VERSION_OUTDATED' } });
+    const recreated = await requestsService.recreateFromDraft(owner, fixture.requesterUserId, draft.id, REQUEST_PERMISSIONS);
+    expect(await requests.findById(recreated.request.id).lean().orFail()).toMatchObject({
+      formVersion: 3, workflowVersion: 1, formData: { reason: 'Giữ nội dung nháp' },
+    });
+    expect((await requestsService.availableForms(fixture.requesterUserId)).find((item) => item.id === next.id))
+      .toMatchObject({ workflow: { id: fixture.workflowId, version: 1 } });
+    const dashboard = moduleRef.get(DashboardService, { strict: false });
+    expect((await dashboard.getDashboard(fixture.requester, REQUEST_PERMISSIONS)).quickForms.map((item) => item.id))
+      .toContain(next.id);
+    const created = await createSubmittedRequest({ ...fixture, formId: next.id });
+    expect(await requests.findById(created.requestId).lean().orFail()).toMatchObject({
+      formDefinitionId: new Types.ObjectId(next.id), workflowDefinitionId: new Types.ObjectId(fixture.workflowId),
+      formSnapshot: { version: 3 }, workflowSnapshot: { version: 1 },
+    });
+    await approvalsService.approve(approver, fixture.approverUserId, pending.taskId, undefined, APPROVAL_PERMISSIONS);
+    await requestsService.update(owner, fixture.requesterUserId, revision.requestId, { formData: { reason: 'Đã bổ sung' } });
+    await requestsService.resubmit(owner, fixture.requesterUserId, revision.requestId, REQUEST_PERMISSIONS);
+    expect(await requests.findById(pending.requestId).lean().orFail()).toMatchObject({ status: 'APPROVED', formSnapshot: { version: 1 }, workflowSnapshot: { version: 1 } });
+    expect(await requests.findById(revision.requestId).lean().orFail()).toMatchObject({ status: 'IN_PROGRESS', formSnapshot: { version: 1 }, workflowSnapshot: { version: 1 } });
+    expect(await digest('requests', [new Types.ObjectId(draft.id)])).toEqual([baselineDraft]);
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'WORKFLOW.REUSED' })).toBe(2);
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: 'WORKFLOW.PUBLISHED' })).toBe(0);
+
+    const workflowDraft = await workflowService.clone(publisher, fixture.workflowId, {});
+    expect(workflowDraft.formDefinitionId).toBe(next.id);
+    await publishingService.publish(publisher, {
+      formDefinitionId: next.id, workflowDefinitionId: workflowDraft.id, publishMode: 'WORKFLOW_ONLY',
+    });
+    expect(await requests.findById((await createSubmittedRequest({ ...fixture, formId: next.id })).requestId).lean().orFail())
+      .toMatchObject({ formVersion: 3, workflowVersion: 2 });
+    const finalForm = await formService.clone(publisher, next.id, {});
+    const finalWorkflow = await workflowService.clone(publisher, workflowDraft.id, { formDefinitionId: finalForm.id });
+    await publishingService.publish(publisher, {
+      formDefinitionId: finalForm.id, workflowDefinitionId: finalWorkflow.id, publishMode: 'FULL_PACKAGE',
+    });
+    expect(await workflows.countDocuments({ status: 'PUBLISHED' })).toBe(1);
+    expect(await forms.countDocuments({ status: 'PUBLISHED' })).toBe(1);
+    expect(await requests.findById((await createSubmittedRequest({ ...fixture, formId: finalForm.id })).requestId).lean().orFail())
+      .toMatchObject({ formVersion: 4, workflowVersion: 3 });
+  });
+
+  it('guards form-only publication against stale confirmations, permission errors and transaction rollback', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const publisher = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW'], 'POST', '/definition-packages/publish');
+    const draft = await formService.clone(publisher, fixture.formId, {});
+    const initial = await formReuseInput(draft.id);
+    await expect(publishingService.publish(requestContext(fixture.requester, [], 'POST', '/publish'), initial))
+      .rejects.toMatchObject({ status: 403 });
+    await formService.update(publisher, draft.id, { name: 'Biểu mẫu cập nhật sau xem trước' });
+    await expect(publishingService.publish(publisher, initial))
+      .rejects.toMatchObject({ response: { code: 'FORM_PUBLICATION_CHANGED' } });
+    const input = await formReuseInput(draft.id);
+    const audits = moduleRef.get(AuditLogService, { strict: false });
+    const record = audits.record.bind(audits);
+    const spy = vi.spyOn(audits, 'record').mockImplementation(async (...args) => {
+      if (args[1].action === 'WORKFLOW.REUSED') throw new Error('Injected form-only publication failure');
+      return record(...args);
+    });
+    try {
+      await expect(publishingService.publish(publisher, input)).rejects.toThrow('Injected form-only publication failure');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await forms.findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+    expect(await forms.findById(draft.id).lean().orFail()).toMatchObject({ status: 'DRAFT' });
+    expect(await connection.db!.collection('definition_bindings').findOne({ _id: new Types.ObjectId(draft.id) })).toBeNull();
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({ action: { $in: ['FORM.PUBLISHED', 'FORM.ARCHIVED'] } })).toBe(0);
+    const deleted = await formService.remove(publisher, draft.id);
+    expect(deleted.id).toBe(draft.id);
+    await expect(publishingService.publish(publisher, input)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('rejects form-only publication when a stored gateway input is removed and leaves the active pair in place', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const publisher = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW'], 'POST', '/definition-packages/publish');
+    const amount = { key: 'total', label: 'Tổng tiền', type: 'CURRENCY', required: true, order: 5 };
+    await forms.updateOne({ _id: fixture.formId }, { $push: { fields: amount } });
+    const runtime = runtimeSteps();
+    runtime[0].onApproveStepKey = 'LIMIT';
+    await workflows.collection.updateOne({ _id: new Types.ObjectId(fixture.workflowId) }, { $set: { steps: [...runtime, {
+      stepKey: 'LIMIT', type: 'CONDITION', name: 'Hạn mức',
+      condition: { source: 'FORM_FIELD', fieldKey: 'total', operator: 'GREATER_THAN', value: 20_000_000 },
+      onTrueStepKey: 'APPROVED_END', onFalseStepKey: 'REJECTED_END',
+    }] } });
+    const cloned = await formService.clone(publisher, fixture.formId, {});
+    const confirm = await formReuseInput(cloned.id);
+    await forms.updateOne({ _id: cloned.id }, { $pull: { fields: { key: 'total' } } });
+    expect(await publishingService.previewFormPublication(cloned.id)).toMatchObject({
+      issues: expect.arrayContaining([expect.objectContaining({ stepKey: 'LIMIT', path: 'fields.total' })]),
+    });
+    await expect(publishingService.publish(publisher, confirm)).rejects.toMatchObject({
+      response: { code: 'FORM_WORKFLOW_INCOMPATIBLE' },
+    });
+    expect(await forms.findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+    expect(await workflows.findById(fixture.workflowId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+    expect(await forms.findById(cloned.id).lean().orFail()).toMatchObject({ status: 'DRAFT' });
+  });
+
+  it('serializes a form publication and first submit without persisting a mixed version pair', async () => {
+    const fixture = await seedPublishedFixture();
+    const owner = requestContext(fixture.requester, REQUEST_PERMISSIONS, 'POST', '/requests');
+    const publisher = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW'], 'POST', '/publish');
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const form = await formService.clone(publisher, fixture.formId, {});
+    const input = await formReuseInput(form.id);
+    const old = await requestsService.create(owner, fixture.requesterUserId, {
+      formDefinitionId: fixture.formId, formData: { reason: 'Gửi cùng lúc phát hành' },
+    }, REQUEST_PERMISSIONS);
+    const [publication, submit] = await Promise.allSettled([
+      publishingService.publish(publisher, input),
+      requestsService.submit(owner, fixture.requesterUserId, old.id, REQUEST_PERMISSIONS),
+    ]);
+    expect(publication.status).toBe('fulfilled');
+    const stored = await model<Request>(Request.name).findById(old.id).lean().orFail();
+    expect(stored).toMatchObject({ formVersion: 1, workflowVersion: 1, formSnapshot: { version: 1 } });
+    if (submit.status === 'fulfilled') {
+      expect(stored).toMatchObject({ status: 'IN_PROGRESS', workflowSnapshot: { version: 1 } });
+    } else {
+      expect(submit.reason).toMatchObject({ response: { code: 'DEFINITION_VERSION_OUTDATED' } });
+      expect(stored).toMatchObject({ status: 'DRAFT' });
+      expect(stored.workflowSnapshot).toBeUndefined();
+    }
+  });
+
+  it('keeps a valid pair during concurrent publish, workflow clone, withdrawal and draft deletion', async () => {
+    const fixture = await seedPublishedFixture();
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const workflowService = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const publisher = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.VIEW'], 'POST', '/publish');
+    const draft = await formService.clone(publisher, fixture.formId, {});
+    const input = await formReuseInput(draft.id);
+    await createSubmittedRequest(fixture);
+    const [publish, clone, withdrawal, deletion] = await Promise.allSettled([
+      publishingService.publish(publisher, input),
+      workflowService.clone(publisher, fixture.workflowId, {}),
+      workflowService.revertToDraft(publisher, fixture.workflowId),
+      formService.remove(publisher, draft.id),
+    ]);
+    expect(clone.status).toBe('fulfilled');
+    expect(withdrawal.status).toBe('rejected');
+    expect([publish.status, deletion.status].sort()).toEqual(['fulfilled', 'rejected']);
+    const active = publish.status === 'fulfilled' ? draft.id : fixture.formId;
+    const catalog = await requestsService.availableForms(fixture.requesterUserId);
+    expect(catalog).toEqual([expect.objectContaining({ id: active, workflow: expect.objectContaining({ id: fixture.workflowId }) })]);
+    const activeForm = await model<FormDefinition>(FormDefinition.name).findOne({ status: 'PUBLISHED' }).lean().orFail();
+    expect(String(activeForm._id)).toBe(active);
+  });
+
+  async function formReuseInput(formId: string) {
+    const preview = await publishingService.previewFormPublication(formId);
+    expect(preview).not.toBeNull();
+    expect(preview!.issues).toEqual([]);
+    return {
+      formDefinitionId: formId, workflowDefinitionId: preview!.workflow.id, publishMode: 'FORM_ONLY' as const,
+      expectedFormRevision: preview!.form.revision, expectedWorkflowRevision: preview!.workflow.revision,
+      expectedCurrentFormId: preview!.currentForm.id,
+    };
+  }
+
+  it('rejects missing gateway fields on relink and rejects a changed comparison type at publish time without overwriting BPMN', async () => {
+    const fixture = await seedPublishedFixture();
+    const forms = model<FormDefinition>(FormDefinition.name);
+    const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+    const defs = moduleRef.get(WorkflowDefinitionsService, { strict: false });
+    const formService = moduleRef.get(FormDefinitionsService, { strict: false });
+    const ctx = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'], 'POST', '/definition-packages/publish');
+    const amountField = { key: 'amount', label: 'Tổng tiền', type: 'CURRENCY', required: false, order: 3 };
+    await forms.updateOne({ _id: fixture.formId }, { $push: { fields: amountField } });
+
+    const xml = validBpmnXml()
+      .replace('<bpmn:endEvent id="End_Approved"', `<bpmn:exclusiveGateway id="Limit" name="Kiểm tra hạn mức">
+        <bpmn:extensionElements><wf:condition stepKey="LIMIT" source="FORM_FIELD" fieldKey="amount" operator="EQUALS" valueJson="20000000" trueFlow="Flow_Limit_Yes" falseFlow="Flow_Limit_No" /></bpmn:extensionElements>
+      </bpmn:exclusiveGateway><bpmn:endEvent id="End_Approved"`)
+      .replace('sourceRef="Task_Manager" targetRef="End_Approved" />',
+        'sourceRef="Task_Manager" targetRef="Limit" /><bpmn:sequenceFlow id="Flow_Limit_Yes" sourceRef="Limit" targetRef="End_Approved" /><bpmn:sequenceFlow id="Flow_Limit_No" sourceRef="Limit" targetRef="End_Rejected" />');
+    const fork = await defs.clone(ctx, fixture.workflowId, {});
+    const draft = await defs.update(ctx, fork.id, { expectedRevision: fork.revision, bpmnXml: xml });
+    const formDraft = await formService.clone(ctx, fixture.formId, {});
+    await forms.updateOne({ _id: formDraft.id }, { $pull: { fields: { key: 'amount' } } });
+    const error = { code: 'FORM_FIELD_NOT_FOUND', stepKey: 'LIMIT', elementId: 'Limit' };
+    expect(await defs.validate(draft.id, { bpmnXml: xml, formDefinitionId: formDraft.id }))
+      .toMatchObject({ valid: false, errors: expect.arrayContaining([expect.objectContaining(error)]) });
+    await expect(defs.update(ctx, draft.id, { expectedRevision: draft.revision, formDefinitionId: formDraft.id }))
+      .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining(error)]) } });
+    expect(await workflows.findById(draft.id).lean().orFail()).toMatchObject({ formDefinitionId: new Types.ObjectId(fixture.formId), bpmnXml: draft.bpmnXml });
+    await forms.updateOne({ _id: formDraft.id }, { $push: { fields: { ...amountField, type: 'TEXT' } } });
+    const relinked = await defs.update(ctx, draft.id, { expectedRevision: draft.revision, formDefinitionId: formDraft.id });
+    await expect(publishingService.publish(ctx, { formDefinitionId: formDraft.id, workflowDefinitionId: draft.id }))
+      .rejects.toMatchObject({ response: { errors: expect.arrayContaining([expect.objectContaining({ code: 'CONDITION_VALUE_TYPE_MISMATCH', elementId: 'Limit' })]) } });
+    expect(await workflows.findById(draft.id).lean().orFail()).toMatchObject({ status: 'DRAFT', bpmnXml: relinked.bpmnXml });
+    expect(await forms.findById(formDraft.id).lean().orFail()).toMatchObject({ status: 'DRAFT' });
+    expect(await forms.findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+  });
+
   it('given valid DRAFT Form and Workflow definitions, when an authorized admin publishes the package, then both definitions are published atomically with compiled steps', async () => {
     const fixture = await seedPublishedFixture();
     const draftPair = await createDraftDefinitionPair(fixture, validBpmnXml());
@@ -1633,10 +1996,11 @@ describe('Workflow business integration', () => {
       '/definition-packages/publish',
     );
 
-    const result = await publishingService.publish(context, {
-      formDefinitionId: draftPair.formId,
-      workflowDefinitionId: draftPair.workflowId,
-    });
+    const publishInput = { formDefinitionId: draftPair.formId, workflowDefinitionId: draftPair.workflowId };
+    await expect(publishingService.publish(
+      requestContext(fixture.requester, ['WORKFLOW_BUILDER.PUBLISH'], 'POST', '/definition-packages/publish'), publishInput,
+    )).rejects.toMatchObject({ status: 403 });
+    const result = await publishingService.publish(context, publishInput);
 
     const [form, workflow] = await Promise.all([
       model<FormDefinition>(FormDefinition.name).findById(draftPair.formId).lean().exec(),
@@ -1651,6 +2015,34 @@ describe('Workflow business integration', () => {
       'APPROVED_END',
       'REJECTED_END',
     ]);
+    expect(await model<FormDefinition>(FormDefinition.name).findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'ARCHIVED' });
+    expect(await model<WorkflowDefinition>(WorkflowDefinition.name).findById(fixture.workflowId).lean().orFail()).toMatchObject({ status: 'ARCHIVED' });
+    expect(await model<AuditLog>(AuditLog.name).countDocuments({
+      action: { $in: ['FORM.PUBLISHED', 'FORM.ARCHIVED', 'WORKFLOW.PUBLISHED', 'WORKFLOW.ARCHIVED'] },
+    })).toBe(4);
+  });
+
+  it('rolls back both published and archived versions when auditing publication fails', async () => {
+    const fixture = await seedPublishedFixture();
+    const draft = await createDraftDefinitionPair(fixture, validBpmnXml());
+    const ctx = requestContext(fixture.requester, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'], 'POST', '/definition-packages/publish');
+    const audits = moduleRef.get(AuditLogService, { strict: false });
+    const record = audits.record.bind(audits);
+    const spy = vi.spyOn(audits, 'record').mockImplementation(async (...args) => {
+      if (args[1].action === 'WORKFLOW.PUBLISHED') throw new Error('Injected publication audit failure');
+      return record(...args);
+    });
+    try {
+      await expect(publishingService.publish(ctx, { formDefinitionId: draft.formId, workflowDefinitionId: draft.workflowId }))
+        .rejects.toThrow('Injected publication audit failure');
+      const forms = model<FormDefinition>(FormDefinition.name);
+      const workflows = model<WorkflowDefinition>(WorkflowDefinition.name);
+      expect(await forms.findById(fixture.formId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+      expect(await workflows.findById(fixture.workflowId).lean().orFail()).toMatchObject({ status: 'PUBLISHED' });
+      expect(await forms.findById(draft.formId).lean().orFail()).toMatchObject({ status: 'DRAFT' });
+      expect(await workflows.findById(draft.workflowId).lean().orFail()).toMatchObject({ status: 'DRAFT' });
+      expect(await model<AuditLog>(AuditLog.name).countDocuments({})).toBe(0);
+    } finally { spy.mockRestore(); }
   });
 
   it('given an invalid BPMN Workflow in a DRAFT package, when an authorized admin publishes it, then publication is rejected and both definitions remain DRAFT', async () => {

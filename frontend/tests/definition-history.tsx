@@ -98,6 +98,7 @@ window.fetch = async (input) => {
     return response(payload)
   }
   if (path === '/form-definitions/reference-data') return response({ departments: [], positions: [] })
+  if (path === '/workflow-definitions/form-options') return response({ forms: [form] })
   if (path === '/workflow-definitions/reference-data') return response({ departments: [], positions: [], roles: [], employees: [], users: [] })
   if (path === '/form-groups') return response({ data: [{ ...form.group, formCount: 1, sortOrder: 0 }] })
   if (path === `/form-definitions/${formId}`) return response({ data: form })
@@ -109,8 +110,8 @@ window.fetch = async (input) => {
 const root = createRoot(document.getElementById('root')!)
 const noop = () => undefined
 const history = (refreshKey: string, type: DefinitionResourceType = 'FORM_DEFINITION') => <DefinitionChangeHistory resourceType={type} resourceId={type === 'FORM_DEFINITION' ? formId : workflowId} resourceName={type === 'FORM_DEFINITION' ? form.name : workflow.name} currentUserId="viewer" refreshKey={refreshKey} />
-const formEditor = (isNew = false) => <FormBuilderEditorPage formDefinitionId={isNew ? undefined : formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />
-const workflowEditor = (isNew = false) => <WorkflowBuilderEditorPage currentUserId="viewer" workflowDefinitionId={isNew ? undefined : workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage onBack={noop} onOpen={noop} onNotify={noop} />
+const formEditor = (isNew = false) => <FormBuilderEditorPage formDefinitionId={isNew ? undefined : formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />
+const workflowEditor = (isNew = false) => <WorkflowBuilderEditorPage currentUserId="viewer" workflowDefinitionId={isNew ? undefined : workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage onBack={noop} onOpen={noop} onNotify={noop} />
 const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) }) }
 function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message) }
 

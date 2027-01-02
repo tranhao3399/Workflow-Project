@@ -2,19 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react'
 import { ApiError } from '../../services/api-client'
 import { publishDefinitionPackage } from '../../services/definition-packages.service'
-import { cloneFormDefinition, listAllFormDefinitions } from '../../services/form-definitions.service'
+import { listAllFormDefinitions } from '../../services/form-definitions.service'
 import {
   cloneWorkflowDefinition,
   createWorkflowDefinition,
   deleteWorkflowDefinition,
   getWorkflowBuilderReferenceData,
   getWorkflowDefinition,
-  listWorkflowDefinitions,
+  getWorkflowFormOptions,
+  type WorkflowFormOptions,
   revertWorkflowDefinitionToDraft,
   updateWorkflowDefinition,
   validateWorkflowDefinition,
 } from '../../services/workflow-definitions.service'
 import type { DefinitionPackagePublishMode, FormDefinition, WorkflowBuilderReferenceData, WorkflowDefinition, WorkflowGraphValidationError } from '../../types/workflow'
+import { getDefinitionDraftConflict } from '../../utils/definition-draft'
+import { workflowStatusLabel } from '../../utils/workflow-status'
 import { isApiErrorCode } from '../../utils/api-errors'
 import { DefinitionStatusBadge } from '../StatusBadge'
 import { ErrorState, LoadingState } from '../DataStates'
@@ -37,7 +40,6 @@ interface WorkflowBuilderEditorPageProps {
   canDeleteDraft: boolean
   canPublishWorkflow: boolean
   canPublishPackage: boolean
-  canClonePackage: boolean
   onBack: () => void
   onOpen: (id: string, replace?: boolean) => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
@@ -52,8 +54,13 @@ interface WorkflowDraft {
 
 const emptyReferenceData: WorkflowBuilderReferenceData = { roles: [], positions: [], departments: [], employees: [], users: [] }
 
-export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, canClonePackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
+export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId, initialFormDefinitionId, canViewForms, canCreate, canUpdate, canDeleteDraft, canPublishWorkflow, canPublishPackage, onBack, onOpen, onNotify }: WorkflowBuilderEditorPageProps) {
   const canvasRef = useRef<WorkflowGraphCanvasHandle>(null)
+  const validationSequence = useRef(0)
+  const actionPending = useRef(false)
+  const savePending = useRef(false)
+  const [formOptions, setFormOptions] = useState<WorkflowFormOptions>({ forms: [] })
+  const [existingDraft, setExistingDraft] = useState<ReturnType<typeof getDefinitionDraftConflict>>()
   const [definition, setDefinition] = useState<WorkflowDefinition | null>(null)
   const [draft, setDraft] = useState<WorkflowDraft>(() => initialDraft(initialFormDefinitionId))
   const [originalFingerprint, setOriginalFingerprint] = useState(() => fingerprint(initialDraft(initialFormDefinitionId)))
@@ -71,7 +78,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   const [isCloning, setIsCloning] = useState(false)
   const [isReverting, setIsReverting] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  const [confirmAction, setConfirmAction] = useState<'DELETE' | 'DELETE_NODE' | 'CLONE_PACKAGE' | 'PUBLISH' | 'REVERT' | null>(null)
+  const [confirmAction, setConfirmAction] = useState<'DELETE' | 'DELETE_NODE' | 'CLONE' | 'PUBLISH' | 'REVERT' | null>(null)
   const [serverIssues, setServerIssues] = useState<WorkflowGraphValidationError[]>([])
   const [focusedIssue, setFocusedIssue] = useState<{ issue: WorkflowGraphValidationError } | null>(null)
   const [touchedMetadata, setTouchedMetadata] = useState<{
@@ -85,15 +92,17 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     let current = true
     const load = async () => {
       try {
-        const [availableForms, references, workflow] = await Promise.all([
+        const [availableForms, references, workflow, options] = await Promise.all([
           canViewForms
             ? listAllFormDefinitions({ sortBy: 'updatedAt', sortOrder: 'desc' }).catch(() => [])
             : Promise.resolve([]),
           getWorkflowBuilderReferenceData(),
           workflowDefinitionId ? getWorkflowDefinition(workflowDefinitionId) : Promise.resolve(null),
+          getWorkflowFormOptions(workflowDefinitionId),
         ])
         if (!current) return
         setForms(availableForms)
+        setFormOptions(options)
         setReferenceData(references)
         if (workflow) {
           if (!workflow.bpmnXml) throw new Error('Workflow này chưa có BPMN XML hợp lệ.')
@@ -103,8 +112,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
           setOriginalFingerprint(fingerprint(next))
           setCanvasXml(workflow.bpmnXml)
         } else {
-          const form = availableForms.find((item) => item.id === initialFormDefinitionId)
-          const next = form ? initialDraft(form.id, form.code, form.name) : initialDraft(initialFormDefinitionId)
+          const next = initialDraft(options.forms.some((form) => form.id === initialFormDefinitionId) ? initialFormDefinitionId : undefined)
           setDefinition(null)
           setDraft(next)
           setOriginalFingerprint(fingerprint(next))
@@ -129,12 +137,17 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
 
   const isNew = !definition
   const isDraft = isNew || definition.status === 'DRAFT'
-  const canRevertToDraft = definition?.status === 'PUBLISHED' && definition.hasRequests === false && canUpdate
+  const canRevertToDraft = definition?.status === 'PUBLISHED' && definition.hasRequests === false && !definition.effectiveFormDefinition && canUpdate
   const isEditable = isDraft && (isNew ? canCreate : canUpdate)
   const canEditIdentity = isEditable && (isNew || (definition.version === 1 && !definition.previousVersionId))
   const isDirty = diagramDirty || fingerprint(draft) !== originalFingerprint
-  const availableForms = forms.filter((form) => form.status === 'DRAFT' || form.status === 'PUBLISHED' || form.id === draft.formDefinitionId)
-  const linkedFormStatus = forms.find((form) => form.id === draft.formDefinitionId)?.status ?? definition?.formDefinition?.status
+  const displayedFormId = !isEditable && definition?.effectiveFormDefinition
+    ? definition.effectiveFormDefinition.id : draft.formDefinitionId
+  const linkedForm = formOptions.forms.find((form) => form.id === displayedFormId) ?? definition?.effectiveFormDefinition
+  const formChoices = formOptions.forms.filter((form) =>
+    form.status === 'DRAFT' || form.status === 'PUBLISHED' || form.id === displayedFormId)
+  if (linkedForm && !formChoices.some((form) => form.id === linkedForm.id)) formChoices.push(linkedForm)
+  const linkedFormStatus = linkedForm?.status
   const publishMode: DefinitionPackagePublishMode = linkedFormStatus === 'PUBLISHED' ? 'WORKFLOW_ONLY' : 'FULL_PACKAGE'
   const canPublish = publishMode === 'WORKFLOW_ONLY' ? canPublishWorkflow : canPublishPackage
   const bpmnIssues = useMemo(() => serverIssues.filter((issue) => !isMetadataIssue(issue)), [serverIssues])
@@ -168,21 +181,19 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     clearValidation()
   }
 
-  function selectFormDefinition(nextFormDefinitionId: string) {
-    if (isSaving) return
-    const previousForm = forms.find((item) => item.id === draft.formDefinitionId)
-    const nextForm = forms.find((item) => item.id === nextFormDefinitionId)
-    setDraft((current) => {
-      const hasAutoCode = !current.code.trim() || (previousForm ? current.code === suggestWorkflowCode(previousForm.code) : false)
-      const hasAutoName = !current.name.trim() || (previousForm ? current.name === suggestWorkflowName(previousForm.name) : false)
-      return {
-        ...current,
-        formDefinitionId: nextFormDefinitionId,
-        ...(hasAutoCode && nextForm ? { code: suggestWorkflowCode(nextForm.code) } : {}),
-        ...(hasAutoName && nextForm ? { name: suggestWorkflowName(nextForm.name) } : {}),
-      }
-    })
+  async function selectFormDefinition(nextFormDefinitionId: string) {
+    if (!isEditable || isSaving || nextFormDefinitionId === draft.formDefinitionId) return
+    setDraft((current) => ({ ...current, formDefinitionId: nextFormDefinitionId }))
     clearValidation()
+    const sequence = validationSequence.current
+    try {
+      const xml = await canvasRef.current?.exportXml()
+      if (!xml || sequence !== validationSequence.current) return
+      const result = await validateWorkflowDefinition(definition?.id, xml, nextFormDefinitionId)
+      if (sequence === validationSequence.current && !result.valid) showValidationIssues(result.errors)
+    } catch (error) {
+      if (sequence === validationSequence.current) handleApiError(error)
+    }
   }
 
   function changeNode(patch: BpmnNodePatch) {
@@ -197,6 +208,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   }
 
   function clearValidation() {
+    validationSequence.current += 1
     setServerIssues([])
     setFocusedIssue(null)
     setGeneralError('')
@@ -211,9 +223,11 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
   }
 
   async function persist(): Promise<WorkflowDefinition | null> {
-    if (!isEditable || isSaving) return definition
+    if (savePending.current || !isEditable) return null
     if (!ensureValidMetadata()) return null
     if (!isDirty && definition) return definition
+    savePending.current = true
+    validationSequence.current += 1
     setIsSaving(true)
     setGeneralError('')
     try {
@@ -222,12 +236,8 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       const saved = definition
         ? await updateWorkflowDefinition(definition.id, {
             expectedRevision: definition.revision,
-            ...(canEditIdentity
-              ? {
-                  code: draft.code.trim().toUpperCase(),
-                  formDefinitionId: draft.formDefinitionId,
-                }
-              : {}),
+            ...(canEditIdentity ? { code: draft.code.trim().toUpperCase() } : {}),
+            ...(draft.formDefinitionId !== definition.formDefinitionId ? { formDefinitionId: draft.formDefinitionId } : {}),
             name: draft.name.trim(),
             description: draft.description.trim(),
             bpmnXml,
@@ -253,6 +263,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       handleApiError(error)
       return null
     } finally {
+      savePending.current = false
       setIsSaving(false)
     }
   }
@@ -261,12 +272,13 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     const wasNew = !definition
     const saved = await persist()
     if (!saved) return
-    onNotify(wasNew ? 'Tạo bản nháp quy trình thành công.' : 'Lưu bản nháp quy trình thành công.')
+    onNotify('Đã lưu quy trình.')
     if (wasNew) onOpen(saved.id, true)
   }
 
   async function publish() {
-    if (isPublishing) return
+    if (actionPending.current) return
+    actionPending.current = true
     setIsPublishing(true)
     try {
       const saved = await persist()
@@ -283,12 +295,25 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         return
       }
       clearValidation()
-      await publishDefinitionPackage({
+      const published = await publishDefinitionPackage({
         formDefinitionId: saved.formDefinitionId,
         workflowDefinitionId: saved.id,
+        expectedWorkflowRevision: saved.revision,
         publishMode,
       })
-      const refreshed = await getWorkflowDefinition(saved.id)
+      const refreshed: WorkflowDefinition = {
+        ...saved,
+        status: published.workflowDefinition.status,
+        ...(saved.formDefinition ? {
+          formDefinition: { ...saved.formDefinition, status: published.formDefinition.status },
+        } : {}),
+      }
+      setFormOptions((current) => ({
+        ...current,
+        forms: current.forms.map((form) => form.id === published.formDefinition.id
+          ? { ...form, status: published.formDefinition.status }
+          : form),
+      }))
       const next = toDraft(refreshed)
       setDefinition(refreshed)
       setDraft(next)
@@ -297,44 +322,36 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       setDiagramDirty(false)
       setSelection(null)
       setConfirmAction(null)
-      onNotify('Phát hành gói Biểu mẫu – Quy trình thành công.')
-      onOpen(refreshed.id, true)
+      onNotify(published.publishMode === 'FULL_PACKAGE' ? 'Đã phát hành biểu mẫu và quy trình.' : 'Đã phát hành quy trình.')
+      if (!workflowDefinitionId) onOpen(refreshed.id, true)
+      else {
+        // Refresh server metadata and history after the committed mutation.
+        void getWorkflowDefinition(refreshed.id).then(setDefinition).catch(() => {})
+      }
     } catch (error) {
       setConfirmAction(null)
       handleApiError(error)
     } finally {
+      actionPending.current = false
       setIsPublishing(false)
     }
   }
 
   async function cloneVersion() {
-    if (!definition || !definition.formDefinition || isCloning) return
+    if (!definition || actionPending.current) return
+    actionPending.current = true
     setIsCloning(true)
     try {
-      let targetForm: FormDefinition
-      try {
-        targetForm = await cloneFormDefinition(definition.formDefinitionId)
-      } catch (error) {
-        const candidates = await listAllFormDefinitions({ search: definition.formDefinition.code, status: 'DRAFT' })
-        const existing = candidates.find((form) => form.code === definition.formDefinition?.code)
-        if (!existing) throw error
-        targetForm = existing
-      }
-      const existingDraftWorkflow = await listWorkflowDefinitions({ formDefinitionId: targetForm.id, status: 'DRAFT', limit: 1 })
-      if (existingDraftWorkflow.data[0]) {
-        setConfirmAction(null)
-        onNotify(`Đã mở cặp bản nháp Biểu mẫu v${targetForm.version} và Quy trình v${existingDraftWorkflow.data[0].version}.`)
-        onOpen(existingDraftWorkflow.data[0].id)
-        return
-      }
-      const cloned = await cloneWorkflowDefinition(definition.id, { formDefinitionId: targetForm.id })
-      setConfirmAction(null)
-      onNotify(`Đã tạo cặp bản nháp Biểu mẫu v${targetForm.version} và Quy trình v${cloned.version}.`)
+      const cloned = await cloneWorkflowDefinition(definition.id)
+      onNotify(`Đã tạo bản nháp quy trình phiên bản ${cloned.version}.`)
       onOpen(cloned.id)
     } catch (error) {
-      setConfirmAction(null)
-      handleApiError(error)
+      const existing = getDefinitionDraftConflict(error, 'WORKFLOW_DRAFT_EXISTS')
+      if (existing) setExistingDraft(existing)
+      else handleApiError(error)
     } finally {
+      setConfirmAction(null)
+      actionPending.current = false
       setIsCloning(false)
     }
   }
@@ -370,7 +387,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     try {
       await deleteWorkflowDefinition(definition.id)
       window.dispatchEvent(new CustomEvent('workflow:unsaved-change', { detail: false }))
-      onNotify('Xóa bản nháp quy trình thành công.')
+      onNotify('Đã xóa bản nháp quy trình.')
       onBack()
     } catch (error) {
       handleApiError(error)
@@ -441,11 +458,16 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
     (path !== 'description' && touchedMetadata[path]
       ? clientMetadataIssues.find((issue) => issue.path === path)?.message
       : undefined)
-  const canClonePackageOption = !isDraft && canClonePackage
-  const selectedForm = availableForms.find((form) => form.id === draft.formDefinitionId)
-  const selectedFormTooltip = selectedForm
-    ? `${selectedForm.code} · v${selectedForm.version} · ${selectedForm.name}${selectedForm.status === 'DRAFT' ? ' (Nháp)' : ''}`
-    : undefined
+  const canCloneVersion = !isDraft && canCreate
+  const canPublishLink = linkedFormStatus === 'DRAFT' || linkedFormStatus === 'PUBLISHED'
+  const nextVersion = definition?.version ?? 1
+  const currentRelease = formOptions.published
+  const formVersionLabel = linkedForm ? `${linkedForm.name} (v${linkedForm.version})` : ''
+  const workflowVersionLabel = `${draft.name.trim()} (v${nextVersion})`
+  const replaces = currentRelease?.workflowVersion
+  const publishDescription = publishMode === 'FULL_PACKAGE'
+    ? `Biểu mẫu ${formVersionLabel} và quy trình ${workflowVersionLabel} sẽ được phát hành cùng nhau.${replaces === undefined ? '' : ' Các phiên bản được thay thế sẽ được lưu trữ. Phiếu đã gửi vẫn tiếp tục được xử lý theo phiên bản cũ.'}`
+    : `Quy trình phiên bản ${nextVersion} ${replaces === undefined ? 'sẽ được phát hành và sử dụng' : `sẽ thay thế phiên bản ${replaces} và tiếp tục sử dụng`} biểu mẫu ${formVersionLabel}.${replaces === undefined ? '' : ' Các phiếu đã gửi vẫn được xử lý theo quy trình trước đó.'}`
 
   return <>
     <nav className="detail-breadcrumb" aria-label="Điều hướng quy trình">
@@ -465,25 +487,25 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
       <div className="department-detail-actions">
         <button className="secondary-button compact-button" type="button" onClick={back} disabled={isSaving || isPublishing || isReverting}>← Quay lại</button>
         {canRevertToDraft && <button className="secondary-button compact-button" type="button" disabled={isCloning || isReverting} onClick={() => setConfirmAction('REVERT')}>Thu hồi về nháp</button>}
-        {canClonePackageOption && (
+        {canCloneVersion && (
           <button
             className="primary-button compact-button"
             type="button"
             disabled={isCloning || isReverting}
-            onClick={() => setConfirmAction('CLONE_PACKAGE')}
+            onClick={() => setConfirmAction('CLONE')}
           >
             Tạo phiên bản mới
           </button>
         )}
         {definition?.status === 'DRAFT' && canDeleteDraft && <button className="danger-outline-button compact-button form-builder-delete-draft-button" type="button" disabled={isSaving} onClick={() => setConfirmAction('DELETE')}>Xóa bản nháp</button>}
-        {isEditable && <button className="secondary-button compact-button" type="button" disabled={isSaving || isPublishing || (!isDirty && Boolean(definition))} onClick={() => void save()}>{isSaving ? 'Đang lưu...' : 'Lưu'}</button>}
+        {isEditable && <button className="secondary-button compact-button" type="button" disabled={isSaving || isPublishing || !isDirty || clientMetadataIssues.length > 0} onClick={() => void save()}>{isSaving ? 'Đang lưu...' : 'Lưu'}</button>}
         {isEditable && canPublish && (
           <button
             className="primary-button compact-button"
             type="button"
-            disabled={isSaving || isPublishing}
+            disabled={isSaving || isPublishing || Boolean(linkedForm && !canPublishLink)}
             onClick={() => {
-              if (!ensureValidMetadata()) return
+              if (!ensureValidMetadata() || !canPublishLink) return
               setConfirmAction('PUBLISH')
             }}
           >
@@ -535,25 +557,30 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
           data-workflow-property="formDefinitionId"
           tabIndex={-1}
           data-invalid={metadataIssue('formDefinitionId') ? 'true' : undefined}
-          title={selectedFormTooltip}
         >
           <span className="required-field-label">Biểu mẫu liên kết</span>
           <FilterSelect
-            disabled={!canEditIdentity || isSaving}
+            disabled={!canViewForms || !isEditable || isSaving}
             invalid={Boolean(metadataIssue('formDefinitionId'))}
+            className="workflow-linked-form-select"
             menuPortal
             menuPlacement="auto"
             ariaLabel="Chọn biểu mẫu liên kết"
             placeholder="Chọn biểu mẫu"
-            value={draft.formDefinitionId}
-            options={availableForms.map((form) => ({
+            value={displayedFormId}
+            searchLabel="Tìm theo tên hoặc mã biểu mẫu"
+            options={formChoices.map((form) => ({
               value: form.id,
-              label: `${form.name} (v${form.version})`,
+              label: `${form.name} (v${form.version}) · ${workflowStatusLabel(form.status)}`,
+              searchText: form.code,
             }))}
-            onChange={selectFormDefinition}
-            onBlur={() => { if (canEditIdentity) setTouchedMetadata((current) => ({ ...current, formDefinitionId: true })) }}
+            onChange={(id) => void selectFormDefinition(id)}
+            onBlur={() => { if (isEditable) setTouchedMetadata((current) => ({ ...current, formDefinitionId: true })) }}
           />
+          {!isEditable && definition?.formDefinition && displayedFormId !== definition.formDefinitionId &&
+            <small>Biểu mẫu gốc khi phát hành quy trình: {definition.formDefinition.name} (v{definition.formDefinition.version})</small>}
           {metadataIssue('formDefinitionId') && <small className="field-error">{metadataIssue('formDefinitionId')}</small>}
+          {isEditable && linkedForm && !canPublishLink && <small className="field-error">Chọn một phiên bản biểu mẫu ở bản nháp hoặc đã phát hành để tiếp tục phát hành quy trình.</small>}
         </div>
         <label className="form-builder-top-field form-builder-top-field-description">
           <span>Mô tả</span>
@@ -619,7 +646,7 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
             <WorkflowPropertiesPanel
               workflow={draft}
               definition={definition}
-              forms={availableForms}
+              forms={forms}
               selection={selection}
               issues={serverIssues}
               focusedIssue={focusedIssue}
@@ -656,31 +683,18 @@ export function WorkflowBuilderEditorPage({ currentUserId, workflowDefinitionId,
         }}
       />
     )}
-    {confirmAction === 'DELETE' && <ConfirmDialog title="Xóa quy trình nháp" description="Bạn có chắc chắn muốn xóa bản nháp quy trình này?" confirmLabel="Xóa" tone="danger" onCancel={() => setConfirmAction(null)} onConfirm={() => void remove()} isConfirming={isDeleting} confirmingLabel="Đang xóa..." compact />}
-    {confirmAction === 'CLONE_PACKAGE' && <ConfirmDialog title="Tạo phiên bản mới?" description={`Hệ thống sẽ sao chép cả Biểu mẫu và Quy trình v${definition?.version} sang cặp bản nháp mới (Form + Quy trình) để chỉnh sửa và phát hành đồng bộ.`} confirmLabel="Tạo phiên bản mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion()} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
-    {confirmAction === 'PUBLISH' && <ConfirmDialog title="Phát hành biểu mẫu và quy trình?" description="Biểu mẫu và quy trình phê duyệt sẽ được kích hoạt đồng thời. Sau khi phát hành, nhân sự trong phạm vi áp dụng có thể bắt đầu tạo phiếu." confirmLabel="Phát hành" onCancel={() => setConfirmAction(null)} onConfirm={() => void publish()} isConfirming={isPublishing} confirmingLabel="Đang phát hành..." />}
+    {confirmAction === 'DELETE' && <ConfirmDialog title="Xóa bản nháp quy trình?" description={`Bản nháp ${definition?.name} (v${definition?.version}) sẽ bị xóa. Thao tác này không thể hoàn tác.`} confirmLabel="Xóa bản nháp" tone="danger" onCancel={() => setConfirmAction(null)} onConfirm={() => void remove()} isConfirming={isDeleting} confirmingLabel="Đang xóa..." compact />}
+    {confirmAction === 'CLONE' && <ConfirmDialog title="Tạo phiên bản quy trình mới?" description={`Hệ thống sẽ sao chép quy trình phiên bản ${definition?.version} thành bản nháp mới và giữ nguyên biểu mẫu liên kết. Quy trình đang phát hành vẫn tiếp tục được sử dụng.`} confirmLabel="Tạo phiên bản mới" onCancel={() => setConfirmAction(null)} onConfirm={() => void cloneVersion()} isConfirming={isCloning} confirmingLabel="Đang tạo..." />}
+    {existingDraft && <ConfirmDialog title="Đã có bản nháp" description={`${existingDraft.name} đã có bản nháp phiên bản ${existingDraft.version}. Bạn có muốn mở bản nháp này để tiếp tục chỉnh sửa?`} confirmLabel="Mở bản nháp" onCancel={() => setExistingDraft(undefined)} onConfirm={() => onOpen(existingDraft.id)} />}
+    {confirmAction === 'PUBLISH' && <ConfirmDialog title={publishMode === 'FULL_PACKAGE' ? 'Phát hành biểu mẫu và quy trình?' : 'Phát hành quy trình?'} description={publishDescription + (currentRelease?.hasDraftRequests ? ' Một số phiếu nháp đang sử dụng phiên bản cũ sẽ cần được tạo lại theo phiên bản mới trước khi gửi.' : '')} confirmLabel="Phát hành" onCancel={() => setConfirmAction(null)} onConfirm={() => void publish()} isConfirming={isPublishing} confirmingLabel="Đang phát hành..." />}
     {confirmAction === 'REVERT' && <ConfirmDialog title="Thu hồi về nháp?" description={`Quy trình v${definition?.version} và biểu mẫu liên kết sẽ chuyển về trạng thái Nháp. Trong lúc chỉnh sửa, nhân viên sẽ tạm thời không thấy biểu mẫu này để tạo phiếu cho tới khi bạn phát hành lại.`} confirmLabel="Thu hồi về nháp" onCancel={() => { if (!isReverting) setConfirmAction(null) }} onConfirm={() => void revertToDraft()} isConfirming={isReverting} confirmingLabel="Đang thu hồi..." />}
   </>
 }
 
-function suggestWorkflowCode(formCode = ''): string {
-  const normalized = formCode.trim().toUpperCase()
-  if (!normalized) return ''
-  return normalized.startsWith('WF_') ? normalized : `WF_${normalized}`
-}
-
-function suggestWorkflowName(formName = ''): string {
-  const trimmed = formName.trim()
-  if (!trimmed) return ''
-  if (/^quy trình\b/i.test(trimmed)) return trimmed
-  const lowered = trimmed.charAt(0).toLocaleLowerCase('vi') + trimmed.slice(1)
-  return /^duyệt\b/i.test(lowered) ? `Quy trình ${lowered}` : `Quy trình duyệt ${lowered}`
-}
-
-function initialDraft(formDefinitionId = '', formCode = '', formName = ''): WorkflowDraft {
+function initialDraft(formDefinitionId = ''): WorkflowDraft {
   return {
-    code: suggestWorkflowCode(formCode),
-    name: suggestWorkflowName(formName),
+    code: '',
+    name: '',
     description: '',
     formDefinitionId,
   }

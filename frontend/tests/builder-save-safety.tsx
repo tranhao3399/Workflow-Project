@@ -67,6 +67,7 @@ window.fetch = async (input, options) => {
     ? response({ data: { id: '507f1f77bcf86cd799439099', code: 'QA', name: 'QA restored group', isActive: true, sortOrder: 0 } })
     : response({ message: 'QA group load error' }, groupLoadStatus)
   if (path.endsWith('/activity')) return response({ data: [], pagination: { page: 1, limit: 5, total: 0, totalPages: 1 } })
+  if (path === '/workflow-definitions/form-options') return response({ forms: [form] })
   if (path === '/workflow-definitions/reference-data') return response({ roles: [], positions: [], departments: [], employees: [], users: [] })
   if (path === '/form-definitions') return response({ data: [form], pagination: { page: 1, limit: 100, total: 1, totalPages: 1 } })
   if (path === '/requests/managed/departments') return response({ data: [] })
@@ -123,7 +124,7 @@ async function checkWorkflowValidationNavigation() {
   }
 
   try {
-    await act(async () => root.render(<WorkflowBuilderEditorPage key="workflow-validation-navigation" workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft={false} canPublishWorkflow canPublishPackage canClonePackage={false} onBack={noop} onOpen={noop} onNotify={noop} />))
+    await act(async () => root.render(<WorkflowBuilderEditorPage key="workflow-validation-navigation" workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft={false} canPublishWorkflow canPublishPackage onBack={noop} onOpen={noop} onNotify={noop} />))
     const node = (id: string) => document.querySelector<SVGGElement>(`.djs-element[data-element-id="${id}"]`)
     const selectNode = (id: string) => act(async () => {
       node(id)?.querySelector('.djs-hit')?.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, view: window }))
@@ -246,7 +247,7 @@ async function checkInspectorLayout() {
       } },
       ...Array.from({ length: 32 }, (_, index): FormField => ({ key: `scroll_field_${index}`, label: `Trường nội dung ${index + 1}`, type: 'TEXT', required: false, order: index + 3 })),
     ]
-    await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
+    await act(async () => root.render(<FormBuilderEditorPage key="properties-scroll" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />))
     await waitFor(() => Boolean(findCanvasField('Bảng kiểm tra cuộn')))
     await act(async () => findCanvasField('Bảng kiểm tra cuộn').click())
     const layout = document.querySelector<HTMLElement>('.form-builder-editor-layout')!
@@ -368,7 +369,7 @@ async function checkBuilderUi() {
     await new Promise((resolve) => setTimeout(resolve, 170))
   })
   try {
-    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
+    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} /></AppShell>))
     await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
     const infoToggle = document.querySelector<HTMLButtonElement>('[aria-controls="form-builder-general-information"]')!
     const [allScope, restrictedScope] = document.querySelectorAll<HTMLButtonElement>('.form-builder-access-mode-btn')
@@ -482,7 +483,7 @@ async function checkBuilderUi() {
     check(toggles().length === 1 && expanded().length === 1, 'Reset restores and expands the default column')
     // Leave a representative saved configuration in the screenshot.
     await act(async () => root.render(<div />))
-    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui-screenshot" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft={false} onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} /></AppShell>))
+    await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="builder-ui-screenshot" onNotify={noop} formDefinitionId={formId} canCreate canUpdate canDeleteDraft={false} onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} /></AppShell>))
     await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
     await chooseField(0)
     await act(async () => document.querySelector('.form-builder-editor-layout')!.scrollIntoView({ block: 'start' }))
@@ -533,7 +534,7 @@ async function checkSectionDividers() {
   const section = (key: string, order: number): FormField => ({ key, label: key, type: 'SECTION', required: false, order, layout: { columnSpan: 6 } })
   const fields: FormField[] = [section('First section', 1), { ...section('name', 2), type: 'TEXT' }, section('Next section', 3), section('Empty section', 4), { ...section('amount', 5), type: 'NUMBER' }]
   const design = async (key: string) => {
-    await act(async () => root.render(<FormBuilderEditorPage key={key} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
+    await act(async () => root.render(<FormBuilderEditorPage key={key} formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />))
     await waitFor(() => document.querySelectorAll('.form-builder-canvas-field').length === form.fields.length)
     await settle()
   }
@@ -667,7 +668,7 @@ async function checkDragVisuals() {
   })
   try {
     form.fields = fixture
-    await act(async () => root.render(<AppShell sidebar={<div>Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="drag-visuals" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} /></AppShell>))
+    await act(async () => root.render(<AppShell sidebar={<div>Workflow</div>} topBar={<div className="topbar">Form Builder</div>}><FormBuilderEditorPage key="drag-visuals" formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} /></AppShell>))
     await waitFor(() => cards().length === fixture.length)
     const originalLabels = labels()
     const section = document.querySelector('.form-section-heading')!
@@ -786,7 +787,7 @@ async function checkTableConfigLayout() {
 
   try {
     await act(async () => root.render(<AppShell sidebar={<div>NexaSport Workflow</div>} topBar={<div className="topbar">Form Builder</div>}>
-      <FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />
+      <FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />
     </AppShell>))
     await waitFor(() => Boolean(document.querySelector('.form-builder-canvas-field[data-field-index="0"]')))
     await selectField(0)
@@ -851,7 +852,7 @@ async function checkBuilderLayout(scenario: string, before: boolean) {
       { ...createField('NUMBER', []), label: 'Số lượng', key: 'quantity', order: 30 },
       { ...createField('TABLE', []), label: 'Danh sách hạng mục', key: 'items', order: 40 },
     ]
-    await act(async () => root.render(withShell(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />)))
+    await act(async () => root.render(withShell(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />)))
     await waitFor(() => Boolean(document.querySelector('.form-builder-canvas-field[data-field-index="0"]')))
     const selectField = (index: number) => act(async () => {
       document.querySelector<HTMLElement>(`.form-builder-canvas-field[data-field-index="${index}"]`)!.click()
@@ -912,7 +913,7 @@ async function checkBuilderLayout(scenario: string, before: boolean) {
   const mode = new URLSearchParams(location.search).get('mode')
   workflow.name = 'Quy trình đề nghị mua sắm'
   workflow.status = mode === 'published' ? 'PUBLISHED' : 'DRAFT'
-  await act(async () => root.render(withShell(<WorkflowBuilderEditorPage workflowDefinitionId={mode === 'create' ? undefined : workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage onBack={noop} onOpen={noop} onNotify={noop} />)))
+  await act(async () => root.render(withShell(<WorkflowBuilderEditorPage workflowDefinitionId={mode === 'create' ? undefined : workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage onBack={noop} onOpen={noop} onNotify={noop} />)))
   await waitFor(() => Boolean(document.querySelector('[data-element-id="UserTask_Approval"]')))
   const summary = document.querySelector('.form-builder-detail-summary')!
   const info = document.querySelector('.workflow-builder-info-card')!
@@ -977,9 +978,9 @@ async function run() {
       return [first.dimensions, collapsed.dimensions]
     }
     const withShell = (content: React.ReactNode) => <AppShell sidebar={<div>NexaSport Workflow</div>} topBar={<div className="topbar">Workflow</div>}>{content}</AppShell>
-    await act(async () => root.render(withShell(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />)))
+    await act(async () => root.render(withShell(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />)))
     const formHeader = await measure('Thông tin biểu mẫu')
-    await act(async () => root.render(withShell(<WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage={false} onBack={noop} onOpen={noop} onNotify={noop} />)))
+    await act(async () => root.render(withShell(<WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage onBack={noop} onOpen={noop} onNotify={noop} />)))
     const workflowHeader = await measure('Thông tin quy trình')
     check(JSON.stringify(formHeader) === JSON.stringify(workflowHeader), 'Both builders use the same header height, typography and spacing')
     const result = document.getElementById('result')!
@@ -1025,7 +1026,7 @@ async function run() {
   check(filter?.status === 'IN_PROGRESS' && filter.overdue === 'true', 'Dashboard must include the overdue filter')
   results.push({ scenario: 'governance-overdue-navigation', filter })
 
-  await act(async () => root.render(<WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft={false} canPublishWorkflow={false} canPublishPackage={false} canClonePackage={false} onBack={noop} onOpen={noop} onNotify={noop} />))
+  await act(async () => root.render(<WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft={false} canPublishWorkflow={false} canPublishPackage={false} onBack={noop} onOpen={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('[data-element-id="UserTask_Approval"]')))
   await setName('Saved version A')
   const saveButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'L\u01b0u')!
@@ -1057,7 +1058,7 @@ async function run() {
   check(document.querySelector('.workflow-bpmn-canvas svg') === diagramBeforeFailure, 'Failure must retain the existing modeler')
   results.push({ scenario: 'workflow-save-failure-preserves-draft' })
   failSave = false
-  await act(async () => root.render(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft={false} onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onNotify={noop} />))
+  await act(async () => root.render(<FormBuilderEditorPage formDefinitionId={formId} canCreate canUpdate canDeleteDraft={false} onBack={noop} onNavigateCatalog={noop} onOpen={noop} onConfigureWorkflow={noop} onOpenWorkflow={noop} onNotify={noop} />))
   await waitFor(() => Boolean(document.querySelector('[data-form-property="name"]')))
   const formNameInput = () => document.querySelector<HTMLInputElement>('[data-form-property="name"]')!
   const enterFormName = async (name: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(formNameInput(), name); formNameInput().dispatchEvent(new Event('input', { bubbles: true })) })
@@ -1238,7 +1239,7 @@ async function run() {
       return fetchBase(input, options)
     }
     await act(async () => root.render(<AppShell sidebar={<div style={{ padding: 20 }}>NexaSport Workflow</div>} topBar={<div className="topbar" />}>
-      <WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage canClonePackage onBack={noop} onOpen={noop} onNotify={noop} />
+      <WorkflowBuilderEditorPage workflowDefinitionId={workflowId} canViewForms canCreate canUpdate canDeleteDraft canPublishWorkflow canPublishPackage onBack={noop} onOpen={noop} onNotify={noop} />
     </AppShell>))
     const nodeSelector = '.djs-element[data-element-id="UserTask_Approval"] .djs-hit'
     await waitFor(() => Boolean(document.querySelector(nodeSelector)))

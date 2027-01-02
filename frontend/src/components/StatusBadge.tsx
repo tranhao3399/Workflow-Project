@@ -9,12 +9,12 @@ interface StatusBadgeProps {
 
 export function RequestStatusBadge({ status, label }: StatusBadgeProps) {
   const displayLabel = status === 'IN_PROGRESS' && label?.trim() ? label.trim() : undefined
-  return <WorkflowEntityStatusBadge status={status} label={displayLabel} />
+  return <WorkflowEntityStatusBadge status={status} label={displayLabel} requestStatus />
 }
 
-function WorkflowEntityStatusBadge({ status, label }: { status: WorkflowEntityStatus; label?: string }) {
+function WorkflowEntityStatusBadge({ status, label, requestStatus = false }: { status: WorkflowEntityStatus; label?: string; requestStatus?: boolean }) {
   const displayText = label ?? workflowStatusLabel(status)
-  return <span className={`status-badge ${workflowStatusClass(status)}`} title={displayText}>{displayText}</span>
+  return <span className={`status-badge ${workflowStatusClass(status)}${requestStatus ? ' request-status-badge' : ''}`} title={displayText}>{displayText}</span>
 }
 
 export function DefinitionStatusBadge({ status }: { status: DefinitionStatus }) {

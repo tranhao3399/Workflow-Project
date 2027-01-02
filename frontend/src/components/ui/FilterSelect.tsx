@@ -8,6 +8,7 @@ export interface FilterSelectOption {
   label: string
   group?: string
   badge?: string
+  searchText?: string
 }
 
 interface FilterSelectProps {
@@ -42,7 +43,7 @@ export function FilterSelect({ value, options, onChange, ariaLabel, placeholder,
   const searchQuery = searchLabel ? normalizeSearchText(search.trim()) : ''
   const visibleOptions = options.filter((option) => (
     (option.value !== '' || !value || option.label !== selectedOption?.label)
-    && (!searchQuery || Boolean(option.value) && normalizeSearchText(option.label).includes(searchQuery))
+    && (!searchQuery || Boolean(option.value) && normalizeSearchText(`${option.label} ${option.searchText ?? ''}`).includes(searchQuery))
   ))
   const groupHeaderCount = visibleOptions.reduce((count, option, index) => (
     option.group && option.group !== visibleOptions[index - 1]?.group ? count + 1 : count

@@ -160,7 +160,7 @@ export class AuditLogService {
       outcome: AuditOutcome.SUCCESS,
       $or: [
         { 'resource.type': resourceType, 'resource.id': resourceId },
-        { 'resource.type': 'DEFINITION_PACKAGE', $or: packageReferences },
+        { 'resource.type': 'DEFINITION_PACKAGE', 'metadata.componentAuditsRecorded': { $ne: true }, $or: packageReferences },
       ],
     };
     return this.findScopedActivity(filter, query);

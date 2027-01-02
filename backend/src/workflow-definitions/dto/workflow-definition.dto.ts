@@ -134,7 +134,12 @@ export class CloneWorkflowDefinitionDto {
   @ApiPropertyOptional({ description: 'Form DRAFT cho full package hoặc Form PUBLISHED khi chỉ tạo version Workflow.' }) @IsOptional() @IsMongoId() formDefinitionId?: string;
 }
 
+export class WorkflowFormOptionsDto {
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() workflowDefinitionId?: string;
+}
+
 export class ValidateWorkflowDefinitionDto {
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() formDefinitionId?: string;
   @ApiPropertyOptional({
     description: 'BPMN XML chưa lưu cần kiểm tra. Bỏ trống để kiểm tra XML đang lưu trong Workflow.',
     maxLength: MAX_BPMN_XML_CHARACTERS,
@@ -188,6 +193,7 @@ export class WorkflowDefinitionResponseDto {
   @ApiPropertyOptional() description?: string;
   @ApiProperty() formDefinitionId: string;
   @ApiPropertyOptional() formDefinition?: { id: string; code: string; name: string; version: number; status: DefinitionStatus };
+  @ApiPropertyOptional() effectiveFormDefinition?: WorkflowDefinitionResponseDto['formDefinition'];
   @ApiProperty({ enum: definitionStatuses }) status: DefinitionStatus;
   @ApiPropertyOptional({ description: 'Có trong response chi tiết; danh sách không trả XML để giới hạn payload.' }) bpmnXml?: string;
   @ApiProperty() startStepKey: string;

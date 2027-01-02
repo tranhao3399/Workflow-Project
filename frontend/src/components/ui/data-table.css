@@ -30,6 +30,11 @@
   white-space: normal;
 }
 
+/* Keep full-length request statuses inside the existing status column at the table's minimum width. */
+.request-monitoring-table > :is(thead, tbody) > tr > :is(th, td):nth-child(4) {
+  padding-inline: 12px 4px;
+}
+
 .data-table > tbody > tr > td.data-table-requester {
   padding-inline-end: 8px;
 }
@@ -104,7 +109,7 @@
   white-space: nowrap;
 }
 
-.data-table td :is(.status-badge, .master-status-badge, .master-approval-badge, .approval-overdue-badge, .audit-outcome-badge) {
+.data-table td :is(.status-badge:not(.request-status-badge), .master-status-badge, .master-approval-badge, .approval-overdue-badge, .audit-outcome-badge) {
   max-width: 100%;
   font-weight: 600;
   white-space: normal;

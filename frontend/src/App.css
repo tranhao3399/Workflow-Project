@@ -1045,6 +1045,21 @@ td strong {
   font-weight: 700;
   white-space: nowrap;
 }
+.status-badge.request-status-badge {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-height: 22px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
 .status-draft {
   color: #596d81;
   background: #edf1f5;
@@ -2778,7 +2793,14 @@ td strong {
   margin: 0;
   font-size: 18px;
 }
-.confirm-panel-compact > .confirm-panel-message {
+.confirm-panel-compact > .form-publication-issues {
+  max-height: min(220px, 32dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 24px;
+}
+
+.confirm-panel-message {
   margin: 12px 0 0;
   color: var(--erp-text);
   font-size: 20px;
@@ -10347,6 +10369,45 @@ td strong,
   font-size: 13px;
   font-weight: 600;
 }
+.workflow-checkbox-list.position-option-list,
+.form-builder-access-checklist.position-option-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.workflow-position-list {
+  max-height: 224px;
+}
+.position-option-list .position-option-row {
+  flex: 0 0 auto;
+  align-items: flex-start;
+  padding-block: 7px;
+}
+.position-option-list .position-option-row input[type='checkbox'] {
+  margin-block-start: 2px;
+}
+.position-option-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.position-option-name {
+  color: var(--erp-text);
+  font-weight: 500;
+  line-height: 18px;
+}
+.position-option-code {
+  color: var(--erp-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 15px;
+}
 .workflow-checkbox-collection label:hover,
 .workflow-checkbox-collection label:has(input:checked) {
   background: var(--erp-primary-soft);
@@ -14356,6 +14417,13 @@ label.role-permission-button-item:hover {
   align-items: center;
   gap: 4px;
 }
+.form-builder-position-box .form-builder-scope-box-header,
+.form-builder-position-box .form-builder-scope-box-actions {
+  flex-wrap: wrap;
+}
+.form-builder-position-box .form-builder-scope-box-actions {
+  margin-inline-start: auto;
+}
 .form-builder-scope-clear-btn.is-select-all:hover:not(:disabled) {
   color: var(--erp-primary);
   background: rgba(37, 99, 235, 0.08);
@@ -14832,6 +14900,20 @@ label.role-permission-button-item:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.workflow-linked-form-select {
+  min-width: 0;
+}
+.workflow-linked-form-select .filter-select-trigger svg {
+  flex: 0 0 auto;
+}
+.workflow-linked-form-select .filter-select-trigger:disabled {
+  height: auto;
+  padding-block: 8px;
+}
+.workflow-linked-form-select .filter-select-trigger:disabled > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .workflow-builder-info-card .form-builder-top-field-description {
   grid-column: 1 / -1;

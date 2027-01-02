@@ -1,3 +1,4 @@
+import { effectiveFormIds, workflowForForm } from '../definition-packages/definition-binding.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Model, QueryFilter } from 'mongoose';
@@ -95,9 +96,9 @@ export class RequestQueryService {
       .lean().exec();
     if (!workflows.length) return [];
 
-    const workflowByForm = new Map(workflows.map((workflow) => [workflow.formDefinitionId.toString(), workflow]));
+    const workflowByForm = await effectiveFormIds(this.workflows, workflows);
     const forms = await this.forms.find({
-      _id: { $in: workflows.map((workflow) => workflow.formDefinitionId) },
+      _id: { $in: [...workflowByForm.keys()] },
       status: 'PUBLISHED',
     }).sort({ name: 1, code: 1 }).lean().exec();
 
@@ -215,7 +216,7 @@ export class RequestQueryService {
     const form = await this.forms.findOne({ _id: formDefinitionId, status: 'PUBLISHED' }).lean().exec();
     if (!form) throw new NotFoundException('Không tìm thấy biểu mẫu đang được phát hành.');
     await this.assertActorCanAccessForm(form.settings, actor.requesterSnapshot);
-    const workflow = await this.workflows.findOne({ formDefinitionId: form._id, status: 'PUBLISHED' }).lean().exec();
+    const workflow = await workflowForForm(this.workflows, form._id, 'PUBLISHED');
     if (!workflow) {
       throw new ConflictException({
         code: 'PUBLISHED_WORKFLOW_NOT_FOUND',
@@ -490,12 +491,7 @@ export class RequestQueryService {
     const currentForm = await currentFormQuery.lean().exec();
     if (!currentForm) return { status: 'OUTDATED' };
 
-    const currentWorkflowQuery = this.workflows.findOne({
-      formDefinitionId: currentForm._id,
-      status: 'PUBLISHED',
-    }).select({ code: 1, name: 1, version: 1 });
-    if (session) currentWorkflowQuery.session(session);
-    const currentWorkflow = await currentWorkflowQuery.lean().exec();
+    const currentWorkflow = await workflowForForm(this.workflows, currentForm._id, 'PUBLISHED', session);
     const currentFormSummary = this.definitionSummary(currentForm);
     const currentWorkflowSummary = currentWorkflow ? this.definitionSummary(currentWorkflow) : undefined;
     const isCurrent = currentForm._id.equals(request.formDefinitionId)

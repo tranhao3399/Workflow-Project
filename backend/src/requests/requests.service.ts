@@ -1,3 +1,4 @@
+import { workflowForForm } from '../definition-packages/definition-binding.js';
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
@@ -216,8 +217,7 @@ export class RequestsService {
         .session(session).exec();
       if (!form) throw new NotFoundException('Không tìm thấy biểu mẫu đang được phát hành.');
       await this.queryService.assertActorCanAccessForm(form.settings, actor.requesterSnapshot, session);
-      const workflow = await this.workflows.findOne({ formDefinitionId: form._id, status: 'PUBLISHED' })
-        .session(session).exec();
+      const workflow = await workflowForForm(this.workflows, form._id, 'PUBLISHED', session);
       if (!workflow) {
         throw new ConflictException({
           code: 'PUBLISHED_WORKFLOW_NOT_FOUND',
@@ -398,7 +398,6 @@ export class RequestsService {
         this.workflows.findOne({
           _id: version.currentWorkflow.id,
           version: version.currentWorkflow.version,
-          formDefinitionId: version.currentForm.id,
           status: 'PUBLISHED',
         }).session(session).exec(),
       ]);
@@ -825,14 +824,9 @@ export class RequestsService {
         version: request.formVersion,
         status: 'PUBLISHED',
       }).session(session).exec(),
-      this.workflows.findOne({
-        _id: request.workflowDefinitionId,
-        version: request.workflowVersion,
-        formDefinitionId: request.formDefinitionId,
-        status: 'PUBLISHED',
-      }).session(session).exec(),
+      workflowForForm(this.workflows, request.formDefinitionId, 'PUBLISHED', session),
     ]);
-    if (!form || !workflow) {
+    if (!form || !workflow || !workflow._id.equals(request.workflowDefinitionId) || workflow.version !== request.workflowVersion) {
       throw this.queryService.definitionVersionOutdated(
         await this.queryService.getDefinitionVersion(request as StoredRequest, session),
       );
@@ -855,7 +849,6 @@ export class RequestsService {
       {
         _id: workflow._id,
         version: workflow.version,
-        formDefinitionId: form._id,
         status: 'PUBLISHED',
       },
       { $inc: { packageUsageVersion: 1 } },

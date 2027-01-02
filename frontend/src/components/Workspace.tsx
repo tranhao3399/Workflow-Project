@@ -30,6 +30,8 @@ import { PageHeader } from './ui/PageHeader'
 import { TopBar } from './ui/TopBar'
 import { SidebarBrand } from './ui/SidebarBrand'
 import { ConfirmDialog } from './ui/ConfirmDialog'
+import { previewFormPublication, publishDefinitionPackage } from '../services/definition-packages.service'
+import type { FormPublicationPreview } from '../types/workflow'
 import { getDashboard } from '../services/dashboard.service'
 import { getFormDefinition, listAllFormDefinitions } from '../services/form-definitions.service'
 import { getMyWorkspaceModules } from '../services/workspace-modules.service'
@@ -43,6 +45,7 @@ import { normalizeSearchText } from '../utils/formatters'
 import { hasAllPermissions, hasPermission } from '../utils/permissions'
 import { resolveNotificationTarget } from '../utils/notification-target'
 import { vietnameseToastMessage } from '../utils/api-errors'
+import { getDefinitionDraftConflict } from '../utils/definition-draft'
 import type { RequestDetailContext, RequestNavigationAccess } from '../utils/request-navigation'
 
 interface WorkspaceProps {
@@ -383,6 +386,14 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(() => getRoleId(window.location.pathname))
   const [selectedFormGroupId, setSelectedFormGroupId] = useState<string | null>(() => getFormGroupId(window.location.pathname))
   const [selectedFormDefinitionId, setSelectedFormDefinitionId] = useState<string | null>(() => getFormDefinitionId(window.location.pathname))
+  const [workflowToConfigure, setWorkflowToConfigure] = useState<{ id: string; name: string; version: number; status: string; formName: string; formVersion: number } | null>(null)
+  const configuringWorkflow = useRef(false)
+  const [formPublication, setFormPublication] = useState<(FormPublicationPreview & { workflowDraftId?: string }) | null>(null)
+  const [formPublicationError, setFormPublicationError] = useState('')
+  const [publishingForm, setPublishingForm] = useState(false)
+  const [cloningLinkedWorkflow, setCloningLinkedWorkflow] = useState(false)
+  const publicationPending = useRef(false)
+  const [formEditorRevision, setFormEditorRevision] = useState(0)
   const [selectedWorkflowDefinitionId, setSelectedWorkflowDefinitionId] = useState<string | null>(() => getWorkflowDefinitionId(window.location.pathname))
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(() => getRequestId(window.location.pathname))
   const [selectedComposeFormId, setSelectedComposeFormId] = useState<string | null>(() => (
@@ -920,48 +931,126 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
   }
 
   async function configureWorkflow(formDefinitionId: string) {
-    setHasUnsavedChanges(false)
+    if (configuringWorkflow.current) return
+    if (!hasPermission(permissionKeys, 'WORKFLOW_BUILDER.VIEW')) {
+      notify('Bạn không có quyền xem quy trình liên kết.', 'error')
+      return
+    }
+    configuringWorkflow.current = true
+    const sourceLocation = window.location.href
     try {
-      const existing = await listWorkflowDefinitions({ formDefinitionId, status: 'DRAFT', limit: 1 })
-      if (existing.data[0]) {
-        openWorkflowDefinition(existing.data[0].id)
-        return
-      }
-
       const currentForm = await getFormDefinition(formDefinitionId)
-      const candidateSourceIds: string[] = []
-      if (currentForm.previousVersionId) {
-        candidateSourceIds.push(currentForm.previousVersionId)
-      }
-      if (currentForm.version > 1 || candidateSourceIds.length === 0) {
-        const sameCodeForms = await listAllFormDefinitions({ search: currentForm.code })
-        const publishedOrLatestPrior = sameCodeForms
-          .filter((item) => item.code === currentForm.code && item.id !== currentForm.id)
-          .sort((a, b) => Number(b.status === 'PUBLISHED') - Number(a.status === 'PUBLISHED') || b.version - a.version)
-        for (const item of publishedOrLatestPrior) {
-          if (!candidateSourceIds.includes(item.id)) candidateSourceIds.push(item.id)
-        }
-      }
-
-      for (const sourceFormId of candidateSourceIds) {
-        const publishedWorkflows = await listWorkflowDefinitions({ formDefinitionId: sourceFormId, status: 'PUBLISHED', limit: 1 })
-        const fallbackWorkflows = publishedWorkflows.data[0]
-          ? publishedWorkflows
-          : await listWorkflowDefinitions({ formDefinitionId: sourceFormId, limit: 1 })
-        const sourceWorkflow = fallbackWorkflows.data[0]
-        if (sourceWorkflow) {
-          const cloned = await cloneWorkflowDefinition(sourceWorkflow.id, { formDefinitionId })
-          notify(`Đã sao chép quy trình từ phiên bản trước sang bản nháp v${cloned.version}.`)
-          openWorkflowDefinition(cloned.id)
+      const exact = await listWorkflowDefinitions({
+        formDefinitionId,
+        ...(currentForm.status === 'ARCHIVED' ? {} : { status: currentForm.status }),
+        sortBy: 'version', sortOrder: 'desc', limit: 1,
+      })
+      if (window.location.href !== sourceLocation) return
+      if (currentForm.status === 'DRAFT' && hasPermission(permissionKeys, 'FORM_BUILDER.PUBLISH')) {
+        const preview = await previewFormPublication(formDefinitionId)
+        if (window.location.href !== sourceLocation) return
+        if (preview) {
+          setFormPublicationError('')
+          setFormPublication({ ...preview, workflowDraftId: exact.data[0]?.id })
           return
         }
       }
-    } catch {
-      // Fall back to the new workflow editor if lookup or auto-clone fails.
+      if (exact.data[0]) {
+        openWorkflowDefinition(exact.data[0].id)
+        return
+      }
+
+      const sameSeries = await listAllFormDefinitions({ search: currentForm.code })
+      const prior = sameSeries.filter((form) => form.code === currentForm.code && form.id !== currentForm.id)
+        .sort((a, b) => b.version - a.version)
+      const related = (await Promise.all([currentForm, ...prior].map((form) =>
+        listWorkflowDefinitions({ formDefinitionId: form.id, excludeArchived: true, limit: 10 })))).flatMap((result) => result.data)
+      if (window.location.href !== sourceLocation) return
+      const linked = related.find((workflow) => workflow.formDefinitionId === formDefinitionId)
+      if (linked) {
+        openWorkflowDefinition(linked.id)
+        return
+      }
+      const existing = related.find((workflow) => workflow.status === 'DRAFT') ?? related.find((workflow) => workflow.status === 'PUBLISHED') ?? related[0]
+      if (existing) {
+        setWorkflowToConfigure({ id: existing.id, name: existing.name, version: existing.version, status: existing.status, formName: currentForm.name, formVersion: currentForm.version })
+        return
+      }
+      if (currentForm.status !== 'DRAFT' && currentForm.status !== 'PUBLISHED') {
+        const history = await listWorkflowDefinitions({ formDefinitionId, sortBy: 'version', sortOrder: 'desc', limit: 1 })
+        if (window.location.href !== sourceLocation) return
+        if (history.data[0]) openWorkflowDefinition(history.data[0].id)
+        else notify('Biểu mẫu chưa có quy trình tương thích.', 'error')
+        return
+      }
+      if (!hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')) {
+        notify('Biểu mẫu chưa có quy trình tương thích. Bạn cần quyền tạo quy trình để tiếp tục.', 'error')
+        return
+      }
+      setHasUnsavedChanges(false)
+      setSelectedWorkflowDefinitionId(null)
+      setActivePage('new-workflow-definition')
+      window.history.pushState(null, '', `/workflow-builder/new?formDefinitionId=${encodeURIComponent(formDefinitionId)}`)
+    } catch (error) {
+      if (window.location.href === sourceLocation) notify(error instanceof Error ? error.message : 'Không thể tải quy trình liên kết.', 'error')
+    } finally {
+      configuringWorkflow.current = false
     }
-    setSelectedWorkflowDefinitionId(null)
-    setActivePage('new-workflow-definition')
-    window.history.pushState(null, '', `/workflow-builder/new?formDefinitionId=${encodeURIComponent(formDefinitionId)}`)
+  }
+
+  async function publishLinkedForm() {
+    const preview = formPublication
+    if (!preview || preview.issues.length || publicationPending.current) return
+    publicationPending.current = true
+    setPublishingForm(true)
+    setFormPublicationError('')
+    try {
+      const result = await publishDefinitionPackage({
+        publishMode: 'FORM_ONLY',
+        formDefinitionId: preview.form.id,
+        workflowDefinitionId: preview.workflow.id,
+        expectedFormRevision: preview.form.revision,
+        expectedCurrentFormId: preview.currentForm.id,
+        expectedWorkflowRevision: preview.workflow.revision,
+      })
+      setFormPublication(null)
+      setFormEditorRevision((revision) => revision + 1)
+      notify(`Đã phát hành biểu mẫu phiên bản ${result.formDefinition.version} và tiếp tục sử dụng quy trình phiên bản ${result.workflowDefinition.version}.`)
+    } catch (error) {
+      setFormPublicationError(error instanceof Error ? error.message : 'Không thể phát hành biểu mẫu. Vui lòng kiểm tra lại.')
+    } finally {
+      setPublishingForm(false)
+      publicationPending.current = false
+    }
+  }
+
+  async function configureReplacementWorkflow() {
+    const preview = formPublication
+    if (!preview || publicationPending.current) return
+    if (preview.workflowDraftId || !hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')) {
+      setFormPublication(null)
+      openWorkflowDefinition(preview.workflowDraftId ?? preview.workflow.id)
+      return
+    }
+
+    publicationPending.current = true
+    setCloningLinkedWorkflow(true)
+    setFormPublicationError('')
+    try {
+      const clone = await cloneWorkflowDefinition(preview.workflow.id)
+      setFormPublication(null)
+      openWorkflowDefinition(clone.id)
+    } catch (error) {
+      const existing = getDefinitionDraftConflict(error, 'WORKFLOW_DRAFT_EXISTS')
+      if (existing) {
+        setFormPublication((current) => current ? { ...current, workflowDraftId: existing.id } : current)
+      } else {
+        setFormPublicationError(error instanceof Error ? error.message : 'Không thể tạo phiên bản quy trình.')
+      }
+    } finally {
+      setCloningLinkedWorkflow(false)
+      publicationPending.current = false
+    }
   }
 
   function openNewWorkflowDefinition() {
@@ -1225,11 +1314,11 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
     if (activePage === 'form-groups') return <FormGroupCatalogPage canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} onCreateFormGroup={openNewFormGroupPage} onOpenFormGroup={openFormGroupDetail} />
     if (activePage === 'new-form-group') return <FormGroupForm onBack={returnToFormGroups} onSaved={() => { notify('Tạo nhóm biểu mẫu thành công.'); returnToFormGroups() }} />
     if (activePage === 'form-group-detail' && selectedFormGroupId) return <FormGroupForm key={selectedFormGroupId} formGroupId={selectedFormGroupId} onOpenForm={openFormDefinition} currentUserId={user.id} onBack={returnToFormGroups} onSaved={() => { notify('Đã cập nhật nhóm biểu mẫu.') }} onDeleted={handleFormGroupDeleted} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDelete={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} />
-    if (activePage === 'new-form-definition') return <FormBuilderEditorPage key="new-form-definition" initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onNotify={notify} />
-    if (activePage === 'form-definition-detail' && selectedFormDefinitionId) return <FormBuilderEditorPage key={selectedFormDefinitionId} formDefinitionId={selectedFormDefinitionId} initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onNotify={notify} />
+    if (activePage === 'new-form-definition') return <FormBuilderEditorPage key="new-form-definition" initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onOpenWorkflow={openWorkflowDefinition} onNotify={notify} />
+    if (activePage === 'form-definition-detail' && selectedFormDefinitionId) return <FormBuilderEditorPage key={`${selectedFormDefinitionId}:${formEditorRevision}`} formDefinitionId={selectedFormDefinitionId} initialGroupId={new URLSearchParams(window.location.search).get('groupId') ?? undefined} currentUser={user} canCreate={hasPermission(permissionKeys, 'FORM_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'FORM_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'FORM_BUILDER.DELETE_DRAFT')} onBack={returnToFormBuilder} onNavigateCatalog={navigateToFormBuilder} onOpen={openFormDefinition} onConfigureWorkflow={configureWorkflow} onOpenWorkflow={openWorkflowDefinition} onNotify={notify} />
     if (activePage === 'workflow-builder') return <WorkflowBuilderCatalogPage canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} onCreate={openNewWorkflowDefinition} onOpen={openWorkflowDefinition} />
-    if (activePage === 'new-workflow-definition') return <WorkflowBuilderEditorPage currentUserId={user.id} key="new-workflow-definition" initialFormDefinitionId={new URLSearchParams(window.location.search).get('formDefinitionId') ?? undefined} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
-    if (activePage === 'workflow-definition-detail' && selectedWorkflowDefinitionId) return <WorkflowBuilderEditorPage currentUserId={user.id} key={selectedWorkflowDefinitionId} workflowDefinitionId={selectedWorkflowDefinitionId} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} canClonePackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.CREATE', 'WORKFLOW_BUILDER.CREATE'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
+    if (activePage === 'new-workflow-definition') return <WorkflowBuilderEditorPage currentUserId={user.id} key="new-workflow-definition" initialFormDefinitionId={new URLSearchParams(window.location.search).get('formDefinitionId') ?? undefined} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
+    if (activePage === 'workflow-definition-detail' && selectedWorkflowDefinitionId) return <WorkflowBuilderEditorPage currentUserId={user.id} key={selectedWorkflowDefinitionId} workflowDefinitionId={selectedWorkflowDefinitionId} canViewForms={hasPermission(permissionKeys, 'FORM_BUILDER.VIEW')} canCreate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')} canUpdate={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.UPDATE')} canDeleteDraft={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.DELETE_DRAFT')} canPublishWorkflow={hasPermission(permissionKeys, 'WORKFLOW_BUILDER.PUBLISH')} canPublishPackage={hasAllPermissions(permissionKeys, ['FORM_BUILDER.PUBLISH', 'WORKFLOW_BUILDER.PUBLISH'])} onBack={returnToWorkflowBuilder} onOpen={openWorkflowDefinition} onNotify={notify} />
     if (activePage === 'employees') return <EmployeeCatalogPage onOpenEmployee={openEmployee} onCreateEmployee={openNewEmployeePage} canCreateEmployee={hasPermission(permissionKeys, 'EMPLOYEE.CREATE')} initialViewMode={employeeCatalogViewMode} onViewModeChange={setEmployeeCatalogViewMode} />
     if (activePage === 'departments') return <DepartmentCatalogPage onOpenDepartment={openDepartment} onCreateDepartment={openNewDepartmentPage} canCreateDepartment={hasPermission(permissionKeys, 'DEPARTMENT.CREATE')} initialViewMode={departmentCatalogViewMode} onViewModeChange={setDepartmentCatalogViewMode} />
     if (activePage === 'new-department') return <DepartmentCreatePage onBack={returnToDepartments} onCreated={returnToDepartments} />
@@ -1296,6 +1385,43 @@ export function Workspace({ user, onLogout, isLoggingOut, onCurrentUserUpdated, 
         transition={shouldReduceMotion ? { duration: 0 } : transition.menu}
       >{toast}</motion.div>}
     </AnimatePresence>
+    {formPublication && <ConfirmDialog
+      title={formPublication.issues.length ? 'Biểu mẫu chưa tương thích với quy trình' : 'Phát hành biểu mẫu?'}
+      description={formPublication.issues.length
+        ? 'Vui lòng cập nhật biểu mẫu hoặc tạo phiên bản quy trình mới.'
+        : `Biểu mẫu ${formPublication.form.name} (v${formPublication.form.version}) sẽ thay thế phiên bản ${formPublication.currentForm.version} và tiếp tục sử dụng quy trình ${formPublication.workflow.name} (v${formPublication.workflow.version}). Các phiếu đã gửi vẫn được xử lý theo phiên bản trước đó.`}
+      cancelLabel={formPublication.issues.length || formPublicationError ? 'Quay lại chỉnh sửa' : 'Hủy'}
+      confirmLabel={formPublication.issues.length ? (
+        formPublication.workflowDraftId ? 'Mở bản nháp quy trình' : hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')
+          ? 'Tạo phiên bản quy trình mới' : 'Mở quy trình hiện tại'
+      ) : 'Phát hành'}
+      confirmingLabel={cloningLinkedWorkflow ? 'Đang tạo phiên bản...' : 'Đang phát hành...'}
+      isConfirming={publishingForm || cloningLinkedWorkflow}
+      confirmDisabled={!formPublication.issues.length && Boolean(formPublicationError)}
+      onCancel={() => { if (!publicationPending.current) setFormPublication(null) }}
+      onConfirm={() => {
+        if (formPublication.issues.length) void configureReplacementWorkflow()
+        else void publishLinkedForm()
+      }}
+    >
+      {formPublication.issues.length > 0 && <ul className="form-publication-issues">
+        {formPublication.issues.map((issue) => <li key={issue.message}>{issue.message}</li>)}
+      </ul>}
+      {!formPublication.issues.length && <>
+        <p>Có thể sử dụng lại quy trình {formPublication.workflow.name} (v{formPublication.workflow.version}).</p>
+        {formPublication.hasDraftRequests && <p>Một số phiếu nháp sử dụng phiên bản cũ sẽ cần được tạo lại theo phiên bản mới trước khi gửi.</p>}
+        {(formPublication.workflowDraftId || hasPermission(permissionKeys, 'WORKFLOW_BUILDER.CREATE')) &&
+          <button className="secondary-button" type="button" disabled={publishingForm || cloningLinkedWorkflow}
+            onClick={() => void configureReplacementWorkflow()}>
+            {formPublication.workflowDraftId ? 'Mở bản nháp quy trình' : 'Tạo phiên bản quy trình mới'}
+          </button>}
+      </>}
+      {formPublicationError && <p className="field-error" role="alert">{formPublicationError}</p>}
+    </ConfirmDialog>}
+    {workflowToConfigure && <ConfirmDialog title="Quy trình của biểu mẫu"
+      description={`Biểu mẫu ${workflowToConfigure.formName} (v${workflowToConfigure.formVersion}) cần có quy trình tương thích trước khi phát hành. ${workflowToConfigure.status === 'DRAFT' ? 'Mở bản nháp' : 'Mở quy trình'} “${workflowToConfigure.name}” (v${workflowToConfigure.version}) để ${workflowToConfigure.status === 'DRAFT' ? 'chọn biểu mẫu liên kết' : 'tạo phiên bản quy trình mới và chọn biểu mẫu liên kết'}.`}
+      confirmLabel={workflowToConfigure.status === 'DRAFT' ? 'Mở bản nháp' : 'Mở quy trình'}
+      onCancel={() => setWorkflowToConfigure(null)} onConfirm={() => { openWorkflowDefinition(workflowToConfigure.id); setWorkflowToConfigure(null) }} />}
     {(pendingNavigationItem || pendingNavigationAction) && <ConfirmDialog title="Chưa lưu thay đổi" description="Bạn đang có thay đổi chưa lưu. Bạn có chắc chắn muốn rời khỏi trang?" confirmLabel="Rời khỏi trang" variant="discard-changes" onCancel={() => { setPendingNavigationItem(null); setPendingNavigationAction(null); window.dispatchEvent(new CustomEvent('workflow:navigate-cancel')) }} onConfirm={() => { if (pendingNavigationItem) performNavigation(pendingNavigationItem); else { const action = pendingNavigationAction; setPendingNavigationAction(null); action?.() } }} />}
     <RequestCreateModal
       isOpen={createModalState.open}

@@ -56,17 +56,17 @@ describe('Approval eligibility and overdue request filtering with real MongoDB',
     connection = await createConnection(process.env.MONGODB_TEST_URI ?? 'mongodb://127.0.0.1:27017/workflow_integration_test?replicaSet=rs0', {
       dbName: databaseName, serverSelectionTimeoutMS: 5000,
     }).asPromise();
-    users = connection.model(User.name, UserSchema);
-    employees = connection.model(Employee.name, EmployeeSchema);
-    roles = connection.model(Role.name, RoleSchema);
-    tasks = connection.model(ApprovalTask.name, ApprovalTaskSchema);
-    requests = connection.model(Request.name, RequestSchema);
-    const forms = connection.model(FormDefinition.name, FormDefinitionSchema);
-    const groups = connection.model(FormGroup.name, FormGroupSchema);
-    const workflows = connection.model(WorkflowDefinition.name, WorkflowDefinitionSchema);
-    const departments = connection.model(Department.name, DepartmentSchema);
-    const departmentPositions = connection.model(DepartmentPosition.name, DepartmentPositionSchema);
-    const positions = connection.model(Position.name, PositionSchema);
+    users = connection.model<User>(User.name, UserSchema);
+    employees = connection.model<Employee>(Employee.name, EmployeeSchema);
+    roles = connection.model<Role>(Role.name, RoleSchema);
+    tasks = connection.model<ApprovalTask>(ApprovalTask.name, ApprovalTaskSchema);
+    requests = connection.model<Request>(Request.name, RequestSchema);
+    const forms = connection.model<FormDefinition>(FormDefinition.name, FormDefinitionSchema);
+    const groups = connection.model<FormGroup>(FormGroup.name, FormGroupSchema);
+    const workflows = connection.model<WorkflowDefinition>(WorkflowDefinition.name, WorkflowDefinitionSchema);
+    const departments = connection.model<Department>(Department.name, DepartmentSchema);
+    const departmentPositions = connection.model<DepartmentPosition>(DepartmentPosition.name, DepartmentPositionSchema);
+    const positions = connection.model<Position>(Position.name, PositionSchema);
     await Promise.all([users.init(), employees.init(), roles.init(), tasks.init(), requests.init()]);
     await roles.create({ _id: roleId, key: 'CUSTOM_APPROVER', name: 'Custom approver', nameNormalized: 'custom approver', isActive: true, permissionKeys: ['APPROVALS.HANDLE'] });
     // Raw fixtures deliberately cover historical dangling/inactive employee links.
